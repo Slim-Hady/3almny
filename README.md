@@ -37,7 +37,7 @@ flowchart LR
 - **Draw-to-Unlock:** Every 1–2 steps, the student completes a quick visual check before unlocking the next step.
 
 ### 2. Excalidraw Whiteboard Tutor
-Feels like a private teacher explaining with pen and paper in **simple English** on a real embedded **Excalidraw** board, with YouTube-style live captions (`CC`), auto-save, quiet-library controls (mute voice / type instead of mic), and one-click `.excalidraw` download:
+Feels like a private teacher explaining with pen and paper in **simple English** on a real embedded **Excalidraw** board—organized into **numbered topic sections (`01`, `02`, `03`...)** with YouTube-style live captions (`CC`), auto-save, quiet-library controls (mute voice / type instead of mic), and one-click `.excalidraw` download:
 
 - **2.1 Live Tutor:** The AI speaks and writes slide by slide with handwritten-style notes and diagrams. Pause anytime to ask a question—the AI moves to an open spot on the **same board**, writes your question and simple answer inside a labeled box, then continues.
 - **2.2 Guided Check:** Everything in Live Tutor, plus after each small part the AI pauses and asks you to solve or explain what you understood. Open your mic (voice turns into a note on the board) or write/draw—the AI validates both and fixes mistakes before continuing.

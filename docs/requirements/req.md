@@ -9,8 +9,8 @@ This document defines the organized functional requirements, user stories, accep
 1. **Per-PDF Isolation (Each PDF Alone):**
    - Every uploaded PDF creates its own independent **Lecture Workspace** with isolated sessions (`Visual Lesson`, `Excalidraw Tutor`, `Summary`, `Cheat Sheet`, and `Slide Chatbot`).
    - If a user selects multiple PDFs (e.g., PDF 1, PDF 2, PDF 3) for generation, the system processes them **one by one (`1 → 2 → 3`)** and produces separate outputs per PDF—never merging multiple PDFs into a single mixed summary or lesson.
-2. **Global 8-Bit Mascot (`3almy`):**
-   - The **3almy** pixel-art companion exists across all screens of the app, reacts to user progress (hints, cheers, playful study check-ins), and includes a 1-click hide/mute toggle.
+2. **Global 8-Bit Mascot (`3almny`):**
+   - The **3almny** pixel-art companion exists across all screens of the app, reacts to user progress (hints, cheers, playful study check-ins), and includes a 1-click hide/mute toggle.
 3. **Simple-English Tutoring:**
    - Every AI explanation, Excalidraw note, summary, and chatbot answer uses clear, plain English suitable for undergraduates preparing for exams.
 
@@ -53,7 +53,7 @@ This document defines the organized functional requirements, user stories, accep
   - `3.2` **Playback & Navigation Controls:** Users can control lessons with **`Play` / `Pause`**, **`Replay` (`R`)**, a bottom horizontal step timeline, and keyboard shortcuts (`←`, `→`, `Space`, `R`).
   - `3.3` **Smart Visual Routing (No Fake Art):** Non-visual slides (e.g., course syllabus, grading policy, plain bibliography/glossary) are rendered as clean, readable **Reference Cards** instead of forced diagrams.
   - `3.4` **Draw-to-Unlock Checkpoints:** Every 1–2 visual steps, `Next` can lock behind a quick interactive visual check (select/label/sketch the next step) validated by AI before unlocking.
-  - `3.5` **3almy Mascot Integration:** Users see and interact with **3almy** pixel companion alongside the lesson.
+  - `3.5` **3almny Mascot Integration:** Users see and interact with **3almny** pixel companion alongside the lesson.
 
 #### Technical Specification — AI-to-JSON Animation Pipeline (`FR-3-TECH`)
 The AI **never writes raw SVG markup** (which breaks layout and animations). Instead, the system runs a deterministic 4-stage pipeline:
@@ -116,17 +116,22 @@ The AI **never writes raw SVG markup** (which breaks layout and animations). Ins
 - **User Story:** As a student, I want a real embedded Excalidraw board that acts like a private pen-and-paper teacher—explaining slides, answering my interruptions, quizzing me mid-lesson, and grading me when I teach the lecture back.
 - **Requirements:**
   - `4.1` **Real Excalidraw Integration:** Uses the real embedded **Excalidraw** engine (`@excalidraw/excalidraw` + programmatic Excalidraw JSON API / MCP helper) rather than a rough custom canvas.
-  - `4.2` **Mode 1 — Live Tutor:**
-    - AI explains the lecture slide by slide in simple English—speaking via **TTS** while progressively writing handwritten-style notes and drawing diagrams onto Excalidraw.
-    - **Pause & Ask Anytime:** User pauses playback and asks a question. The AI locates an open, non-overlapping coordinate zone on the **same Excalidraw board**, draws a labeled **Q&A Box** containing the user's question and simple-English answer, and then resumes the explanation from the paused point.
-  - `4.3` **Mode 2 — Guided Check:**
+  - `4.2` **Numbered Topic Sections & Ordered Board Layout:**
+    - Before drawing on the board, the AI groups the lecture's slides into clear, ordered **Topics** (for example, a 30-slide lecture grouped into **`01 · Topic Name (Slides 1–10)`**, **`02 · Topic Name (Slides 11–20)`**, **`03 · Topic Name (Slides 21–30)`**).
+    - Every topic is placed inside its own **clearly labeled, numbered section frame** on Excalidraw with ordered sub-notes (`1.1`, `1.2`, `1.3`...) arranged cleanly in sequence (never scattered randomly).
+    - **Related vs. Unrelated Topics:** If two topics build on each other, the AI links their frames with a labeled flow arrow; if they are independent topics, they sit in separate, neatly spaced numbered frames so zooming out shows a clean, structured map of the entire lecture.
+    - **Contextual Q&A Placement:** Any student Q&A box is placed in an open margin next to the active topic frame (labeled e.g. `Q&A · Topic 02`) so it never overlaps notes or gets lost.
+  - `4.3` **Mode 1 — Live Tutor:**
+    - AI explains the lecture slide by slide in simple English—speaking via **TTS** (Text-to-Speech) while progressively writing handwritten-style notes and drawing diagrams inside the active numbered topic section on Excalidraw.
+    - **Pause & Ask Anytime:** User pauses playback and asks a question. The AI locates an open, non-overlapping coordinate zone beside the active topic on the **same Excalidraw board**, draws a labeled **Q&A Box** containing the user's question and simple-English answer, and then resumes the explanation from the paused point.
+  - `4.4` **Mode 2 — Guided Check:**
     - Includes everything in **Live Tutor**, plus after each small chunk of the lecture, the AI pauses and gives a mini challenge (*"explain this part"*, *"solve this"*, *"draw the next step"*).
-    - User opens the **mic** (live **STT** transcribes speech into a note on Excalidraw) and/or **writes & draws** directly on the board.
+    - User opens the **mic** (live **STT** — Speech-to-Text — transcribes speech into a note on Excalidraw) and/or **writes & draws** directly on the board.
     - AI inspects both the user's spoken/written explanation and a snapshot of their Excalidraw diagram, validates accuracy, gives simple-English corrections if needed, and continues the lesson.
-  - `4.4` **Mode 3 — Teach It Back:**
+  - `4.5` **Mode 3 — Teach It Back:**
     - User selects a lecture, opens a fresh Excalidraw board, and explains the lecture themselves by **recording voice (STT → board notes), writing notes, and drawing diagrams**.
     - When finished, AI compares the full explanation and board snapshot against the professor's slides, highlights what is right, corrects mistakes, lists missed slides, and updates the **Exam Readiness Score**.
-  - `4.5` **YouTube-Style Live Captions (`CC`), Mute & Type Fallback:**
+  - `4.6` **YouTube-Style Live Captions (`CC`), Mute & Type Fallback:**
     - **Script-First Zero-Typo Sync:** The AI generates its spoken explanation script first and streams that exact text to both TTS audio and the caption bar—so captions have zero transcription typos and stay synced with every drawing step.
     - **YouTube-Style `CC` Bar:** A toggleable subtitle pill sits cleanly at the bottom of the Excalidraw canvas showing the current 1–2 sentences in real time.
     - **Smart Sound & Mute Behavior:**
@@ -134,10 +139,10 @@ The AI **never writes raw SVG markup** (which breaks layout and animations). Ins
       - *Sound MUTED:* Silences TTS and **automatically keeps `CC` ON** so students in quiet libraries or late-night dorms can read silently while watching the board draw.
     - **Scrollable Transcript Drawer:** Optional toggle button lets students scroll back and re-read anything the AI said earlier in the session.
     - **Type Instead of Mic:** In Guided Check and Teach It Back, students can type their answer instead of using the microphone—still placing it onto the board and receiving identical AI validation.
-  - `4.6` **Auto-Save & `.excalidraw` Export:**
+  - `4.7` **Auto-Save & `.excalidraw` Export:**
     - Board state auto-saves per PDF session so work is preserved across refreshes.
-    - Users can download the complete `.excalidraw` file at any time (preserving AI notes, Q&A labels, and user drawings).
-- **Done When:** All 3 modes run on real Excalidraw, Pause-and-Ask places non-overlapping Q&A labels, voice/text + sketch validation returns slide-grounded corrections, YouTube-style `CC` captions sync with playback, sessions auto-save, and downloaded `.excalidraw` files open cleanly in Excalidraw.
+    - Users can download the complete `.excalidraw` file at any time (preserving numbered topic frames, AI notes, Q&A labels, and user drawings).
+- **Done When:** All 3 modes run on real Excalidraw with clean numbered topic frames (`01`, `02`, `03`...), Pause-and-Ask places non-overlapping Q&A labels beside the active topic, voice/text + sketch validation returns slide-grounded corrections, YouTube-style `CC` captions sync with playback, sessions auto-save, and downloaded `.excalidraw` files open cleanly in Excalidraw.
 
 ---
 
