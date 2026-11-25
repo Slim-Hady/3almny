@@ -34,8 +34,27 @@ export async function GET(request: Request) {
     });
   }
 
+  const appOrigin = getAppOrigin(request);
+  const expectedHost = new URL(appOrigin).host.toLowerCase();
+  const incomingHost = (
+    request.headers.get("x-forwarded-host") ?? request.headers.get("host")
+  )
+    ?.split(",")[0]
+    ?.trim()
+    .toLowerCase();
+
+  if (incomingHost && incomingHost !== expectedHost) {
+    return new NextResponse(null, {
+      status: 302,
+      headers: {
+        Location: `${appOrigin}/api/auth/google`,
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
   const state = randomBytes(32).toString("hex");
-  const redirectUri = `${getAppOrigin(request)}/api/auth/google/callback`;
+  const redirectUri = `${appOrigin}/api/auth/google/callback`;
 
   const authUrl = new URL(GOOGLE_AUTH_ENDPOINT);
   authUrl.searchParams.set("client_id", oauthConfig.clientId);

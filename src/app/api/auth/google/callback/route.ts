@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { type NextRequest, NextResponse } from "next/server";
 import { getAppOrigin, getGoogleOAuthConfig } from "@/lib/auth/env";
+import { googleHttpsRequest } from "@/lib/auth/google-http";
 import {
   OAUTH_STATE_COOKIE_NAME,
   clearOAuthStateCookie,
@@ -57,6 +58,23 @@ function deriveGoogleUsername(name: string | undefined, email: string): string {
   return "Student";
 }
 
+function summarizeGoogleErrorBody(rawText: string): string {
+  try {
+    const parsed = JSON.parse(rawText) as {
+      error?: unknown;
+      error_description?: unknown;
+    };
+    const err = typeof parsed.error === "string" ? parsed.error : "unknown";
+    const desc =
+      typeof parsed.error_description === "string"
+        ? parsed.error_description
+        : "";
+    return desc ? `${err} (${desc})` : err;
+  } catch {
+    return rawText.slice(0, 160) || "empty response";
+  }
+}
+
 export async function GET(request: NextRequest) {
   const oauthConfig = getGoogleOAuthConfig();
   if (!oauthConfig) {
@@ -69,13 +87,22 @@ export async function GET(request: NextRequest) {
   const state = searchParams.get("state");
   const storedState = request.cookies.get(OAUTH_STATE_COOKIE_NAME)?.value;
 
-  if (
-    oauthError ||
-    !code ||
-    !state ||
-    !storedState ||
-    !timingSafeStringEqual(state, storedState)
-  ) {
+  if (oauthError) {
+    console.error("[auth/google/callback] Google returned OAuth error:", oauthError);
+    const errorQuery =
+      oauthError === "access_denied" ? "oauth_cancelled" : "oauth_failed";
+    return redirectAndClearOAuthState(`/login?error=${errorQuery}`);
+  }
+
+  if (!code || !state || !storedState || !timingSafeStringEqual(state, storedState)) {
+    console.error("[auth/google/callback] Invalid callback parameters:", {
+      hasCode: Boolean(code),
+      hasState: Boolean(state),
+      hasStoredStateCookie: Boolean(storedState),
+      stateMatches:
+        Boolean(state && storedState) &&
+        timingSafeStringEqual(state!, storedState!),
+    });
     return redirectAndClearOAuthState("/login?error=oauth_failed");
   }
 
@@ -90,20 +117,24 @@ export async function GET(request: NextRequest) {
       grant_type: "authorization_code",
     });
 
-    const tokenResponse = await fetch(GOOGLE_TOKEN_ENDPOINT, {
+    const tokenResponse = await googleHttpsRequest({
+      url: GOOGLE_TOKEN_ENDPOINT,
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
       },
       body: tokenBody.toString(),
-      cache: "no-store",
     });
 
     if (!tokenResponse.ok) {
+      console.error(
+        `[auth/google/callback] Token exchange failed (${tokenResponse.status}):`,
+        summarizeGoogleErrorBody(tokenResponse.text)
+      );
       return redirectAndClearOAuthState("/login?error=oauth_failed");
     }
 
-    const tokenJson: unknown = await tokenResponse.json();
+    const tokenJson: unknown = tokenResponse.json();
     const accessToken =
       typeof tokenJson === "object" &&
       tokenJson !== null &&
@@ -113,23 +144,33 @@ export async function GET(request: NextRequest) {
         : null;
 
     if (!accessToken) {
+      console.error("[auth/google/callback] Token response missing access_token");
       return redirectAndClearOAuthState("/login?error=oauth_failed");
     }
 
-    const userInfoResponse = await fetch(GOOGLE_USERINFO_ENDPOINT, {
+    const userInfoResponse = await googleHttpsRequest({
+      url: GOOGLE_USERINFO_ENDPOINT,
+      method: "GET",
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
-      cache: "no-store",
     });
 
     if (!userInfoResponse.ok) {
+      console.error(
+        `[auth/google/callback] Userinfo request failed (${userInfoResponse.status}):`,
+        summarizeGoogleErrorBody(userInfoResponse.text)
+      );
       return redirectAndClearOAuthState("/login?error=oauth_failed");
     }
 
-    const rawProfile: unknown = await userInfoResponse.json();
+    const rawProfile: unknown = userInfoResponse.json();
     const parsedProfile = googleUserInfoSchema.safeParse(rawProfile);
     if (!parsedProfile.success) {
+      console.error(
+        "[auth/google/callback] Google profile validation failed:",
+        parsedProfile.error.issues
+      );
       return redirectAndClearOAuthState("/login?error=oauth_failed");
     }
 

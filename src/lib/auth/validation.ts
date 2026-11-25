@@ -38,11 +38,19 @@ export const loginSchema = z.object({
 export const googleUserInfoSchema = z.object({
   sub: z.string().min(1),
   email: z.string().trim().toLowerCase().email().max(255),
-  email_verified: z.literal(true),
-  name: z.string().optional(),
+  email_verified: z.union([z.literal(true), z.literal("true")]),
+  name: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((value) => {
+      const trimmed = value?.trim();
+      return trimmed && trimmed.length > 0 ? trimmed : undefined;
+    }),
   picture: z
     .string()
     .trim()
+    .nullable()
     .optional()
     .transform((value) => (value && value.length > 0 ? value : undefined)),
 });

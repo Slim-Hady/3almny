@@ -12,6 +12,8 @@ import { loginSchema } from "@/lib/auth/validation";
 const OAUTH_QUERY_MESSAGES: Record<string, string> = {
   oauth_not_configured:
     "Google sign-in is not configured right now. Use email login or Try Demo Mode.",
+  oauth_cancelled:
+    "Google sign-in was cancelled or denied. If your Google app is in Testing mode, add your email under Test users in Google Cloud Console.",
   oauth_failed: "Google sign-in could not be completed. Please try again.",
 };
 
