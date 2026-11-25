@@ -1,20 +1,23 @@
 # FR-5: Summary (Detailed & Fast) — Harness
 
-## Software Pipeline
-The `/api/summary/[pdfId]` route runs:
+## Harness Call
 ```ts
 const summary = await harness.run("summary", {
   pdfId,
   mode, // "detailed" | "fast"
-  slides,
+  justInTimeContext: { slides, totalSlides },
   schema: mode === "detailed" ? DetailedSummarySchema : FastSummarySchema,
-  cacheKey: `summary:${pdfId}:${mode}:v1`,
+  invariants: [validateSlideIndices, validatePrimaryImageSlide],
+  cacheKey: `summary:${pdfId}:${mode}:v2`,
 });
 ```
 
-## Post-Harness Software Steps
-1. **Image Injection (Detailed Mode):** Maps each `section.slideNumbers` → signed Cloudflare R2 slide PNG URLs.
-2. **DB Cache:** Stores generated JSON per `(pdfId, mode)` so switching between Detailed and Fast or re-downloading PDF costs `$0`.
-3. **PDF Renderer:** Feeds the cached JSON + R2 images into our Warm Paper HTML print template and exports a clean downloadable `.pdf`.
+## Enforceable Harness Contract
+- **Just-in-Time Context:** Strips blank pages and repeated footers before synthesis; chunks lectures `> 50` slides safely.
+- **Boundary Invariants:**
+  1. `validateSlideIndices`: Every `slideNumbers[]` and `primaryImageSlide` must lie within `1..totalSlides`.
+  2. `nonEmptyDetailedExplanation`: Every section has a non-empty `simpleExplanation` and at least 1 bullet.
+- **Remediation-Injected Self-Healing:** If `primaryImageSlide` is out of bounds or DeepSeek returns whitespace, harness injects: *"primaryImageSlide=45 exceeds totalSlides=32. Choose a valid slide from 1..32."* (1x retry → Gemini Free fallback).
+- **Post-Harness Software:** Injects signed Cloudflare R2 slide PNGs deterministically, caches JSON in PostgreSQL (`$0` re-download), exports PDF, and logs `ai_telemetry`.
 
-Full harness details: [docs/ai/2-harness-architecture.md](file:///home/mohamedhady/coding/AI_eduaction/docs/ai/2-harness-architecture.md).
+Full harness internals: [docs/ai/6-observability-and-feedback-loop.md](file:///home/mohamedhady/coding/AI_eduaction/docs/ai/6-observability-and-feedback-loop.md).
