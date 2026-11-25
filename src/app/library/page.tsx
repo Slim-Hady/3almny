@@ -120,11 +120,11 @@ function DemoLibraryView({ onExitDemo }: { onExitDemo: () => void }) {
           className="rounded-xl border-2 border-[#18181B] bg-gradient-to-r from-[#F4D37B] via-[#F4D37B] to-[#DDD6FE] p-4 shadow-[4px_4px_0px_#18181B] sm:p-5"
         >
           <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-            <div className="flex items-start gap-3">
+            <div className="flex min-w-0 flex-1 items-start gap-3">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border-2 border-[#18181B] bg-[#FFFDF8]">
                 <AlmyPixelSprite size={30} portraitOnly />
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1 rounded-[4px] border-[1.5px] border-[#18181B] bg-[#FFFDF8] px-2 py-0.5 font-mono text-[10px] font-bold text-[#18181B]">
                     <Sparkles className="h-3 w-3 text-[#E86F51]" />
@@ -142,7 +142,7 @@ function DemoLibraryView({ onExitDemo }: { onExitDemo: () => void }) {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex shrink-0 flex-wrap items-center gap-2.5">
               <Link
                 href="/signup"
                 data-testid="demo-create-account-link"

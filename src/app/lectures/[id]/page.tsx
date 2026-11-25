@@ -359,17 +359,17 @@ export default function LectureWorkspacePage() {
 function SlideInspectorCard({ slide }: { slide: SlideDetail }) {
   return (
     <article className="panel-calm overflow-hidden p-4 sm:p-5">
-      <div className="grid gap-5 lg:grid-cols-[300px_1fr]">
-        <div className="overflow-hidden rounded-lg border-[1.5px] border-[#18181B] bg-[#FAF6EE]">
+      <div className="grid items-start gap-5 lg:grid-cols-[300px_1fr]">
+        <div className="flex items-center justify-center overflow-hidden rounded-lg border-[1.5px] border-[#18181B] bg-[#FAF6EE]">
           {slide.imageUrl ? (
             <img
               src={slide.imageUrl}
               alt={`Slide ${slide.slideNumber}`}
               loading="lazy"
-              className="block h-auto w-full object-contain"
+              className="block max-h-72 w-full bg-white object-contain"
             />
           ) : (
-            <div className="flex aspect-[16/10] items-center justify-center font-mono text-xs text-[#57534E]">
+            <div className="flex aspect-[16/10] w-full items-center justify-center font-mono text-xs text-[#57534E]">
               Slide {slide.slideNumber}
             </div>
           )}
