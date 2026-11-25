@@ -29,7 +29,7 @@ Client-side auth flows, Demo Mode isolation, and "Tactile Study Studio" styling 
 | File | Role |
 | :--- | :--- |
 | `src/components/auth/BrandHeader.tsx` | Top bar with 8-bit 3almy wordmark and auth-state-aware nav controls. |
-| `src/components/auth/AuthShell.tsx` | Split layout pairing an interactive `CS201` memory preview + flip card with the auth form card. |
+| `src/components/auth/AuthShell.tsx` | Split layout pairing an interactive 8-bit **3almy** pixel-art study desk diorama (`Study` / `Coffee` / `Cheer` moods + comic note) with the auth form card. |
 | `src/components/auth/GoogleOAuthButton.tsx` | Full-navigation link to `/api/auth/google` (disabled button state during submission). |
 | `src/components/mascot/AlmyMascot.tsx` | Fixed bottom-right 8-bit **3almy** buddy: click to boop (cycles Neo-Brutalist speech bubbles with `YES` / `NO` replies) + 1-click hide/show toggle. |
 | `src/app/page.tsx` | Landing page with interactive 4-step isometric `CS201` pointer diagram and auth-aware hero CTAs (`Get Started Free` / `Log In` / `Try Demo Mode`, or `Open Library` / `Continue Demo`). |
