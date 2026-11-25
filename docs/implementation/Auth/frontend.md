@@ -28,11 +28,11 @@ Client-side auth flows, Demo Mode isolation, and "Tactile Study Studio" styling 
 
 | File | Role |
 | :--- | :--- |
-| `src/components/auth/BrandHeader.tsx` | Top bar with 8-bit 3almny wordmark and auth-state-aware nav controls. |
-| `src/components/auth/AuthShell.tsx` | Split layout pairing an interactive 8-bit **3almny** pixel-art study desk diorama (`Study` / `Coffee` / `Cheer` moods + comic note) with the auth form card. |
+| `src/components/auth/BrandHeader.tsx` | Top bar with 8-bit 3almny wordmark, auth-state-aware nav controls, and a top-right read-only user profile popover (username, email, sign-in method, and **Log Out**). |
+| `src/components/auth/AuthShell.tsx` | Split layout pairing an interactive 8-bit **3almny** pure-CSS pixel-art study desk diorama (`Study` / `Coffee` / `Cheer` moods + comic note) with the auth form card. |
 | `src/components/auth/GoogleOAuthButton.tsx` | Full-navigation link to `/api/v1/auth/google` (disabled button state during submission). |
 | `src/components/mascot/AlmyMascot.tsx` | Fixed bottom-right 8-bit **3almny** buddy: click to boop (cycles Neo-Brutalist speech bubbles with `YES` / `NO` replies) + 1-click hide/show toggle. |
 | `src/app/page.tsx` | Landing page with interactive 4-step isometric `CS201` pointer diagram and auth-aware hero CTAs (`Get Started Free` / `Log In` / `Try Demo Mode`, or `Open Library` / `Continue Demo`). |
 | `src/app/(auth)/login/page.tsx` | Client-Zod validated login form, `?error=oauth_not_configured` / `oauth_failed` banner, Google OAuth button, and Try Demo button. |
 | `src/app/(auth)/signup/page.tsx` | Client-Zod validated registration form (`username`, `email`, `password`) with field-level errors and instant `/library` transition. |
-| `src/app/library/page.tsx` | Client Auth Guard (`unauthenticated -> /login`), Authenticated Account Card + FR-2 ready empty state + **Log Out**, or Demo Mode Banner + 3 interactive sample lecture cards + **Exit Demo**. |
+| `src/app/library/page.tsx` | Client Auth Guard (`unauthenticated -> /login`), Authenticated FR-2 `LectureLibraryWorkspace` (PDF upload & library grid), or Demo Mode Banner + 3 interactive sample lecture cards + **Exit Demo**. |

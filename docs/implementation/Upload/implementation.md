@@ -1,60 +1,80 @@
-# FR-2 Implementation Summary — Cloudflare R2 PDF Upload & Lecture Library
+# PDF Upload & Lecture Library (`FR-2`) — How It Works & Implementation Overview
 
-This document records the implemented FR-2 stack for **3almny** under `/api/v1/lectures/*`, backed by Cloudflare R2 (`3almny-lectures`), PostgreSQL (Prisma 7), local slide extraction (`pdfjs-dist` + `pdftoppm`), and selective Vision OCR (`ocr_slide_v2`).
-
----
-
-## 1. Database Schema (`prisma/schema.prisma`)
-
-- Added `UploadStatus` (`uploading`, `uploaded`, `failed`), `ProcessingStatus` (`pending`, `extracting`, `ready`, `failed`), and `SlideCategory` (`study_content`, `logistics`).
-- Added `Lecture` (linked to `User` with `onDelete: Cascade`), `Slide` (unique `[lectureId, slideNumber]`, cascade delete), and `AiTelemetry` (records OCR model, provider, retries, latency, and error codes).
+Entry point for the shipped **FR-2 PDF Upload, Cloudflare R2 Storage, Slide Extraction & Lecture Library** slice of **3almny**. All endpoints live under `/api/v1/lectures/*` and use the global `withErrorHandler` middleware.
 
 ---
 
-## 2. Cloudflare R2 Storage (`src/lib/storage/r2.ts`)
+## How File Uploading Works (Step-by-Step)
 
-- Uses `@aws-sdk/client-s3` + `@aws-sdk/s3-request-presigner` + `@smithy/node-http-handler` with an **IPv4-first `https.Agent({ family: 4, keepAlive: true })`** to avoid IPv6 Happy-Eyeballs timeouts.
-- Resolves endpoint from `S3_API` (or `https://${CLOUD_FLARE_R2_ID}.r2.cloudflarestorage.com`) and bucket from `R2_BUCKET_NAME` (defaults to `3almny-lectures`).
-- Enforces per-user, per-lecture object isolation:
-  - Source PDF: `users/{userId}/lectures/{lectureId}/source.pdf`
-  - Slide PNGs: `users/{userId}/lectures/{lectureId}/slides/slide-{NNN}.png`
-- When `R2_ACCESS_KEY_ID` or `R2_SECRET_ACCESS_KEY` is missing in `.env`, throws `ServiceUnavailableError` (`503 R2_NOT_CONFIGURED`) via `withErrorHandler`.
+```mermaid
+sequenceDiagram
+    actor Student
+    participant UI as Browser UI (/library)
+    participant API as POST /api/v1/lectures/upload
+    participant R2 as Cloudflare R2 (3almny-lectures)
+    participant DB as PostgreSQL (Prisma 7)
+    participant BG as Background Pipeline (Next.js after)
+    participant AI as Vision OCR (Gemini / OpenCode)
+
+    Student->>UI: Drag-drop or pick PDF(s) (max 20 MB)
+    UI->>UI: Pre-flight check (.pdf, size <= 20 MB, %PDF- header)
+    UI->>API: XHR multipart POST (live 0% -> 100% progress bar)
+    API->>API: Verify auth cookie, size <= 20 MB, and %PDF- magic bytes
+    API->>R2: PutObject users/{userId}/lectures/{lectureId}/source.pdf
+    API->>DB: Create Lecture (uploadStatus=uploaded, processingStatus=extracting)
+    API-->>UI: 201 Created { lecture }
+    API--)BG: Schedule processLecturePipeline() via after()
+
+    loop Every 2s while status is extracting
+        UI->>DB: GET /api/v1/lectures (live Preparing X/Y progress)
+    end
+
+    BG->>BG: pdfjs-dist extracts text, images, logos (>50%), reveals (>85%)
+    loop Batches of 20 pages
+        BG->>BG: pdftoppm renders slide PNGs (130 DPI)
+        BG->>R2: Upload slides/slide-{NNN}.png (max 5 concurrent)
+        opt rawText < 30 chars OR hasEmbeddedVisual
+            BG->>AI: ocr_slide_v2 (max 3 concurrent, Zod + 1x retry)
+            BG->>DB: Log AiTelemetry
+        end
+        BG->>DB: Save Slide rows & increment processedSlides
+    end
+    BG->>DB: Mark Lecture processingStatus = ready
+    UI-->>Student: Card turns Ready -> Open /lectures/{id}
+```
+
+### Why the Pipeline Is Split Into Two Stages
+1. **Stage 1 — Fast Upload (`Uploading → Uploaded`):**
+   - Browser validates `.pdf`, `<= 20 MB`, and `%PDF-` header bytes *before* uploading a single byte.
+   - Uploads via `XMLHttpRequest` (`multipart/form-data`) to `POST /api/v1/lectures/upload` for real-time `%` progress without requiring Cloudflare R2 CORS rules.
+   - Server re-validates every guard, stores the PDF in Cloudflare R2 (`users/{userId}/lectures/{lectureId}/source.pdf`), creates the `Lecture` record, and immediately returns `201 Created`.
+2. **Stage 2 — Background Slide Preparation (`Preparing X/Y → Ready`):**
+   - Runs asynchronously after the HTTP response via Next.js 15 `after()`.
+   - Parses every page locally with `pdfjs-dist` (`$0`), renders crisp PNGs in 20-page batches via `pdftoppm`, uploads slide PNGs to R2, and runs Vision OCR (`ocr_slide_v2`) **only** on sparse/scanned slides or slides with real embedded diagrams (ignoring repeated university logos).
+   - Updates `processedSlides` in PostgreSQL after each batch while `/library` polls every 2 seconds.
+   - If extraction fails (e.g., password-protected or corrupted PDF), the original PDF remains in R2 and the student can click **Retry** (`POST /api/v1/lectures/[id]/retry`) without re-uploading.
 
 ---
 
-## 3. Versioned API Routes (`/api/v1/lectures/*`)
+## Detail Docs (Read Only What Your Task Needs)
 
-All routes use `withErrorHandler` (zero manual `try/catch` boilerplate) and `requireAuthenticatedUser()` with strict `userId` ownership isolation:
+- **Backend, R2 Storage & Extraction Pipeline:** [`backend.md`](./backend.md) — Prisma schema (`Lecture`, `Slide`, `AiTelemetry`), IPv4-first R2 client, `/api/v1/lectures/*` endpoints, `pdfjs-dist` + `pdftoppm`, and `ocr_slide_v2` Vision OCR harness.
+- **Frontend UI & Student UX:** [`frontend.md`](./frontend.md) — `LectureUploadZone`, `LectureLibraryWorkspace`, `/lectures/[id]`, XHR upload queue, 2-second polling, sequential multi-select study queue, and non-technical copy guidelines.
+- **Verification & QA:** [`verification.md`](./verification.md) — Automated guard/extraction tests (`scripts/verify-lectures.ts`), live Cloudflare R2 smoke test (`3almny-lectures`), Playwright UI check, and re-run commands.
+- **Original Plan:** [`plan.md`](./plan.md) — Initial FR-2 architecture & rollout plan.
 
-| Endpoint | Method | Behavior |
+---
+
+## Quick File Map
+
+| Layer | File | Purpose |
 | :--- | :--- | :--- |
-| `/api/v1/lectures` | `GET` | Lists current user's lectures newest-first + safe R2 configuration status. |
-| `/api/v1/lectures/upload` | `POST` | Multipart `.pdf` upload with strict `.pdf` MIME, `<= 20 MB`, and `%PDF-` magic-bytes guards. Uploads to R2, persists `Lecture`, and runs background slide extraction via Next.js `after()`. |
-| `/api/v1/lectures/upload-url` | `POST` | Generates a 5-minute presigned R2 `PUT` URL for direct browser uploads. |
-| `/api/v1/lectures/[id]/complete` | `POST` | Verifies presigned R2 object size + `%PDF-` magic bytes and triggers background extraction. |
-| `/api/v1/lectures/[id]` | `GET` | Returns lecture details, ordered slides, and short-lived signed R2 URLs for the PDF and slide PNGs. |
-| `/api/v1/lectures/[id]/retry` | `POST` | Resets error state and re-runs slide extraction from the stored R2 PDF. |
-| `/api/v1/lectures/[id]` | `DELETE` | Deletes all R2 objects under `users/{userId}/lectures/{lectureId}/` and cascades DB deletion. |
-
----
-
-## 4. Slide Extraction & Vision OCR Pipeline
-
-- **Local Extraction (`src/lib/lectures/pdf-extractor.ts`):**
-  - Parses text & image operators with `pdfjs-dist/legacy/build/pdf.mjs`.
-  - Detects password-protected PDFs, corrupted files, and 0-page decks with clear user-facing errors.
-  - Deduplicates repeated university logos appearing on `> 50%` of pages so logos do not trigger Vision OCR.
-  - Flags incremental reveal slides (`> 85%` token overlap with previous slide).
-  - Classifies pure-text cover, syllabus, office-hours, outline, references, and Q&A slides as `logistics` locally at `$0`.
-  - Renders slide PNGs in safe 20-page batches via `pdftoppm` (`execFile`, no shell).
-- **Selective Vision OCR (`src/lib/ai/ocr-slide.ts`):**
-  - Runs `ocr_slide_v2` ONLY when `rawText.length < 30 || hasEmbeddedVisual`, capped at 3 concurrent calls.
-  - Uses IPv4-first HTTPS (`src/lib/http/ipv4-https.ts`), Gemini Vision primary with OpenCode failover, Zod boundary validation, 1x self-healing retry, telemetry logging, and single-page fault isolation.
-
----
-
-## 5. Frontend UI (`/library` & `/lectures/[id]`)
-
-- [`LectureUploadZone.tsx`](/home/mohamedhady/coding/AI_eduaction/src/components/lectures/LectureUploadZone.tsx): Multi-file drag-and-drop drop-zone with client-side `.pdf` + `20 MB` + `%PDF-` magic-byte validation, live XHR `%` progress bars, retry/dismiss controls, and R2 credential guidance banner.
-- [`LectureLibraryWorkspace.tsx`](/home/mohamedhady/coding/AI_eduaction/src/components/lectures/LectureLibraryWorkspace.tsx): 2-second auto-polling during extraction, two-stage status badges, multi-select sequential study queue (`PDF 1 -> PDF 2`), and inline delete confirmation.
-- [`src/app/lectures/[id]/page.tsx`](/home/mohamedhady/coding/AI_eduaction/src/app/lectures/%5Bid%5D/page.tsx): Lecture workspace displaying extracted slide PNGs, `Study Content` vs `Logistics` filters, Vision OCR diagram/equation output, and the 5 studio tabs ready for FR-3 through FR-7.
+| **Database** | [`prisma/schema.prisma`](../../../prisma/schema.prisma) | `Lecture`, `Slide`, `AiTelemetry`, and upload/processing enums |
+| **Storage** | [`src/lib/storage/r2.ts`](../../../src/lib/storage/r2.ts) | IPv4-first Cloudflare R2 S3 client, key builders, signed URLs, prefix delete |
+| **Validation** | [`src/lib/lectures/validation.ts`](../../../src/lib/lectures/validation.ts) | 20 MB cap, `.pdf` MIME, `%PDF-` magic-bytes check, Zod schemas |
+| **Extractor** | [`src/lib/lectures/pdf-extractor.ts`](../../../src/lib/lectures/pdf-extractor.ts) | `pdfjs-dist` parser, logo dedup, incremental reveals, logistics filter, `pdftoppm` |
+| **Vision OCR** | [`src/lib/ai/ocr-slide.ts`](../../../src/lib/ai/ocr-slide.ts) | `ocr_slide_v2` Gemini primary + OpenCode fallback, Zod + 1x self-heal, telemetry |
+| **Orchestrator** | [`src/lib/lectures/process-lecture.ts`](../../../src/lib/lectures/process-lecture.ts) | 20-page batched extraction, R2 PNG upload, selective OCR, DB progress |
+| **API Routes** | [`src/app/api/v1/lectures/`](../../../src/app/api/v1/lectures/route.ts) | List, upload, presigned upload-url, complete, detail, retry, delete |
+| **Frontend** | [`src/components/lectures/`](../../../src/components/lectures/LectureUploadZone.tsx) | Drag-and-drop upload zone, library grid, polling, sequential queue |
+| **Workspace** | [`src/app/lectures/[id]/page.tsx`](../../../src/app/lectures/%5Bid%5D/page.tsx) | Per-lecture slide inspector & 5-tab study studio shell |

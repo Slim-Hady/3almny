@@ -13,7 +13,7 @@ University students don't lack AI tools—they suffer from the **Illusion of Com
 - Reading long AI text replies or watching generated videos feels productive, yet students blank out in exams when asked to explain or draw a concept.
 - Visual learning sites like **System Design** and **Algo Lab** are amazing, but they only cover fixed topics—they don't work on *your professor's 80-slide lecture* due next week.
 
-**3almny solves both:** Upload any lecture PDF (up to 20 MB) and learn it step by step through animated 2.5D visuals, pen-and-paper Excalidraw tutoring, and active teach-back checks—with each PDF kept in its own clean workspace, accompanied everywhere by **3almy**, your 8-bit study buddy.
+**3almny solves both:** Upload any lecture PDF (up to 20 MB) and learn it step by step through animated 2.5D visuals, pen-and-paper Excalidraw tutoring, and active teach-back checks—with each PDF kept in its own clean workspace, accompanied everywhere by **3almny**, your 8-bit study buddy.
 
 ```mermaid
 flowchart LR
@@ -57,15 +57,22 @@ Feels like a private teacher explaining with pen and paper in **simple English**
 
 ---
 
+## Implementation Docs
+
+- **FR-1 Authentication & Access:** [`docs/implementation/Auth/implementation.md`](./docs/implementation/Auth/implementation.md)
+- **FR-2 PDF Upload, Cloudflare R2 & Lecture Library:** [`docs/implementation/Upload/implementation.md`](./docs/implementation/Upload/implementation.md)
+
+---
+
 ## High-Level Requirements & Done Criteria
 
-*(Full numbered specifications & technical details live in [docs/requirements/req.md](/home/mohamedhady/coding/AI_eduaction/docs/requirements/req.md) and visual design rules in [docs/theme/theme.md](/home/mohamedhady/coding/AI_eduaction/docs/theme/theme.md).)*
+*(Full numbered specifications & technical details live in [docs/requirements/req.md](./docs/requirements/req.md) and visual design rules in [docs/theme/theme.md](./docs/theme/theme.md).)*
 
 1. **Accounts, PDF Upload & Lecture Library**
    - Supports Email/Password + Google login (plus quick frontend Demo access), PDF upload up to 20 MB to Cloudflare R2 with split upload/extraction statuses, delete, and isolated per-PDF sessions (multi-PDF actions run `1 → 2 → 3` separately).
    - *Done when:* Users can sign in, upload a PDF with live status feedback, and resume or delete any lecture independently.
 2. **Isometric 2.5D Visual Lesson**
-   - Generates cached, animated step-by-step 2.5D lessons organized into collapsible Topic Folders on the left, skips syllabus/grading slides, turns plain verbal concepts into interactive Flip Flashcards, and includes playback controls, Draw-to-Unlock checks, and the **3almy** 8-bit mascot.
+   - Generates cached, animated step-by-step 2.5D lessons organized into collapsible Topic Folders on the left, skips syllabus/grading slides, turns plain verbal concepts into interactive Flip Flashcards, and includes playback controls, Draw-to-Unlock checks, and the **3almny** 8-bit mascot.
    - *Done when:* Students can navigate folders, flip flashcards, and play/replay smooth 2.5D animations from any uploaded PDF.
 3. **Excalidraw Whiteboard Tutor (2.1 / 2.2 / 2.3)**
    - Runs **Live Tutor** (pause + labeled Q&A on same board), **Guided Check** (voice/text + sketch checks mid-lesson), and **Teach It Back** (full student explanation graded against slides) with auto-save, mute/type fallback, and `.excalidraw` download.
