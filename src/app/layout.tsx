@@ -31,12 +31,40 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.APP_URL || "http://localhost:3000"),
   title: {
     default: "3almny — Tactile Study Studio",
     template: "%s | 3almny",
   },
   description:
     "Turn dense university lecture slides into animated step-by-step visual lessons, Excalidraw active recall, and simple-English cheat sheets.",
+  icons: {
+    icon: [
+      { url: "/images/3almny-icon.png", sizes: "512x512", type: "image/png" },
+      {
+        url: "/images/3almny-oauth-logo-120x120.png",
+        sizes: "120x120",
+        type: "image/png",
+      },
+    ],
+    shortcut: "/images/3almny-icon.png",
+    apple: [
+      { url: "/images/3almny-icon.png", sizes: "512x512", type: "image/png" },
+    ],
+  },
+  openGraph: {
+    title: "3almny — Tactile Study Studio",
+    description:
+      "Turn dense university lecture slides into animated step-by-step visual lessons, Excalidraw active recall, and simple-English cheat sheets.",
+    images: [
+      {
+        url: "/images/3almny-icon.png",
+        width: 512,
+        height: 512,
+        alt: "3almny 8-bit study studio icon",
+      },
+    ],
+  },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
