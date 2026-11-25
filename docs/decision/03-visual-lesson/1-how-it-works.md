@@ -4,15 +4,15 @@
 
 ```mermaid
 flowchart LR
-    S["Parsed Slides\n(Text + Full Diagram Descriptions)"] --> FLT["1. Logistics Filter\nDrops Syllabus / Grading / Office Hours"]
-    FLT --> AI["2. Topic Folder Splitter &\nTimeline Planner AI"]
-    AI --> JSON["Strict Folder + Scene JSON\n(Cached in DB)"]
-    JSON --> SB["Left Sidebar:\nCollapsible Topic Folders\n(Or 1 Flat Item if Short)"]
+    S["Parsed Slides<br/>(Text + Diagram Descriptions)"] --> FLT["1. Logistics Filter<br/>Drops Syllabus, Grading, Office Hours"]
+    FLT --> AI["2. Topic Folder Splitter<br/>and Timeline Planner AI"]
+    AI --> JSON["Strict Folder + Scene JSON<br/>(Cached in DB)"]
+    JSON --> SB["Left Sidebar:<br/>Collapsible Topic Folders<br/>(Or 1 Flat Item if Short)"]
     JSON --> R{"Study Content Type?"}
-    R -->|Visualizable (Priority)| E["2.5D Morphing SVG Engine\n(5 Isometric Templates + Framer Motion)"]
-    R -->|Plain Verbal Concept| FC["Interactive Flip Flashcard Deck\n(Active Recall Front/Back)"]
-    E --> P["Playback Controls\nPlay / Pause / Replay / Timeline"]
-    E --> D["Draw-to-Unlock Check\n(Every 1–2 Steps)"]
+    R -->|"Visualizable first"| E["2.5D Morphing SVG Engine<br/>(5 Isometric Templates + Framer Motion)"]
+    R -->|"Plain verbal concept"| FC["Interactive Flip Flashcard Deck<br/>(Active Recall Front and Back)"]
+    E --> P["Playback Controls<br/>Play, Pause, Replay, Timeline"]
+    E --> D["Draw-to-Unlock Check<br/>(Every 1-2 Steps)"]
 ```
 
 ## Why It Works Like This

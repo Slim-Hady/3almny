@@ -4,13 +4,13 @@ Simple, modern, TypeScript end-to-end stack—**fully Dockerized** so anyone can
 
 ```mermaid
 flowchart TB
-    subgraph Docker["Docker Compose (One-Command Local & Production Run)"]
-        UI["Next.js 15 (App Router + TypeScript + Tailwind)\nFramer Motion (2.5D SVG) + @excalidraw/excalidraw + pdf.js"]
-        API["Next.js Route Handlers (Backend API)\nCustom JWT Auth + Zod Validation + AI Harness"]
-        DB["Standard PostgreSQL 16 Container (Persistent Volume)\nUsers, PDFs, Cached JSON, Boards, Chats"]
+    subgraph Docker["Docker Compose - Local and Production"]
+        UI["Next.js 15 (App Router, TypeScript, Tailwind)<br/>Framer Motion 2.5D SVG + Excalidraw + pdf.js"]
+        API["Next.js Route Handlers (Backend API)<br/>Custom JWT Auth + Zod Validation + AI Harness"]
+        DB["Standard PostgreSQL 16 (Persistent Volume)<br/>Users, PDFs, Cached JSON, Boards, Chats"]
     end
-    R2["Cloudflare R2\nOriginal PDFs (<=20MB) + Slide PNG Images"]
-    AI["AI Harness\nOpenCode Go + Gemini Free API + Browser Web Speech"]
+    R2["Cloudflare R2<br/>Original PDFs (max 20 MB) + Slide PNGs"]
+    AI["AI Harness<br/>OpenCode Go + Gemini Free API + Web Speech"]
 
     UI <--> API
     API <--> DB

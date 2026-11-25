@@ -22,13 +22,13 @@ Every AI feature calls one central TypeScript module (`lib/ai/harness.ts`). No U
 ```mermaid
 sequenceDiagram
     participant F as Feature Route
-    participant H as AIHarness (Single Boundary)
-    participant DB as Postgres Cache & Telemetry
+    participant H as AIHarness
+    participant DB as Postgres Cache and Telemetry
     participant OG as OpenCode Go
     participant GF as Gemini Free
 
-    F->>H: run({ task, pdfId, payload })
-    H->>DB: Check cache (pdfId + task + promptVersion)
+    F->>H: run(task, pdfId, payload)
+    H->>DB: Check cache (pdfId, task, promptVersion)
     alt Cache Hit
         DB-->>H: Cached validated JSON
         H->>DB: Log telemetry (cacheHit=true, $0)
@@ -36,11 +36,11 @@ sequenceDiagram
     else Cache Miss
         H->>H: Assemble Just-in-Time Context + XML Guard
         H->>OG: Call Primary (+ x-opencode-session)
-        alt Primary Fails (429 / 5xx / Timeout)
+        alt Primary Fails (429, 5xx, Timeout)
             H->>GF: Failover to Backup Model
         end
         H->>H: Check Zod + Domain Invariants
-        alt Invariant Violated / Empty Whitespace
+        alt Invariant Violated or Empty Whitespace
             H->>OG: 1x Self-Heal Retry (with Remediation Hint)
         end
         H->>DB: Save Cache + Log ai_telemetry

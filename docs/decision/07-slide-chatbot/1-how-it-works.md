@@ -5,13 +5,13 @@
 ```mermaid
 flowchart LR
     subgraph SplitScreen["Split-Screen Study Window"]
-        L["Left: Original PDF Viewer (pdf.js)\nIntersectionObserver tracks active slideNumber"]
-        R["Right: Slide Chatbot\nShows badge: 'Focused on Slide 14'"]
+        L["Left: Original PDF Viewer (pdf.js)<br/>Tracks active slideNumber automatically"]
+        R["Right: Slide Chatbot<br/>Shows badge: Focused on Slide 14"]
     end
-    L -->|Auto-tracks activeSlide + highlightedText| API["/api/chat/[pdfId]"]
-    R -->|Student Question| API
-    API --> CTX["Context Builder:\nActive Slide PNG + Text\n+ Neighbor Slides (N-1, N+1)\n+ Lecture Outline + Last 6 Messages"]
-    CTX --> AI["Streaming AI Reply\n(Simple English + Exact Slide Citations)"]
+    L -->|"Active slide and highlight"| API["/api/chat/:pdfId"]
+    R -->|"Student question"| API
+    API --> CTX["Context Builder:<br/>Active Slide PNG + Text<br/>+ Neighbor Slides (N-1, N+1)<br/>+ Lecture Outline + Last 6 Messages"]
+    CTX --> AI["Streaming AI Reply<br/>(Simple English + Exact Slide Citations)"]
     AI --> R
     AI --> DB["Save Chat History per pdfId"]
 ```

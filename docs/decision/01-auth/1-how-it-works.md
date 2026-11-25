@@ -4,14 +4,14 @@
 
 ```mermaid
 flowchart LR
-    U["Student / Judge"] --> C{"Choose Entry"}
-    C -->|Sign Up / Login| E["Email + Password\n(bcrypt + Docker Postgres)"]
-    C -->|One Click| G["Google OAuth Callback\n(Upsert User in Postgres)"]
-    C -->|Instant Try| D["Frontend Demo Mode\n(Local Guest State)"]
-    E --> JWT["Issue Signed JWT\n(HTTP-only Cookie via jose)"]
+    U["Student or Judge"] --> C{"Choose Entry"}
+    C -->|"Sign Up or Login"| E["Email + Password<br/>(bcrypt + Docker Postgres)"]
+    C -->|"One Click"| G["Google OAuth Callback<br/>(Upsert User in Postgres)"]
+    C -->|"Instant Try"| D["Frontend Demo Mode<br/>(Local Guest State)"]
+    E --> JWT["Issue Signed JWT<br/>(HttpOnly Cookie via jose)"]
     G --> JWT
-    JWT --> L["Lecture Library\n(User's Saved PDFs)"]
-    D --> DL["Lecture Library\n(Pre-loaded Demo PDFs)"]
+    JWT --> L["Lecture Library<br/>(User Saved PDFs)"]
+    D --> DL["Lecture Library<br/>(Pre-loaded Demo PDFs)"]
 ```
 
 ## Why It Works Like This

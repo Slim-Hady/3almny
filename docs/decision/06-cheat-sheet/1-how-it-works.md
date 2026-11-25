@@ -4,10 +4,10 @@
 
 ```mermaid
 flowchart LR
-    S["Parsed Lecture Slides\n(1 PDF Only)"] --> AI["AI Cheat Sheet Extractor\n(Definitions, Formulas, Traps, Steps)"]
-    AI --> JSON["Structured Color-Tagged JSON\n(Cached in DB)"]
-    JSON --> T["3almny Multi-Column Grid Template\nWarm Paper + Coral / Mint / Butter / Lavender Cards"]
-    T --> PDF["1–2 Page Print-Ready PDF Download"]
+    S["Parsed Lecture Slides<br/>(1 PDF Only)"] --> AI["AI Cheat Sheet Extractor<br/>(Definitions, Formulas, Traps, Steps)"]
+    AI --> JSON["Structured Color-Tagged JSON<br/>(Cached in DB)"]
+    JSON --> T["3almny Multi-Column Grid Template<br/>Warm Paper + Coral, Mint, Butter, Lavender Cards"]
+    T --> PDF["1-2 Page Print-Ready PDF Download"]
 ```
 
 ## Why It Works Like This

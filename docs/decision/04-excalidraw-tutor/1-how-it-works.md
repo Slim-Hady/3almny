@@ -4,12 +4,12 @@
 
 ```mermaid
 flowchart TB
-    PDF["Parsed Lecture Slides"] --> TP["1. Topic Planner AI\nGroups slides into ordered Topics\n01, 02, 03..."]
-    TP --> EX["2. Real @excalidraw/excalidraw Canvas\nNumbered Topic Frames + Ordered Sub-Notes"]
-    EX --> M1["Mode 2.1: Live Tutor\nTTS + CC Captions + Progressive Draw"]
-    EX --> M2["Mode 2.2: Guided Check\nPause -> Student Mic/Type/Draw -> AI Grades"]
-    EX --> M3["Mode 2.3: Teach It Back\nFresh Board -> Student Explains All -> Readiness Score"]
-    M1 -->|Pause & Ask| QA["Coordinate Finder\nPlaces Q&A Box beside Active Topic Frame"]
+    PDF["Parsed Lecture Slides"] --> TP["1. Topic Planner AI<br/>Groups slides into ordered Topics<br/>01, 02, 03..."]
+    TP --> EX["2. Real Excalidraw Canvas<br/>Numbered Topic Frames + Ordered Sub-Notes"]
+    EX --> M1["Mode 2.1: Live Tutor<br/>TTS + CC Captions + Progressive Draw"]
+    EX --> M2["Mode 2.2: Guided Check<br/>Pause → Student Mic/Type/Draw → AI Grades"]
+    EX --> M3["Mode 2.3: Teach It Back<br/>Fresh Board → Student Explains → Readiness Score"]
+    M1 -->|"Pause and Ask"| QA["Coordinate Finder<br/>Places Q&A Box beside Active Topic Frame"]
     EX --> Save["Auto-Save to DB + Download .excalidraw"]
 ```
 

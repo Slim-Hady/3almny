@@ -4,13 +4,13 @@
 
 ```mermaid
 flowchart LR
-    S["Parsed Slides\n(Text + R2 Slide PNG URLs)"] --> M{"User Picks Mode"}
-    M -->|Detailed| D["AI Generates Slide-by-Slide\nSimple-English JSON"]
-    M -->|Fast| F["AI Generates Headlines,\nTakeaways & Equations JSON"]
-    D --> I["Software Injects Real R2 Slide PNGs\nInline Next to Each Slide Section"]
+    S["Parsed Slides<br/>(Text + R2 Slide PNG URLs)"] --> M{"User Picks Mode"}
+    M -->|"Detailed"| D["AI Generates Slide-by-Slide<br/>Simple-English JSON"]
+    M -->|"Fast"| F["AI Generates Headlines,<br/>Takeaways and Equations JSON"]
+    D --> I["Software Injects Real R2 Slide PNGs<br/>Inline Next to Each Slide Section"]
     I --> V["On-Screen Reader + Print HTML Template"]
     F --> V
-    V --> PDF["Download Clean PDF\n(PDF Export Only)"]
+    V --> PDF["Download Clean PDF<br/>(PDF Export Only)"]
 ```
 
 ## Why It Works Like This

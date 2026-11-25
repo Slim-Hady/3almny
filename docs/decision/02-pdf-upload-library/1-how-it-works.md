@@ -4,16 +4,16 @@
 
 ```mermaid
 flowchart LR
-    U["Student Picks PDF (<=20MB)"] --> V["Validate Type & Size"]
+    U["Student Picks PDF (max 20 MB)"] --> V["Validate Type and Size"]
     V --> S1["Status: Uploading"]
-    S1 --> R2["Upload to Cloudflare R2\n(Presigned URL)"]
-    R2 --> S2["Status: Uploaded -> Extracting Slides"]
-    S2 --> P["Parse Each Page (pdf.js / mupdf)\nExtract Text + Render Slide PNG"]
-    P --> C{"Text < 30 chars\nOR Embedded Diagram?"}
-    C -->|Yes| OCR["Run Free Vision OCR\n(gemini-3.5-flash-lite)"]
-    C -->|No (Pure Digital Text)| DB["Save Slides in DB\n+ PNGs in R2"]
+    S1 --> R2["Upload to Cloudflare R2<br/>(Presigned URL)"]
+    R2 --> S2["Status: Uploaded → Extracting Slides"]
+    S2 --> P["Parse Each Page (pdf.js)<br/>Extract Text + Render Slide PNG"]
+    P --> C{"Under 30 chars<br/>OR Embedded Diagram?"}
+    C -->|"Yes"| OCR["Run Free Vision OCR<br/>(gemini-3.5-flash-lite)"]
+    C -->|"No - Pure Digital Text"| DB["Save Slides in DB<br/>+ PNGs in R2"]
     OCR --> DB
-    DB --> Ready["Status: Ready\n(Opens Isolated Lecture Workspace)"]
+    DB --> Ready["Status: Ready<br/>(Opens Isolated Lecture Workspace)"]
 ```
 
 ## Why It Works Like This
