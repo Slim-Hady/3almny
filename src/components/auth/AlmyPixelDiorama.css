@@ -1,0 +1,279 @@
+/*
+ * Pure CSS 8-bit Pixel-Art Study Diorama (80 × 54 virtual pixel grid).
+ * Uses CSS Container Queries (--u = 1.25cqi = 1/80th of width) and layered
+ * linear-gradient pixel rectangles so every edge renders crisp at any size
+ * with zero inline SVG markup.
+ *
+ * Note: CSS `background` paints layers TOP-TO-BOTTOM (first listed = topmost).
+ */
+
+.almy-diorama {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 80 / 54;
+  container-type: inline-size;
+  --u: 1.25cqi;
+  background-color: #faf6ee;
+  overflow: hidden;
+  user-select: none;
+  image-rendering: pixelated;
+}
+
+.almy-diorama__layer {
+  position: absolute;
+  inset: 0;
+  background-repeat: no-repeat;
+}
+
+/* ==========================================================================
+   1. Room Backdrop, Chalkboard Frame, Sticky Notes, Lamp, Desk & Books
+   ========================================================================== */
+.almy-diorama__room {
+  background:
+    /* Stacked Pixel Lecture Books on Left of Desk (topmost in room layer) */
+    linear-gradient(#ddd6fe 0 0) calc(7 * var(--u)) calc(30 * var(--u)) / calc(9 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(6 * var(--u)) calc(29 * var(--u)) / calc(11 * var(--u)) calc(4 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(7 * var(--u)) calc(35 * var(--u)) / calc(7 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#b8e0a8 0 0) calc(5 * var(--u)) calc(34 * var(--u)) / calc(12 * var(--u)) calc(3 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(4 * var(--u)) calc(33 * var(--u)) / calc(14 * var(--u)) calc(5 * var(--u)) no-repeat,
+
+    /* Pixel Wooden Desk + Legs */
+    linear-gradient(#57534e 0 0) calc(73 * var(--u)) calc(46 * var(--u)) / calc(2 * var(--u)) calc(8 * var(--u)) no-repeat,
+    linear-gradient(#57534e 0 0) calc(5 * var(--u)) calc(46 * var(--u)) / calc(2 * var(--u)) calc(8 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(72 * var(--u)) calc(46 * var(--u)) / calc(4 * var(--u)) calc(8 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(4 * var(--u)) calc(46 * var(--u)) / calc(4 * var(--u)) calc(8 * var(--u)) no-repeat,
+    linear-gradient(#e8e0d0 0 0) calc(0 * var(--u)) calc(46 * var(--u)) / calc(80 * var(--u)) calc(8 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(0 * var(--u)) calc(44 * var(--u)) / calc(80 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#e09a52 0 0) calc(0 * var(--u)) calc(40 * var(--u)) / calc(80 * var(--u)) calc(4 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(0 * var(--u)) calc(38 * var(--u)) / calc(80 * var(--u)) calc(2 * var(--u)) no-repeat,
+
+    /* Warm Retro Desk Lamp (left side) */
+    linear-gradient(#f4d37b 0 0) calc(15 * var(--u)) calc(17 * var(--u)) / calc(3 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#e86f51 0 0) calc(14 * var(--u)) calc(14 * var(--u)) / calc(4 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(13 * var(--u)) calc(13 * var(--u)) / calc(6 * var(--u)) calc(4 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(11 * var(--u)) calc(16 * var(--u)) / calc(4 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(10 * var(--u)) calc(18 * var(--u)) / calc(2 * var(--u)) calc(6 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(9 * var(--u)) calc(23 * var(--u)) / calc(2 * var(--u)) calc(13 * var(--u)) no-repeat,
+    linear-gradient(#e86f51 0 0) calc(7 * var(--u)) calc(37 * var(--u)) / calc(6 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(6 * var(--u)) calc(36 * var(--u)) / calc(8 * var(--u)) calc(2 * var(--u)) no-repeat,
+
+    /* Pixel Sticky Notes pinned right of board */
+    linear-gradient(rgb(24 24 27 / 0.55) 0 0) calc(69 * var(--u)) calc(21 * var(--u)) / calc(4 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(rgb(24 24 27 / 0.55) 0 0) calc(69 * var(--u)) calc(19 * var(--u)) / calc(5 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(71 * var(--u)) calc(16 * var(--u)) / calc(1 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#ddd6fe 0 0) calc(68 * var(--u)) calc(17 * var(--u)) / calc(7 * var(--u)) calc(6 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(67 * var(--u)) calc(16 * var(--u)) / calc(9 * var(--u)) calc(8 * var(--u)) no-repeat,
+
+    linear-gradient(rgb(24 24 27 / 0.55) 0 0) calc(67 * var(--u)) calc(11 * var(--u)) / calc(3 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(rgb(24 24 27 / 0.55) 0 0) calc(67 * var(--u)) calc(9 * var(--u)) / calc(5 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#e86f51 0 0) calc(69 * var(--u)) calc(6 * var(--u)) / calc(1 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#f4d37b 0 0) calc(66 * var(--u)) calc(7 * var(--u)) / calc(7 * var(--u)) calc(6 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(65 * var(--u)) calc(6 * var(--u)) / calc(9 * var(--u)) calc(8 * var(--u)) no-repeat,
+
+    /* Chalkboard Slate Mini Whiteboard + Ledge + Chalk */
+    linear-gradient(#b8e0a8 0 0) calc(46 * var(--u)) calc(24 * var(--u)) / calc(4 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#e86f51 0 0) calc(52 * var(--u)) calc(24 * var(--u)) / calc(4 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#e09a52 0 0) calc(24 * var(--u)) calc(25 * var(--u)) / calc(36 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(22 * var(--u)) calc(25 * var(--u)) / calc(40 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#232326 0 0) calc(24 * var(--u)) calc(5 * var(--u)) / calc(36 * var(--u)) calc(20 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(23 * var(--u)) calc(4 * var(--u)) / calc(38 * var(--u)) calc(22 * var(--u)) no-repeat,
+
+    /* Soft Warm Lamp Glow Wash */
+    linear-gradient(rgb(244 211 123 / 0.2) 0 0) calc(8 * var(--u)) calc(18 * var(--u)) / calc(18 * var(--u)) calc(20 * var(--u)) no-repeat,
+    linear-gradient(rgb(244 211 123 / 0.18) 0 0) calc(4 * var(--u)) calc(13 * var(--u)) / calc(24 * var(--u)) calc(25 * var(--u)) no-repeat,
+
+    /* Subtle Wall Trim + Warm Paper Room Wall */
+    linear-gradient(#e8e0d0 0 0) calc(0 * var(--u)) calc(38 * var(--u)) / calc(80 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#faf6ee 0 0) calc(0 * var(--u)) calc(0 * var(--u)) / calc(80 * var(--u)) calc(39 * var(--u)) no-repeat;
+}
+
+/* ==========================================================================
+   2. Chalkboard Drawings (switches cleanly via data-mode)
+   ========================================================================== */
+.almy-diorama[data-mode="study"] .almy-diorama__board {
+  background:
+    /* Chalk lines */
+    linear-gradient(rgb(184 224 168 / 0.75) 0 0) calc(27 * var(--u)) calc(21 * var(--u)) / calc(20 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#e86f51 0 0) calc(43 * var(--u)) calc(19 * var(--u)) / calc(12 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(rgb(250 246 238 / 0.7) 0 0) calc(27 * var(--u)) calc(19 * var(--u)) / calc(14 * var(--u)) calc(1 * var(--u)) no-repeat,
+
+    /* Second pixel node */
+    linear-gradient(#f4d37b 0 0) calc(50 * var(--u)) calc(11 * var(--u)) / calc(4 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#232326 0 0) calc(49 * var(--u)) calc(9 * var(--u)) / calc(6 * var(--u)) calc(5 * var(--u)) no-repeat,
+    linear-gradient(#ddd6fe 0 0) calc(48 * var(--u)) calc(8 * var(--u)) / calc(8 * var(--u)) calc(7 * var(--u)) no-repeat,
+
+    /* Dashed pixel arrow */
+    linear-gradient(#b8e0a8 0 0) calc(45 * var(--u)) calc(10 * var(--u)) / calc(1 * var(--u)) calc(3 * var(--u)) no-repeat,
+    linear-gradient(#b8e0a8 0 0) calc(44 * var(--u)) calc(11 * var(--u)) / calc(2 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#b8e0a8 0 0) calc(41 * var(--u)) calc(11 * var(--u)) / calc(2 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#b8e0a8 0 0) calc(38 * var(--u)) calc(11 * var(--u)) / calc(2 * var(--u)) calc(1 * var(--u)) no-repeat,
+
+    /* Tiny pixel isometric cube */
+    linear-gradient(#18181b 0 0) calc(29 * var(--u)) calc(15 * var(--u)) / calc(6 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#faf6ee 0 0) calc(32 * var(--u)) calc(10 * var(--u)) / calc(4 * var(--u)) calc(5 * var(--u)) no-repeat,
+    linear-gradient(#e86f51 0 0) calc(28 * var(--u)) calc(10 * var(--u)) / calc(4 * var(--u)) calc(5 * var(--u)) no-repeat,
+    linear-gradient(#f4d37b 0 0) calc(29 * var(--u)) calc(8 * var(--u)) / calc(6 * var(--u)) calc(2 * var(--u)) no-repeat;
+}
+
+.almy-diorama[data-mode="coffee"] .almy-diorama__board {
+  background:
+    /* Pixel flowchart: PDF -> COFFEE -> BRAIN */
+    linear-gradient(rgb(250 246 238 / 0.6) 0 0) calc(27 * var(--u)) calc(20 * var(--u)) / calc(12 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#ddd6fe 0 0) calc(27 * var(--u)) calc(18 * var(--u)) / calc(18 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#b8e0a8 0 0) calc(53 * var(--u)) calc(9 * var(--u)) / calc(5 * var(--u)) calc(5 * var(--u)) no-repeat,
+    linear-gradient(#b8e0a8 0 0) calc(51 * var(--u)) calc(10 * var(--u)) / calc(1 * var(--u)) calc(3 * var(--u)) no-repeat,
+    linear-gradient(#b8e0a8 0 0) calc(48 * var(--u)) calc(11 * var(--u)) / calc(4 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(42 * var(--u)) calc(10 * var(--u)) / calc(3 * var(--u)) calc(3 * var(--u)) no-repeat,
+    linear-gradient(#f4d37b 0 0) calc(40 * var(--u)) calc(9 * var(--u)) / calc(7 * var(--u)) calc(5 * var(--u)) no-repeat,
+    linear-gradient(#f4d37b 0 0) calc(38 * var(--u)) calc(10 * var(--u)) / calc(1 * var(--u)) calc(3 * var(--u)) no-repeat,
+    linear-gradient(#f4d37b 0 0) calc(35 * var(--u)) calc(11 * var(--u)) / calc(4 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#faf6ee 0 0) calc(28 * var(--u)) calc(10 * var(--u)) / calc(5 * var(--u)) calc(3 * var(--u)) no-repeat,
+    linear-gradient(#e86f51 0 0) calc(27 * var(--u)) calc(9 * var(--u)) / calc(7 * var(--u)) calc(5 * var(--u)) no-repeat;
+}
+
+.almy-diorama[data-mode="cheer"] .almy-diorama__board {
+  background:
+    /* Pixel A+ & rising progress bar & stars */
+    linear-gradient(#b8e0a8 0 0) calc(28 * var(--u)) calc(20 * var(--u)) / calc(6 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(rgb(250 246 238 / 0.7) 0 0) calc(28 * var(--u)) calc(18 * var(--u)) / calc(8 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#f4d37b 0 0) calc(54 * var(--u)) calc(9 * var(--u)) / calc(3 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#f4d37b 0 0) calc(55 * var(--u)) calc(8 * var(--u)) / calc(1 * var(--u)) calc(3 * var(--u)) no-repeat,
+    linear-gradient(#e86f51 0 0) calc(50 * var(--u)) calc(9 * var(--u)) / calc(3 * var(--u)) calc(12 * var(--u)) no-repeat,
+    linear-gradient(#b8e0a8 0 0) calc(45 * var(--u)) calc(12 * var(--u)) / calc(3 * var(--u)) calc(9 * var(--u)) no-repeat,
+    linear-gradient(#ddd6fe 0 0) calc(40 * var(--u)) calc(15 * var(--u)) / calc(3 * var(--u)) calc(6 * var(--u)) no-repeat,
+    linear-gradient(#b8e0a8 0 0) calc(34 * var(--u)) calc(9 * var(--u)) / calc(1 * var(--u)) calc(3 * var(--u)) no-repeat,
+    linear-gradient(#b8e0a8 0 0) calc(33 * var(--u)) calc(10 * var(--u)) / calc(3 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#f4d37b 0 0) calc(27 * var(--u)) calc(11 * var(--u)) / calc(3 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#f4d37b 0 0) calc(30 * var(--u)) calc(9 * var(--u)) / calc(1 * var(--u)) calc(4 * var(--u)) no-repeat,
+    linear-gradient(#f4d37b 0 0) calc(26 * var(--u)) calc(9 * var(--u)) / calc(1 * var(--u)) calc(4 * var(--u)) no-repeat,
+    linear-gradient(#f4d37b 0 0) calc(27 * var(--u)) calc(8 * var(--u)) / calc(3 * var(--u)) calc(1 * var(--u)) no-repeat;
+}
+
+/* ==========================================================================
+   3. 3ALMNY Pixel Character (Base Portrait + Mode-Specific Arms & Props)
+   ========================================================================== */
+.almy-diorama__character {
+  background:
+    /* Cream hoodie drawstrings + Coral collar accent + Hoodie Torso */
+    linear-gradient(#faf6ee 0 0) calc(43 * var(--u)) calc(32 * var(--u)) / calc(1 * var(--u)) calc(5 * var(--u)) no-repeat,
+    linear-gradient(#faf6ee 0 0) calc(36 * var(--u)) calc(32 * var(--u)) / calc(1 * var(--u)) calc(5 * var(--u)) no-repeat,
+    linear-gradient(#e86f51 0 0) calc(35 * var(--u)) calc(31 * var(--u)) / calc(10 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#232326 0 0) calc(31 * var(--u)) calc(31 * var(--u)) / calc(18 * var(--u)) calc(7 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(30 * var(--u)) calc(31 * var(--u)) / calc(20 * var(--u)) calc(7 * var(--u)) no-repeat,
+
+    /* Default smile + Rosy pixel cheeks */
+    linear-gradient(#18181b 0 0) calc(38 * var(--u)) calc(28 * var(--u)) / calc(4 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#f09aa0 0 0) calc(44 * var(--u)) calc(28 * var(--u)) / calc(2 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#f09aa0 0 0) calc(34 * var(--u)) calc(28 * var(--u)) / calc(2 * var(--u)) calc(1 * var(--u)) no-repeat,
+
+    /* Glint + Pupils + Lenses + Round 8-bit Glasses */
+    linear-gradient(#fffdf8 0 0) calc(44 * var(--u)) calc(25 * var(--u)) / calc(1 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#fffdf8 0 0) calc(36 * var(--u)) calc(25 * var(--u)) / calc(1 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(44 * var(--u)) calc(25 * var(--u)) / calc(2 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(36 * var(--u)) calc(25 * var(--u)) / calc(2 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#fffdf8 0 0) calc(42 * var(--u)) calc(25 * var(--u)) / calc(4 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#fffdf8 0 0) calc(34 * var(--u)) calc(25 * var(--u)) / calc(4 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(39 * var(--u)) calc(25 * var(--u)) / calc(2 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(41 * var(--u)) calc(24 * var(--u)) / calc(6 * var(--u)) calc(4 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(33 * var(--u)) calc(24 * var(--u)) / calc(6 * var(--u)) calc(4 * var(--u)) no-repeat,
+
+    /* Warm pixel face + chin shadow */
+    linear-gradient(#e8be96 0 0) calc(34 * var(--u)) calc(30 * var(--u)) / calc(12 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#f6d4b1 0 0) calc(33 * var(--u)) calc(23 * var(--u)) / calc(14 * var(--u)) calc(7 * var(--u)) no-repeat,
+
+    /* Hair bangs + highlights */
+    linear-gradient(#3f3f46 0 0) calc(41 * var(--u)) calc(21 * var(--u)) / calc(2 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#3f3f46 0 0) calc(35 * var(--u)) calc(20 * var(--u)) / calc(3 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(33 * var(--u)) calc(20 * var(--u)) / calc(14 * var(--u)) calc(3 * var(--u)) no-repeat,
+
+    /* Hoodie hood + outer ink outline */
+    linear-gradient(#18181b 0 0) calc(48 * var(--u)) calc(20 * var(--u)) / calc(1 * var(--u)) calc(11 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(31 * var(--u)) calc(20 * var(--u)) / calc(1 * var(--u)) calc(11 * var(--u)) no-repeat,
+    linear-gradient(#232326 0 0) calc(31 * var(--u)) calc(20 * var(--u)) / calc(18 * var(--u)) calc(11 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(32 * var(--u)) calc(19 * var(--u)) / calc(16 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(33 * var(--u)) calc(18 * var(--u)) / calc(14 * var(--u)) calc(1 * var(--u)) no-repeat;
+}
+
+.almy-diorama[data-mode="study"] .almy-diorama__props {
+  background:
+    /* Glowing Coral Stylus + Resting Hands */
+    linear-gradient(#fffdf8 0 0) calc(54 * var(--u)) calc(24 * var(--u)) / calc(1 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#f4d37b 0 0) calc(53 * var(--u)) calc(25 * var(--u)) / calc(2 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#e86f51 0 0) calc(52 * var(--u)) calc(27 * var(--u)) / calc(2 * var(--u)) calc(7 * var(--u)) no-repeat,
+    linear-gradient(#f6d4b1 0 0) calc(50 * var(--u)) calc(33 * var(--u)) / calc(3 * var(--u)) calc(3 * var(--u)) no-repeat,
+    linear-gradient(#232326 0 0) calc(49 * var(--u)) calc(32 * var(--u)) / calc(3 * var(--u)) calc(6 * var(--u)) no-repeat,
+    linear-gradient(#f6d4b1 0 0) calc(29 * var(--u)) calc(36 * var(--u)) / calc(3 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#232326 0 0) calc(28 * var(--u)) calc(34 * var(--u)) / calc(3 * var(--u)) calc(4 * var(--u)) no-repeat;
+}
+
+.almy-diorama[data-mode="coffee"] .almy-diorama__props {
+  background:
+    /* Rising steam curls + Held Coffee Mug + Hands */
+    linear-gradient(#e09a52 0 0) calc(55 * var(--u)) calc(27 * var(--u)) / calc(1 * var(--u)) calc(3 * var(--u)) no-repeat,
+    linear-gradient(#e09a52 0 0) calc(53 * var(--u)) calc(28 * var(--u)) / calc(1 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#faf6ee 0 0) calc(58 * var(--u)) calc(33 * var(--u)) / calc(1 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(58 * var(--u)) calc(32 * var(--u)) / calc(2 * var(--u)) calc(4 * var(--u)) no-repeat,
+    linear-gradient(#e86f51 0 0) calc(53 * var(--u)) calc(33 * var(--u)) / calc(3 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#fffdf8 0 0) calc(52 * var(--u)) calc(32 * var(--u)) / calc(5 * var(--u)) calc(4 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(51 * var(--u)) calc(31 * var(--u)) / calc(7 * var(--u)) calc(6 * var(--u)) no-repeat,
+    linear-gradient(#f6d4b1 0 0) calc(50 * var(--u)) calc(33 * var(--u)) / calc(2 * var(--u)) calc(3 * var(--u)) no-repeat,
+    linear-gradient(#232326 0 0) calc(49 * var(--u)) calc(32 * var(--u)) / calc(3 * var(--u)) calc(6 * var(--u)) no-repeat,
+    linear-gradient(#f6d4b1 0 0) calc(29 * var(--u)) calc(36 * var(--u)) / calc(3 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#232326 0 0) calc(28 * var(--u)) calc(34 * var(--u)) / calc(3 * var(--u)) calc(4 * var(--u)) no-repeat;
+}
+
+.almy-diorama[data-mode="cheer"] .almy-diorama__props {
+  background:
+    /* Open cheering mouth + Floating Ochre/Coral pixel stars + Raised cheering arms */
+    linear-gradient(#e86f51 0 0) calc(39 * var(--u)) calc(29 * var(--u)) / calc(2 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(38 * var(--u)) calc(28 * var(--u)) / calc(4 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#e86f51 0 0) calc(54 * var(--u)) calc(17 * var(--u)) / calc(1 * var(--u)) calc(3 * var(--u)) no-repeat,
+    linear-gradient(#e86f51 0 0) calc(53 * var(--u)) calc(18 * var(--u)) / calc(3 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#f4d37b 0 0) calc(25 * var(--u)) calc(18 * var(--u)) / calc(1 * var(--u)) calc(3 * var(--u)) no-repeat,
+    linear-gradient(#f4d37b 0 0) calc(24 * var(--u)) calc(19 * var(--u)) / calc(3 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#f6d4b1 0 0) calc(49 * var(--u)) calc(24 * var(--u)) / calc(4 * var(--u)) calc(3 * var(--u)) no-repeat,
+    linear-gradient(#232326 0 0) calc(50 * var(--u)) calc(27 * var(--u)) / calc(2 * var(--u)) calc(5 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(49 * var(--u)) calc(26 * var(--u)) / calc(4 * var(--u)) calc(7 * var(--u)) no-repeat,
+    linear-gradient(#f6d4b1 0 0) calc(27 * var(--u)) calc(24 * var(--u)) / calc(4 * var(--u)) calc(3 * var(--u)) no-repeat,
+    linear-gradient(#232326 0 0) calc(28 * var(--u)) calc(27 * var(--u)) / calc(2 * var(--u)) calc(5 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(27 * var(--u)) calc(26 * var(--u)) / calc(4 * var(--u)) calc(7 * var(--u)) no-repeat;
+}
+
+/* ==========================================================================
+   4. Foreground Desk Items (Open Notebook + Coffee Mug or Pixel Plant)
+   ========================================================================== */
+.almy-diorama__foreground {
+  background:
+    /* Steaming Coffee Mug on Right Side of Desk (Study & Cheer modes) */
+    linear-gradient(rgb(224 154 82 / 0.85) 0 0) calc(66 * var(--u)) calc(28 * var(--u)) / calc(1 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(rgb(224 154 82 / 0.85) 0 0) calc(64 * var(--u)) calc(29 * var(--u)) / calc(1 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#faf6ee 0 0) calc(69 * var(--u)) calc(34 * var(--u)) / calc(1 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(69 * var(--u)) calc(33 * var(--u)) / calc(2 * var(--u)) calc(4 * var(--u)) no-repeat,
+    linear-gradient(#e86f51 0 0) calc(64 * var(--u)) calc(34 * var(--u)) / calc(3 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#fffdf8 0 0) calc(63 * var(--u)) calc(33 * var(--u)) / calc(5 * var(--u)) calc(4 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(62 * var(--u)) calc(32 * var(--u)) / calc(7 * var(--u)) calc(6 * var(--u)) no-repeat,
+
+    /* Open Pixel Study Notebook in front of 3almny */
+    linear-gradient(#e86f51 0 0) calc(39 * var(--u)) calc(38 * var(--u)) / calc(2 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#fffdf8 0 0) calc(41 * var(--u)) calc(38 * var(--u)) / calc(14 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#fffdf8 0 0) calc(25 * var(--u)) calc(38 * var(--u)) / calc(14 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(24 * var(--u)) calc(37 * var(--u)) / calc(32 * var(--u)) calc(3 * var(--u)) no-repeat;
+}
+
+.almy-diorama[data-mode="coffee"] .almy-diorama__foreground {
+  background:
+    /* Cute pixel plant when mug is in 3almny's hands */
+    linear-gradient(#18181b 0 0) calc(68 * var(--u)) calc(31 * var(--u)) / calc(1 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(63 * var(--u)) calc(31 * var(--u)) / calc(1 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#b8e0a8 0 0) calc(66 * var(--u)) calc(29 * var(--u)) / calc(2 * var(--u)) calc(5 * var(--u)) no-repeat,
+    linear-gradient(#b8e0a8 0 0) calc(64 * var(--u)) calc(30 * var(--u)) / calc(2 * var(--u)) calc(4 * var(--u)) no-repeat,
+    linear-gradient(#e86f51 0 0) calc(64 * var(--u)) calc(35 * var(--u)) / calc(4 * var(--u)) calc(2 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(63 * var(--u)) calc(34 * var(--u)) / calc(6 * var(--u)) calc(4 * var(--u)) no-repeat,
+
+    /* Open Pixel Study Notebook in front of 3almny */
+    linear-gradient(#e86f51 0 0) calc(39 * var(--u)) calc(38 * var(--u)) / calc(2 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#fffdf8 0 0) calc(41 * var(--u)) calc(38 * var(--u)) / calc(14 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#fffdf8 0 0) calc(25 * var(--u)) calc(38 * var(--u)) / calc(14 * var(--u)) calc(1 * var(--u)) no-repeat,
+    linear-gradient(#18181b 0 0) calc(24 * var(--u)) calc(37 * var(--u)) / calc(32 * var(--u)) calc(3 * var(--u)) no-repeat;
+}
