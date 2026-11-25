@@ -17,12 +17,12 @@ Our goal: **fast UX**, **`$0` repeat cost**, and **never hitting a rate limit du
 
 ## Quota Protection Rules
 
-1. **Protect `gemini-4-argon` ($30/mo Go cap):**
-   - Use it ONLY for heavy Vision / Spatial / JSON Blueprint tasks (Visual Lesson, Excalidraw Topic Layout, Sketch Grading, Scanned Slide OCR) — and cache every output.
-2. **Lean on `deepseek-v4.1-flash` ($100/mo Go cap, ~43k req/5h):**
-   - Handle all high-frequency text tasks (Summary, Cheat Sheet, Slide Chat, Live Q&A) here.
-3. **Keep Gemini Free (`gemini-3.5-flash-lite`, 500 RPD) as Safety Net:**
-   - Trigger automatically on `429` or `5xx` from OpenCode Go.
+1. **Protect `gemini-4-argon` ($30/mo Go cap) for Hard Tasks Only:**
+   - Use it ONLY for heavy spatial/reasoning tasks (Visual Lesson 2.5D JSON, Excalidraw Topic Layout, and Sketch Grading) — and cache every output.
+2. **Use `gemini-3.5-flash-lite` (Gemini Free, 500 RPD) for Scanned Slide OCR + Backup:**
+   - Offloads OCR completely off your OpenCode Go allowance and acts as the safety net on `429`/`5xx`.
+3. **Lean on `deepseek-v4.1-flash` ($100/mo Go cap, ~43k req/5h):**
+   - Handle all high-frequency text/vision tasks (Summary, Cheat Sheet, Slide Chat, Live Q&A) here.
 4. **Per-User Rate Limit (App-Level):**
    - Simple sliding limit per user (e.g., max 20 chat messages/min, max 5 PDF uploads/hour) to prevent accidental loops or abuse.
 5. **Sequential Queue for Multi-PDF Jobs:**

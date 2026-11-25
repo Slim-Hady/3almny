@@ -17,7 +17,7 @@ Each requirement has its own folder with 5 short files (`1-how-it-works.md`, `2-
 | # | Feature | Folder | Uses AI? | Primary Model |
 | :--- | :--- | :--- | :--- | :--- |
 | **1** | Authentication & Access (`FR-1`) | [01-auth/](file:///home/mohamedhady/coding/AI_eduaction/docs/decision/01-auth/1-how-it-works.md) | No | None |
-| **2** | PDF Upload & Library (`FR-2`) | [02-pdf-upload-library/](file:///home/mohamedhady/coding/AI_eduaction/docs/decision/02-pdf-upload-library/1-how-it-works.md) | Scanned slides only | `gemini-4-argon` (OpenCode Go) |
+| **2** | PDF Upload & Library (`FR-2`) | [02-pdf-upload-library/](file:///home/mohamedhady/coding/AI_eduaction/docs/decision/02-pdf-upload-library/1-how-it-works.md) | Scanned slides only | `gemini-3.5-flash-lite` (Gemini Free) |
 | **3** | Isometric 2.5D Visual Lesson (`FR-3`) | [03-visual-lesson/](file:///home/mohamedhady/coding/AI_eduaction/docs/decision/03-visual-lesson/1-how-it-works.md) | Yes (Vision + JSON) | `gemini-4-argon` (OpenCode Go) |
 | **4** | Excalidraw Whiteboard Tutor (`FR-4`) | [04-excalidraw-tutor/](file:///home/mohamedhady/coding/AI_eduaction/docs/decision/04-excalidraw-tutor/1-how-it-works.md) | Yes (Layout + Vision + Chat) | `deepseek-v4.1-flash` + `gemini-4-argon` |
 | **5** | Summary — Detailed & Fast (`FR-5`) | [05-summary/](file:///home/mohamedhady/coding/AI_eduaction/docs/decision/05-summary/1-how-it-works.md) | Yes (Text + JSON) | `deepseek-v4.1-flash` (OpenCode Go) |

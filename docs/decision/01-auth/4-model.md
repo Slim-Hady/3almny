@@ -2,4 +2,4 @@
 
 **No AI model is needed for `FR-1`.**
 
-Standard authentication libraries (Supabase Auth / Auth.js) handle email/password and Google OAuth at `$0` AI cost.
+Custom **JWT (`jose` + `bcryptjs`)** with Docker PostgreSQL and Google OAuth handles all authentication cleanly at `$0` AI cost and zero external DB lock-in.

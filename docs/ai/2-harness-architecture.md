@@ -45,14 +45,14 @@ sequenceDiagram
 
 ```ts
 export const TASK_ROUTES = {
-  ocr_slide:        { primary: "go:gemini-4-argon",       fallback: "gemini:gemini-3.5-flash-lite" },
-  visual_lesson:    { primary: "go:gemini-4-argon",       fallback: "gemini:gemini-4-hydrogen" },
-  excalidraw_plan:  { primary: "go:gemini-4-argon",       fallback: "go:deepseek-v4.1-flash" },
-  excalidraw_grade: { primary: "go:gemini-4-argon",       fallback: "gemini:gemini-4-hydrogen" },
-  excalidraw_qa:    { primary: "go:deepseek-v4.1-flash",  fallback: "gemini:gemini-3.5-flash-lite" },
-  summary:          { primary: "go:deepseek-v4.1-flash",  fallback: "gemini:gemini-3.5-flash-lite" },
-  cheat_sheet:      { primary: "go:deepseek-v4.1-flash",  fallback: "gemini:gemini-3.5-flash-lite" },
-  slide_chat:       { primary: "go:deepseek-v4.1-flash",  fallback: "gemini:gemini-3.5-flash-lite" },
+  ocr_slide:        { primary: "gemini:gemini-3.5-flash-lite", fallback: "go:deepseek-v4.1-flash" },
+  visual_lesson:    { primary: "go:gemini-4-argon",            fallback: "gemini:gemini-4-hydrogen" },
+  excalidraw_plan:  { primary: "go:gemini-4-argon",            fallback: "go:deepseek-v4.1-flash" },
+  excalidraw_grade: { primary: "go:gemini-4-argon",            fallback: "gemini:gemini-4-hydrogen" },
+  excalidraw_qa:    { primary: "go:deepseek-v4.1-flash",       fallback: "gemini:gemini-3.5-flash-lite" },
+  summary:          { primary: "go:deepseek-v4.1-flash",       fallback: "gemini:gemini-3.5-flash-lite" },
+  cheat_sheet:      { primary: "go:deepseek-v4.1-flash",       fallback: "gemini:gemini-3.5-flash-lite" },
+  slide_chat:       { primary: "go:deepseek-v4.1-flash",       fallback: "gemini:gemini-3.5-flash-lite" },
 };
 ```
 

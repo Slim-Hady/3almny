@@ -5,15 +5,17 @@
 ```mermaid
 flowchart LR
     U["Student / Judge"] --> C{"Choose Entry"}
-    C -->|Sign Up / Login| E["Email + Password\n(Auth.js / Supabase)"]
-    C -->|One Click| G["Google OAuth"]
+    C -->|Sign Up / Login| E["Email + Password\n(bcrypt + Docker Postgres)"]
+    C -->|One Click| G["Google OAuth Callback\n(Upsert User in Postgres)"]
     C -->|Instant Try| D["Frontend Demo Mode\n(Local Guest State)"]
-    E --> L["Lecture Library\n(User's Saved PDFs)"]
-    G --> L
+    E --> JWT["Issue Signed JWT\n(HTTP-only Cookie via jose)"]
+    G --> JWT
+    JWT --> L["Lecture Library\n(User's Saved PDFs)"]
     D --> DL["Lecture Library\n(Pre-loaded Demo PDFs)"]
 ```
 
 ## Why It Works Like This
+- **Self-contained Docker + JWT (No Supabase):** Standard PostgreSQL in Docker never pauses when idle, and anyone can clone the repo and run `docker compose up` with zero external auth setup.
+- **Stateless & fast JWT verification:** Signed JWTs stored in `HttpOnly` cookies keep every API call fast and secure against XSS.
 - **Zero-friction hackathon demo:** Frontend Demo Mode lets judges test all 5 features in 1 click without creating an account.
-- **Real user accounts:** Email/Password + Google OAuth keep each student's uploaded PDFs, saved Excalidraw boards, and chat histories private and linked to their `userId`.
-- **Simple MVP scope:** Anyone can register and log in right away (no complex email approval queues).
+- **Simple MVP scope:** Anyone can register and log in right away (no email approval queues).

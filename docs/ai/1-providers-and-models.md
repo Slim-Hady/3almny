@@ -11,7 +11,7 @@ Your OpenCode Go subscription gives **1 API key (`oc_sk_...`)** with huge per-mo
 | Model ID | Protocol & Base URL | Auth Header | Allowance (Go) | Capabilities | Best Used For |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`deepseek-v4.1-flash`** | OpenAI Chat Completions<br>`https://opencode.ai/inference/go/openai/v1/chat/completions` | `Authorization: Bearer oc_sk_...` | **$100/mo**<br>(~43,300 req / 5h) | 1M context, text + images, super fast, ZDR | Summary, Cheat Sheet, Slide Chat, Excalidraw Tutor scripts & Q&A |
-| **`gemini-4-argon`** | Google Gemini<br>`https://opencode.ai/inference/go/google/v1beta` | `x-goog-api-key: oc_sk_...` | **$30/mo**<br>(~566 req / 5h) | 1M context, **#1 Vision/Spatial**, native strict JSON Schema | Visual Lesson 2.5D JSON, Excalidraw Topic Layout & Sketch Grading, Scanned Slide OCR |
+| **`gemini-4-argon`** | Google Gemini<br>`https://opencode.ai/inference/go/google/v1beta` | `x-goog-api-key: oc_sk_...` | **$30/mo**<br>(~566 req / 5h) | 1M context, **#1 Vision/Spatial**, native strict JSON Schema | Hard tasks only: Visual Lesson 2.5D JSON, Excalidraw Topic Layout & Sketch Grading |
 | **`qwen3.8-flash`** / **`glm-5.3-flash`** | Anthropic / OpenAI Go routes | Same Go key | Included in Go | Fast open-weight backup | Secondary Go failover if DeepSeek hits 5h cap |
 
 ### Important OpenCode Go Setup Rules
@@ -21,13 +21,13 @@ Your OpenCode Go subscription gives **1 API key (`oc_sk_...`)** with huge per-mo
 
 ---
 
-## Provider B: Google Gemini Free API (Backup & Overflow)
+## Provider B: Google Gemini Free API (OCR Primary + Backup)
 
 > **Note:** Consumer *Gemini Pro* plans do not increase API limits. The free API key comes from **Google AI Studio (`aistudio.google.com`)** with no credit card needed.
 
 | Model ID | Free Limits (Observed) | Best Used For |
 | :--- | :--- | :--- |
-| **`gemini-3.5-flash-lite`** | 15 RPM · 250k TPM · **500 RPD** | Fast free backup for Slide Chat, Summary, Cheat Sheet, and Q&A |
+| **`gemini-3.5-flash-lite`** | 15 RPM · 250k TPM · **500 RPD** | **Primary for Scanned Slide OCR** (saves Argon tokens!) + fast free backup for Chat, Summary, Cheat Sheet, Q&A |
 | **`gemini-4-hydrogen`** / **`gemini-3.8-flash`** | 5 RPM · 250k TPM · **20 RPD** | Free multimodal backup if `gemini-4-argon` is unavailable |
 
 ---
