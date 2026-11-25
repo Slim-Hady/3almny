@@ -13,7 +13,9 @@ import type { VisualEngineProps } from "@/components/visual-lesson/engines/types
 import {
   ISO_VIEWBOX_HEIGHT,
   ISO_VIEWBOX_WIDTH,
+  resolveCalloutPlacements,
   type IsoPoint,
+  type IsoRect,
 } from "@/lib/visual-lesson/iso-math";
 
 export function IsometricStackEngine({
@@ -57,10 +59,10 @@ export function IsometricStackEngine({
 
   const stackLayout = useMemo(() => {
     const count = Math.max(1, sortedSlabs.length);
-    const layerSpacing = Math.min(64, Math.max(46, 250 / Math.max(1, count)));
+    const layerSpacing = Math.min(92, Math.max(66, 370 / Math.max(1, count)));
     const totalSpan = (count - 1) * layerSpacing;
-    const baseY = ISO_VIEWBOX_HEIGHT / 2 + totalSpan / 2 - 6;
-    const centerX = ISO_VIEWBOX_WIDTH / 2 - 22;
+    const baseY = ISO_VIEWBOX_HEIGHT / 2 + totalSpan / 2 - 4;
+    const centerX = ISO_VIEWBOX_WIDTH / 2 - 14;
 
     const map = new Map<string, IsoPoint>();
     sortedSlabs.forEach((node, idx) => {
@@ -72,6 +74,28 @@ export function IsometricStackEngine({
 
     return { map, centerX, baseY, layerSpacing };
   }, [sortedSlabs]);
+
+  const calloutPlacements = useMemo(() => {
+    if (!scene || scene.callouts.length === 0) return [];
+    const slabBoxes = new Map<string, IsoRect>();
+    const slabAnchors = new Map<string, IsoPoint>();
+    for (const node of sortedSlabs) {
+      const pt = stackLayout.map.get(node.id);
+      if (!pt) continue;
+      const xShift = node.emphasis === "active" ? 32 : 0;
+      const anchor = { sx: pt.sx + xShift, sy: pt.sy };
+      slabAnchors.set(node.id, anchor);
+      slabBoxes.set(node.id, {
+        left: anchor.sx - 154,
+        right: anchor.sx + 162,
+        top: anchor.sy - 56,
+        bottom: anchor.sy + 80,
+      });
+    }
+    return resolveCalloutPlacements(scene.callouts, slabBoxes, slabAnchors, {
+      preferredTail: "left",
+    });
+  }, [scene, sortedSlabs, stackLayout.map]);
 
   if (!step || !scene) return null;
 
@@ -88,13 +112,13 @@ export function IsometricStackEngine({
         {/* Subtle Vertical Stack Guide Spine */}
         {sortedSlabs.length > 1 ? (
           <line
-            x1={stackLayout.centerX - 142}
+            x1={stackLayout.centerX - 196}
             y1={
               stackLayout.baseY -
               (sortedSlabs.length - 1) * stackLayout.layerSpacing
             }
-            x2={stackLayout.centerX - 142}
-            y2={stackLayout.baseY + 12}
+            x2={stackLayout.centerX - 196}
+            y2={stackLayout.baseY + 16}
             stroke="#D8CFC0"
             strokeWidth="2"
             strokeDasharray="4 4"
@@ -110,27 +134,27 @@ export function IsometricStackEngine({
               <g key={node.id}>
                 {/* Layer index marker on left guide spine */}
                 <g
-                  transform={`translate(${stackLayout.centerX - 166}, ${pt.sy + 4})`}
+                  transform={`translate(${stackLayout.centerX - 224}, ${pt.sy + 4})`}
                   pointerEvents="none"
                 >
                   <rect
-                    x="-14"
-                    y="-9"
-                    width="28"
-                    height="18"
-                    rx="4"
+                    x="-17"
+                    y="-12"
+                    width="34"
+                    height="24"
+                    rx="6"
                     fill={node.emphasis === "active" ? "#F4D37B" : "#FFFDF8"}
                     stroke="#18181B"
-                    strokeWidth="1.4"
+                    strokeWidth="1.8"
                   />
                   <text
                     x="0"
-                    y="3.5"
+                    y="4.5"
                     textAnchor="middle"
                     fill="#18181B"
                     fontFamily="var(--font-jetbrains-mono), ui-monospace, monospace"
                     fontWeight="700"
-                    fontSize="9.5"
+                    fontSize="11.5"
                   >
                     L{idx + 1}
                   </text>
@@ -158,7 +182,7 @@ export function IsometricStackEngine({
             const toPt = stackLayout.map.get(arrow.to);
             if (!fromPt || !toPt) return null;
             const goingDown = toPt.sy > fromPt.sy;
-            const flankOffset = goingDown ? -128 : 138;
+            const flankOffset = goingDown ? -176 : 196;
             return (
               <IsoArrow
                 key={arrow.id}
@@ -168,7 +192,7 @@ export function IsometricStackEngine({
                 }}
                 from={{ sx: fromPt.sx + flankOffset, sy: fromPt.sy }}
                 to={{ sx: toPt.sx + flankOffset, sy: toPt.sy }}
-                lift={18}
+                lift={24}
                 replayNonce={replayNonce}
                 playbackSpeed={playbackSpeed}
                 onPathElement={handlePathElement}
@@ -197,7 +221,7 @@ export function IsometricStackEngine({
           })}
         </g>
 
-        {/* Callout Pills */}
+        {/* Collision-Resolved Callout Pills */}
         <AnimatePresence>
           {scene.callouts.map((callout, idx) => {
             const anchor = stackLayout.map.get(callout.targetNodeId);
@@ -205,13 +229,13 @@ export function IsometricStackEngine({
             const targetNode = sortedSlabs.find(
               (n) => n.id === callout.targetNodeId
             );
-            const xShift = targetNode?.emphasis === "active" ? 28 : 0;
+            const xShift = targetNode?.emphasis === "active" ? 32 : 0;
             return (
               <IsoCalloutPill
                 key={`${callout.targetNodeId}-${idx}`}
                 callout={callout}
                 anchor={{ sx: anchor.sx + xShift, sy: anchor.sy }}
-                yOffset={-52}
+                placement={calloutPlacements[idx]}
               />
             );
           })}

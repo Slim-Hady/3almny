@@ -12,6 +12,7 @@ import {
 import { motion, useReducedMotion } from "motion/react";
 import {
   buildIsoArrowPath,
+  formatIsoMathText,
   getCubeFacePolygons,
   ISO_ARROW_COLORS,
   ISO_NODE_PALETTE,
@@ -19,7 +20,9 @@ import {
   ISO_VIEWBOX_HEIGHT,
   ISO_VIEWBOX_WIDTH,
   truncateIsoText,
+  type IsoDiamondBounds,
   type IsoPoint,
+  type ResolvedCalloutPlacement,
 } from "@/lib/visual-lesson/iso-math";
 import type {
   VisualArrow,
@@ -83,66 +86,66 @@ export function IsoStageSvg({
         className={`block h-auto w-full select-none ${className}`}
       >
         <defs>
-          {/* 30° Isometric Diamond Grid Pattern */}
+          {/* 30° Isometric Diamond Grid Pattern (calm low-contrast paper lines) */}
           <pattern
             id={gridPatternId}
-            width="56"
-            height="32.33"
+            width="64"
+            height="36.95"
             patternUnits="userSpaceOnUse"
           >
             <path
-              d="M0 16.165 L28 0 L56 16.165 L28 32.33 Z"
+              d="M0 18.475 L32 0 L64 18.475 L32 36.95 Z"
               fill="none"
-              stroke="#E8E0D0"
+              stroke="#ECE4D6"
               strokeWidth="1"
             />
           </pattern>
 
           {/* Soft Radial Warm Paper Edge Fade */}
-          <radialGradient id={fadeGradId} cx="50%" cy="48%" r="58%">
-            <stop offset="52%" stopColor="#FAF6EE" stopOpacity="0" />
-            <stop offset="100%" stopColor="#FAF6EE" stopOpacity="0.94" />
+          <radialGradient id={fadeGradId} cx="50%" cy="48%" r="60%">
+            <stop offset="56%" stopColor="#FAF6EE" stopOpacity="0" />
+            <stop offset="100%" stopColor="#FAF6EE" stopOpacity="0.92" />
           </radialGradient>
 
           {/* Signature Diagonal Terracotta Coral SVG Hatch Pattern */}
           <pattern
             id={coralHatchId}
-            width="8"
-            height="8"
+            width="9"
+            height="9"
             patternUnits="userSpaceOnUse"
             patternTransform="rotate(45)"
           >
-            <rect width="8" height="8" fill="#FAD2C6" />
+            <rect width="9" height="9" fill="#FAD2C6" />
             <line
               x1="0"
               y1="0"
               x2="0"
-              y2="8"
+              y2="9"
               stroke="#E86F51"
-              strokeWidth="3.2"
+              strokeWidth="3.4"
             />
           </pattern>
 
           {/* Subtle Sage Mint Hatch Pattern for checkpoint pass accents */}
           <pattern
             id={mintHatchId}
-            width="8"
-            height="8"
+            width="9"
+            height="9"
             patternUnits="userSpaceOnUse"
             patternTransform="rotate(45)"
           >
-            <rect width="8" height="8" fill="#DCF3D3" />
+            <rect width="9" height="9" fill="#DCF3D3" />
             <line
               x1="0"
               y1="0"
               x2="0"
-              y2="8"
+              y2="9"
               stroke="#7BC065"
-              strokeWidth="2.6"
+              strokeWidth="2.8"
             />
           </pattern>
 
-          {/* Arrowhead Markers */}
+          {/* Bold Arrowhead Markers */}
           {(
             Object.entries(ISO_ARROW_COLORS) as [VisualArrowStyle, string][]
           ).map(([style, color]) => (
@@ -152,15 +155,15 @@ export function IsoStageSvg({
               viewBox="0 0 12 12"
               refX="9.5"
               refY="6"
-              markerWidth="7.5"
-              markerHeight="7.5"
+              markerWidth="9.5"
+              markerHeight="9.5"
               orient="auto-start-reverse"
             >
               <path
                 d="M 1 1.5 L 10.5 6 L 1 10.5 L 3.4 6 Z"
                 fill={color}
                 stroke="#18181B"
-                strokeWidth="0.9"
+                strokeWidth="1"
                 strokeLinejoin="round"
               />
             </marker>
@@ -205,9 +208,9 @@ export function IsoCube({
   node,
   sx,
   sy,
-  halfW = 46,
-  halfH = 23,
-  depth = 28,
+  halfW = 58,
+  halfH = 29,
+  depth = 34,
   isHighlighted = false,
   isTargetable = false,
   isWrong = false,
@@ -237,8 +240,8 @@ export function IsoCube({
   const isDimmed = node.emphasis === "dimmed" && !isHighlighted && !isPassed;
 
   const liftY =
-    (isActive ? -8 : 0) +
-    (isHighlighted || isPassed ? -4 : 0) +
+    (isActive ? -10 : 0) +
+    (isHighlighted || isPassed ? -5 : 0) +
     (hovered && (isTargetable || onClick) ? -3 : 0);
   const targetOpacity = isDimmed ? 0.46 : 1;
 
@@ -263,16 +266,24 @@ export function IsoCube({
       ? "#D37980"
       : palette.right;
 
-  const labelText = truncateIsoText(node.label, 22);
-  const valueText = node.value ? truncateIsoText(node.value, 14) : null;
-  const sublabelText = node.sublabel ? truncateIsoText(node.sublabel, 18) : null;
+  const labelText = truncateIsoText(formatIsoMathText(node.label), 22);
+  const valueText = node.value
+    ? truncateIsoText(formatIsoMathText(node.value), 14)
+    : null;
+  const sublabelText = node.sublabel
+    ? truncateIsoText(formatIsoMathText(node.sublabel), 22)
+    : null;
 
-  const pillWidth = Math.max(54, Math.min(136, labelText.length * 6.9 + 18));
-  const pillY = showPillBelow ? halfH + depth + 12 : -halfH - 22;
+  const pillWidth = Math.max(76, Math.min(204, labelText.length * 8.4 + 26));
+  const pillY = showPillBelow ? halfH + depth + 22 : -halfH - 28;
+  const sublabelWidth = sublabelText
+    ? Math.max(64, Math.min(212, sublabelText.length * 7.4 + 22))
+    : 0;
 
-  const animateX = isWrong && !shouldReduceMotion
-    ? [sx, sx - 6, sx + 6, sx - 4, sx + 3, sx]
-    : sx;
+  const animateX =
+    isWrong && !shouldReduceMotion
+      ? [sx, sx - 6, sx + 6, sx - 4, sx + 3, sx]
+      : sx;
 
   return (
     <motion.g
@@ -280,7 +291,7 @@ export function IsoCube({
       initial={
         shouldReduceMotion
           ? { x: sx, y: sy + liftY, opacity: targetOpacity }
-          : { x: sx, y: sy - 46, opacity: 0 }
+          : { x: sx, y: sy - 48, opacity: 0 }
       }
       animate={{
         x: animateX,
@@ -321,27 +332,35 @@ export function IsoCube({
       <polygon
         points={polys.shadow}
         fill="#18181B"
-        opacity={isDimmed ? 0.08 : 0.16}
+        opacity={isDimmed ? 0.09 : 0.18}
       />
 
-      {/* Golden / Mint / Targetable Halo Ring */}
+      {/* Double Active / Highlighted / Targetable Halo Ring */}
       {isActive || isHighlighted || isPassed || (isTargetable && hovered) ? (
-        <polygon
-          points={polys.topRing}
-          fill="none"
-          stroke={
-            isPassed
-              ? "#3B873A"
-              : isHighlighted
-                ? "#E86F51"
-                : isTargetable
+        <g pointerEvents="none">
+          <polygon
+            points={polys.topRing}
+            fill="none"
+            stroke={isPassed ? "#B8E0A8" : "#F4D37B"}
+            strokeWidth={isHighlighted || isPassed ? 5 : 4.5}
+            strokeLinejoin="round"
+            opacity="0.9"
+          />
+          <polygon
+            points={polys.topRing}
+            fill="none"
+            stroke={
+              isPassed
+                ? "#3B873A"
+                : isTargetable && !isActive && !isHighlighted
                   ? "#E09A52"
-                  : "#F4D37B"
-          }
-          strokeWidth={isHighlighted || isPassed ? 3 : 2.5}
-          strokeDasharray={isTargetable && !isActive ? "5 3" : undefined}
-          strokeLinejoin="round"
-        />
+                  : "#E86F51"
+            }
+            strokeWidth="2.2"
+            strokeDasharray={isTargetable && !isActive ? "6 4" : undefined}
+            strokeLinejoin="round"
+          />
+        </g>
       ) : null}
 
       {/* Left Shaded Face */}
@@ -349,7 +368,7 @@ export function IsoCube({
         points={polys.left}
         fill={leftFill}
         stroke={palette.stroke}
-        strokeWidth="2"
+        strokeWidth="2.4"
         strokeLinejoin="round"
       />
 
@@ -358,7 +377,7 @@ export function IsoCube({
         points={polys.right}
         fill={rightFill}
         stroke={palette.stroke}
-        strokeWidth="2"
+        strokeWidth="2.4"
         strokeLinejoin="round"
       />
 
@@ -367,7 +386,7 @@ export function IsoCube({
         points={polys.top}
         fill={topFill}
         stroke={palette.stroke}
-        strokeWidth="2"
+        strokeWidth="2.4"
         strokeLinejoin="round"
       />
 
@@ -375,12 +394,18 @@ export function IsoCube({
       {valueText ? (
         <text
           x="0"
-          y="4"
+          y="5"
           textAnchor="middle"
           fill={palette.text}
           fontFamily="var(--font-jetbrains-mono), ui-monospace, monospace"
           fontWeight="700"
-          fontSize={valueText.length > 9 ? "10.5" : "13"}
+          fontSize={
+            valueText.length > 10
+              ? "12.5"
+              : valueText.length > 6
+                ? "14"
+                : "16.5"
+          }
           pointerEvents="none"
         >
           {valueText}
@@ -388,15 +413,15 @@ export function IsoCube({
       ) : (
         <text
           x="0"
-          y="4"
+          y="5"
           textAnchor="middle"
           fill={palette.text}
           fontFamily="var(--font-space-grotesk), ui-sans-serif, sans-serif"
           fontWeight="700"
-          fontSize={labelText.length > 13 ? "10" : "11.5"}
+          fontSize={labelText.length > 11 ? "12" : "13.5"}
           pointerEvents="none"
         >
-          {truncateIsoText(node.label, 14)}
+          {truncateIsoText(formatIsoMathText(node.label), 14)}
         </text>
       )}
 
@@ -404,52 +429,62 @@ export function IsoCube({
       {valueText || labelText.length > 12 || showPillBelow ? (
         <g transform={`translate(0, ${pillY})`} pointerEvents="none">
           <rect
-            x={-pillWidth / 2 + 2}
-            y={-9 + 2}
+            x={-pillWidth / 2 + 2.5}
+            y={-13 + 2.5}
             width={pillWidth}
-            height="19"
-            rx="5"
+            height="26"
+            rx="7"
             fill="#18181B"
-            opacity="0.9"
+            opacity="0.92"
           />
           <rect
             x={-pillWidth / 2}
-            y="-9"
+            y="-13"
             width={pillWidth}
-            height="19"
-            rx="5"
+            height="26"
+            rx="7"
             fill={isActive ? "#F4D37B" : palette.pillBg}
             stroke="#18181B"
-            strokeWidth="1.5"
+            strokeWidth="2"
           />
           <text
             x="0"
-            y="4"
+            y="4.5"
             textAnchor="middle"
             fill={isActive ? "#18181B" : palette.pillText}
             fontFamily="var(--font-jetbrains-mono), ui-monospace, monospace"
             fontWeight="700"
-            fontSize="10"
+            fontSize="12.5"
           >
             {labelText}
           </text>
         </g>
       ) : null}
 
-      {/* Optional Sublabel Badge Below Cube */}
+      {/* Crisp Rounded Sublabel Badge Below Cube */}
       {sublabelText && !showPillBelow ? (
         <g
-          transform={`translate(0, ${halfH + depth + 15})`}
+          transform={`translate(0, ${halfH + depth + 22})`}
           pointerEvents="none"
         >
+          <rect
+            x={-sublabelWidth / 2}
+            y="-11"
+            width={sublabelWidth}
+            height="22"
+            rx="6"
+            fill="#FFFDF8"
+            stroke="#D8CFC0"
+            strokeWidth="1.5"
+          />
           <text
             x="0"
-            y="0"
+            y="4"
             textAnchor="middle"
-            fill="#57534E"
+            fill="#27272A"
             fontFamily="var(--font-jetbrains-mono), ui-monospace, monospace"
-            fontWeight="600"
-            fontSize="10"
+            fontWeight="700"
+            fontSize="11.5"
           >
             {sublabelText}
           </text>
@@ -467,9 +502,9 @@ export function IsoPlate({
   node,
   sx,
   sy,
-  halfW = 114,
-  halfH = 44,
-  depth = 20,
+  halfW = 144,
+  halfH = 54,
+  depth = 24,
   isHighlighted = false,
   isTargetable = false,
   isWrong = false,
@@ -497,8 +532,8 @@ export function IsoPlate({
   const isDimmed = node.emphasis === "dimmed" && !isHighlighted && !isPassed;
 
   // Slide active layer outward along isometric +X axis so student focuses on it
-  const slideX = isActive ? 28 : hovered && onClick ? 10 : 0;
-  const slideY = isActive ? 10 : hovered && onClick ? 3 : 0;
+  const slideX = isActive ? 32 : hovered && onClick ? 12 : 0;
+  const slideY = isActive ? 11 : hovered && onClick ? 4 : 0;
   const opacity = isDimmed ? 0.54 : 1;
 
   const polys = getCubeFacePolygons(0, 0, halfW, halfH, depth);
@@ -512,9 +547,14 @@ export function IsoPlate({
   const leftFill = isPassed ? "#B8E0A8" : isWrong ? "#F09AA0" : palette.left;
   const rightFill = isPassed ? "#91C37D" : isWrong ? "#D37980" : palette.right;
 
-  const labelText = truncateIsoText(node.label, 26);
-  const sublabelText = node.sublabel ? truncateIsoText(node.sublabel, 22) : null;
-  const valueText = node.value ? truncateIsoText(node.value, 16) : null;
+  const labelText = truncateIsoText(formatIsoMathText(node.label), 26);
+  const sublabelText = node.sublabel
+    ? truncateIsoText(formatIsoMathText(node.sublabel), 26)
+    : null;
+  const valueText = node.value
+    ? truncateIsoText(formatIsoMathText(node.value), 16)
+    : null;
+  const valW = valueText ? Math.max(58, valueText.length * 8 + 20) : 0;
 
   const animateX =
     isWrong && !shouldReduceMotion
@@ -557,7 +597,7 @@ export function IsoPlate({
       <polygon
         points={polys.shadow}
         fill="#18181B"
-        opacity={isDimmed ? 0.08 : 0.14}
+        opacity={isDimmed ? 0.08 : 0.16}
       />
 
       {isActive || (isTargetable && hovered) ? (
@@ -565,7 +605,7 @@ export function IsoPlate({
           points={polys.topRing}
           fill="none"
           stroke={isPassed ? "#3B873A" : "#E86F51"}
-          strokeWidth="2.5"
+          strokeWidth="3"
           strokeLinejoin="round"
         />
       ) : null}
@@ -574,33 +614,33 @@ export function IsoPlate({
         points={polys.left}
         fill={leftFill}
         stroke="#18181B"
-        strokeWidth="2"
+        strokeWidth="2.3"
         strokeLinejoin="round"
       />
       <polygon
         points={polys.right}
         fill={rightFill}
         stroke="#18181B"
-        strokeWidth="2"
+        strokeWidth="2.3"
         strokeLinejoin="round"
       />
       <polygon
         points={polys.top}
         fill={topFill}
         stroke="#18181B"
-        strokeWidth="2"
+        strokeWidth="2.3"
         strokeLinejoin="round"
       />
 
       {/* Slab Title */}
       <text
         x="0"
-        y={sublabelText ? "-2" : "4"}
+        y={sublabelText ? "-3" : "5"}
         textAnchor="middle"
         fill={palette.text}
         fontFamily="var(--font-space-grotesk), ui-sans-serif, sans-serif"
         fontWeight="700"
-        fontSize="12.5"
+        fontSize="15"
         pointerEvents="none"
       >
         {labelText}
@@ -609,12 +649,12 @@ export function IsoPlate({
       {sublabelText ? (
         <text
           x="0"
-          y="13"
+          y="16"
           textAnchor="middle"
           fill={palette.sublabel}
           fontFamily="var(--font-jetbrains-mono), ui-monospace, monospace"
           fontWeight="600"
-          fontSize="9.5"
+          fontSize="11.5"
           pointerEvents="none"
         >
           {sublabelText}
@@ -622,33 +662,33 @@ export function IsoPlate({
       ) : null}
 
       {valueText ? (
-        <g transform={`translate(${halfW + 18}, 2)`} pointerEvents="none">
+        <g transform={`translate(${halfW + 20}, 2)`} pointerEvents="none">
           <rect
-            x="2"
-            y="-8"
-            width={Math.max(46, valueText.length * 6.8 + 14)}
-            height="19"
-            rx="5"
+            x="2.5"
+            y="-9.5"
+            width={valW}
+            height="24"
+            rx="6"
             fill="#18181B"
           />
           <rect
             x="0"
-            y="-10"
-            width={Math.max(46, valueText.length * 6.8 + 14)}
-            height="19"
-            rx="5"
+            y="-12"
+            width={valW}
+            height="24"
+            rx="6"
             fill={isActive ? "#F4D37B" : "#FFFDF8"}
             stroke="#18181B"
-            strokeWidth="1.5"
+            strokeWidth="1.8"
           />
           <text
-            x={Math.max(46, valueText.length * 6.8 + 14) / 2}
-            y="3"
+            x={valW / 2}
+            y="4"
             textAnchor="middle"
             fill="#18181B"
             fontFamily="var(--font-jetbrains-mono), ui-monospace, monospace"
             fontWeight="700"
-            fontSize="9.5"
+            fontSize="11.5"
           >
             {valueText}
           </text>
@@ -664,12 +704,13 @@ export function IsoPlate({
 export function IsoPlatform({
   cx,
   cy,
-  halfW = 152,
-  halfH = 92,
-  depth = 16,
+  halfW = 216,
+  halfH = 148,
+  depth = 18,
   title,
   accentColor = "#F4D37B",
   badgeText,
+  plaqueY,
 }: {
   cx: number;
   cy: number;
@@ -679,87 +720,89 @@ export function IsoPlatform({
   title: string;
   accentColor?: string;
   badgeText?: string;
+  plaqueY?: number;
 }) {
   const polys = getCubeFacePolygons(cx, cy, halfW, halfH, depth);
-  const displayTitle = truncateIsoText(title, 28);
-  const plaqueW = Math.max(122, Math.min(220, displayTitle.length * 7.4 + 28));
+  const displayTitle = truncateIsoText(formatIsoMathText(title), 28);
+  const plaqueW = Math.max(150, Math.min(276, displayTitle.length * 9 + 34));
+  const resolvedPlaqueY = plaqueY ?? cy - halfH - 26;
 
   return (
     <g>
-      <polygon points={polys.shadow} fill="#18181B" opacity="0.11" />
+      <polygon points={polys.shadow} fill="#18181B" opacity="0.12" />
       <polygon
         points={polys.left}
         fill="#ECE3D3"
         stroke="#18181B"
-        strokeWidth="1.75"
+        strokeWidth="2"
         strokeLinejoin="round"
       />
       <polygon
         points={polys.right}
         fill="#DDD1BC"
         stroke="#18181B"
-        strokeWidth="1.75"
+        strokeWidth="2"
         strokeLinejoin="round"
       />
       <polygon
         points={polys.top}
         fill="#FFFDF8"
         stroke="#18181B"
-        strokeWidth="1.75"
+        strokeWidth="2"
         strokeLinejoin="round"
       />
 
       {/* Subtle inner diamond accent */}
       <polygon
         points={
-          getCubeFacePolygons(cx, cy, halfW - 14, halfH - 9, 0).top
+          getCubeFacePolygons(cx, cy, halfW - 16, halfH - 11, 0).top
         }
         fill="none"
         stroke="#E8E0D0"
-        strokeWidth="1"
-        strokeDasharray="4 4"
+        strokeWidth="1.2"
+        strokeDasharray="5 5"
       />
 
       {/* Crisp Neo-Brutalist Platform Title Plaque */}
-      <g transform={`translate(${cx}, ${cy - halfH - 22})`}>
+      <g transform={`translate(${cx}, ${resolvedPlaqueY})`}>
         <rect
           x={-plaqueW / 2 + 3}
-          y={-12 + 3}
+          y={-16 + 3}
           width={plaqueW}
-          height="26"
-          rx="6"
+          height="32"
+          rx="8"
           fill="#18181B"
         />
         <rect
           x={-plaqueW / 2}
-          y="-12"
+          y="-16"
           width={plaqueW}
-          height="26"
-          rx="6"
+          height="32"
+          rx="8"
           fill={accentColor}
           stroke="#18181B"
-          strokeWidth="2"
+          strokeWidth="2.2"
         />
         <text
           x="0"
-          y="5"
+          y="5.5"
           textAnchor="middle"
           fill="#18181B"
           fontFamily="var(--font-space-grotesk), ui-sans-serif, sans-serif"
           fontWeight="700"
-          fontSize="12"
+          fontSize="14.5"
         >
           {displayTitle}
         </text>
         {badgeText ? (
           <text
             x="0"
-            y="-18"
+            y="-22"
             textAnchor="middle"
             fill="#57534E"
             fontFamily="var(--font-jetbrains-mono), ui-monospace, monospace"
             fontWeight="700"
-            fontSize="9.5"
+            fontSize="11"
           >
             {badgeText}
           </text>
@@ -781,6 +824,9 @@ export function IsoArrow({
   playbackSpeed,
   onPathElement,
   lift,
+  curveDirection,
+  fromDiamond,
+  toDiamond,
 }: {
   arrow: VisualArrow;
   from: IsoPoint;
@@ -789,6 +835,9 @@ export function IsoArrow({
   playbackSpeed: PlaybackSpeed;
   onPathElement?: (arrowId: string, el: SVGPathElement | null) => void;
   lift?: number;
+  curveDirection?: 1 | -1;
+  fromDiamond?: IsoDiamondBounds;
+  toDiamond?: IsoDiamondBounds;
 }) {
   const shouldReduceMotion = useReducedMotion();
   const { arrowMarkerId } = useIsoDefs();
@@ -799,6 +848,9 @@ export function IsoArrow({
   const geom = buildIsoArrowPath(from, to, {
     curved: arrow.curved,
     lift,
+    curveDirection,
+    fromDiamond,
+    toDiamond,
     isSelfLoop: arrow.from === arrow.to,
   });
 
@@ -812,8 +864,10 @@ export function IsoArrow({
   const shouldAnimate = arrow.animateDraw !== false && !shouldReduceMotion;
   const drawDuration = Math.max(0.28, 0.65 / playbackSpeed);
 
-  const labelText = arrow.label ? truncateIsoText(arrow.label, 22) : null;
-  const labelW = labelText ? Math.max(42, labelText.length * 6.5 + 16) : 0;
+  const labelText = arrow.label
+    ? truncateIsoText(formatIsoMathText(arrow.label), 24)
+    : null;
+  const labelW = labelText ? Math.max(54, labelText.length * 7.6 + 22) : 0;
 
   return (
     <g data-testid={`iso-arrow-${arrow.id}`}>
@@ -822,9 +876,9 @@ export function IsoArrow({
         d={geom.d}
         fill="none"
         stroke="#FAF6EE"
-        strokeWidth="6"
+        strokeWidth="8.5"
         strokeLinecap="round"
-        opacity="0.72"
+        opacity="0.78"
       />
 
       {/* Animated self-drawing path */}
@@ -834,7 +888,7 @@ export function IsoArrow({
         d={geom.d}
         fill="none"
         stroke={strokeColor}
-        strokeWidth="2.6"
+        strokeWidth="3.2"
         strokeLinecap="round"
         markerEnd={`url(#${arrowMarkerId(style)})`}
         initial={shouldAnimate ? { pathLength: 0, opacity: 0.4 } : false}
@@ -856,31 +910,31 @@ export function IsoArrow({
           pointerEvents="none"
         >
           <rect
-            x={-labelW / 2 + 1.5}
-            y={-9 + 1.5}
+            x={-labelW / 2 + 2}
+            y={-12 + 2}
             width={labelW}
-            height="18"
-            rx="9"
+            height="24"
+            rx="12"
             fill="#18181B"
           />
           <rect
             x={-labelW / 2}
-            y="-9"
+            y="-12"
             width={labelW}
-            height="18"
-            rx="9"
+            height="24"
+            rx="12"
             fill="#FFFDF8"
             stroke="#18181B"
-            strokeWidth="1.5"
+            strokeWidth="1.8"
           />
           <text
             x="0"
-            y="3.5"
+            y="4"
             textAnchor="middle"
             fill="#18181B"
             fontFamily="var(--font-jetbrains-mono), ui-monospace, monospace"
             fontWeight="700"
-            fontSize="9.5"
+            fontSize="11.5"
           >
             {labelText}
           </text>
@@ -918,8 +972,10 @@ export function IsoPacket({
 
   const colors =
     ISO_PACKET_COLORS[packet.color ?? "coral"] ?? ISO_PACKET_COLORS.coral;
-  const labelText = packet.label ? truncateIsoText(packet.label, 18) : null;
-  const pillW = labelText ? Math.max(38, labelText.length * 6.4 + 14) : 0;
+  const labelText = packet.label
+    ? truncateIsoText(formatIsoMathText(packet.label), 18)
+    : null;
+  const pillW = labelText ? Math.max(48, labelText.length * 7.4 + 18) : 0;
 
   useEffect(() => {
     if (lastReplayRef.current !== replayNonce) {
@@ -1006,46 +1062,46 @@ export function IsoPacket({
       pointerEvents="none"
     >
       {/* Glowing Outer Pulse Halo */}
-      <circle cx="0" cy="0" r="9.5" fill={colors.ring} opacity="0.55" />
+      <circle cx="0" cy="0" r="12.5" fill={colors.ring} opacity="0.58" />
       {/* Tactile Packet Dot */}
       <circle
         cx="0"
         cy="0"
-        r="6"
+        r="7.5"
         fill={colors.fill}
         stroke="#18181B"
-        strokeWidth="2"
+        strokeWidth="2.2"
       />
-      <circle cx="-1.8" cy="-1.8" r="1.5" fill="#FFFDF8" opacity="0.85" />
+      <circle cx="-2.2" cy="-2.2" r="2" fill="#FFFDF8" opacity="0.88" />
 
       {labelText ? (
-        <g transform="translate(0, -19)">
+        <g transform="translate(0, -24)">
           <rect
-            x={-pillW / 2 + 1.5}
-            y={-8 + 1.5}
+            x={-pillW / 2 + 2}
+            y={-11 + 2}
             width={pillW}
-            height="16"
-            rx="4"
+            height="22"
+            rx="6"
             fill="#18181B"
           />
           <rect
             x={-pillW / 2}
-            y="-8"
+            y="-11"
             width={pillW}
-            height="16"
-            rx="4"
+            height="22"
+            rx="6"
             fill={colors.fill}
             stroke="#18181B"
-            strokeWidth="1.4"
+            strokeWidth="1.6"
           />
           <text
             x="0"
-            y="3"
+            y="4"
             textAnchor="middle"
             fill={colors.text}
             fontFamily="var(--font-jetbrains-mono), ui-monospace, monospace"
             fontWeight="700"
-            fontSize="9"
+            fontSize="11"
           >
             {labelText}
           </text>
@@ -1066,91 +1122,167 @@ const CALLOUT_TONE_STYLES: Record<
 };
 
 /**
- * Crisp Neo-Brutalist callout pill hovering above its `targetNodeId`.
+ * Crisp Neo-Brutalist callout pill positioned via collision-aware placement
+ * around its `targetNodeId` with directional pointer tail (down/up/left/right).
  */
 export function IsoCalloutPill({
   callout,
   anchor,
-  yOffset = -56,
+  yOffset = -84,
+  placement,
 }: {
   callout: VisualCallout;
   anchor: IsoPoint;
   yOffset?: number;
+  placement?: ResolvedCalloutPlacement;
 }) {
   const shouldReduceMotion = useReducedMotion();
   const toneStyle =
     CALLOUT_TONE_STYLES[callout.tone ?? "dark"] ?? CALLOUT_TONE_STYLES.dark;
-  const text = truncateIsoText(callout.text, 34);
-  const pillW = Math.max(66, Math.min(238, text.length * 6.8 + 22));
 
-  // Clamp horizontally so callout never clips outside the 760px viewBox
-  const clampedX = Math.max(
-    pillW / 2 + 10,
-    Math.min(ISO_VIEWBOX_WIDTH - pillW / 2 - 10, anchor.sx)
-  );
-  const clampedY = Math.max(24, anchor.sy + yOffset);
+  const text =
+    placement?.text ?? truncateIsoText(formatIsoMathText(callout.text), 36);
+  const pillW =
+    placement?.pillW ?? Math.max(96, Math.min(312, text.length * 8.2 + 30));
+  const tail = placement?.tail ?? "down";
+
+  const clampedX =
+    placement?.x ??
+    Math.max(
+      pillW / 2 + 14,
+      Math.min(ISO_VIEWBOX_WIDTH - pillW / 2 - 14, anchor.sx)
+    );
+  const clampedY =
+    placement?.y ??
+    Math.max(28, Math.min(ISO_VIEWBOX_HEIGHT - 28, anchor.sy + yOffset));
+
+  const halfW = pillW / 2;
 
   return (
     <motion.g
       initial={
         shouldReduceMotion
           ? { x: clampedX, y: clampedY, opacity: 1, scale: 1 }
-          : { x: clampedX, y: clampedY + 8, opacity: 0, scale: 0.86 }
+          : {
+              x: clampedX,
+              y: clampedY + (tail === "up" ? -8 : 8),
+              opacity: 0,
+              scale: 0.88,
+            }
       }
       animate={{ x: clampedX, y: clampedY, opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 0.9 }}
       transition={
         shouldReduceMotion
           ? { duration: 0 }
-          : { type: "spring", stiffness: 360, damping: 22 }
+          : { type: "spring", stiffness: 360, damping: 24 }
       }
       pointerEvents="none"
     >
       {/* Hard Neo-Brutalist Shadow */}
       <rect
-        x={-pillW / 2 + 2.5}
-        y={-12 + 2.5}
+        x={-halfW + 3}
+        y={-16 + 3}
         width={pillW}
-        height="24"
-        rx="5"
+        height="32"
+        rx="8"
         fill="#18181B"
       />
       {/* Main Pill */}
       <rect
-        x={-pillW / 2}
-        y="-12"
+        x={-halfW}
+        y="-16"
         width={pillW}
-        height="24"
-        rx="5"
+        height="32"
+        rx="8"
         fill={toneStyle.bg}
         stroke="#18181B"
-        strokeWidth="1.8"
-      />
-      {/* Pointer Tail */}
-      <polygon
-        points="-5,11 5,11 0,17"
-        fill={toneStyle.bg}
-        stroke="#18181B"
-        strokeWidth="1.6"
-        strokeLinejoin="round"
-      />
-      {/* Cover inner border seam between pill and tail */}
-      <line
-        x1="-4"
-        y1="11"
-        x2="4"
-        y2="11"
-        stroke={toneStyle.bg}
         strokeWidth="2.2"
       />
+
+      {/* Directional Pointer Tail */}
+      {tail === "down" ? (
+        <>
+          <polygon
+            points="-7,15 7,15 0,23"
+            fill={toneStyle.bg}
+            stroke="#18181B"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <line
+            x1="-5.5"
+            y1="15"
+            x2="5.5"
+            y2="15"
+            stroke={toneStyle.bg}
+            strokeWidth="3"
+          />
+        </>
+      ) : tail === "up" ? (
+        <>
+          <polygon
+            points="-7,-15 7,-15 0,-23"
+            fill={toneStyle.bg}
+            stroke="#18181B"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <line
+            x1="-5.5"
+            y1="-15"
+            x2="5.5"
+            y2="-15"
+            stroke={toneStyle.bg}
+            strokeWidth="3"
+          />
+        </>
+      ) : tail === "left" ? (
+        <>
+          <polygon
+            points={`${-halfW + 1},-7 ${-halfW + 1},7 ${-halfW - 8},0`}
+            fill={toneStyle.bg}
+            stroke="#18181B"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <line
+            x1={-halfW + 1}
+            y1="-5.5"
+            x2={-halfW + 1}
+            y2="5.5"
+            stroke={toneStyle.bg}
+            strokeWidth="3"
+          />
+        </>
+      ) : (
+        <>
+          <polygon
+            points={`${halfW - 1},-7 ${halfW - 1},7 ${halfW + 8},0`}
+            fill={toneStyle.bg}
+            stroke="#18181B"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <line
+            x1={halfW - 1}
+            y1="-5.5"
+            x2={halfW - 1}
+            y2="5.5"
+            stroke={toneStyle.bg}
+            strokeWidth="3"
+          />
+        </>
+      )}
+
       <text
         x="0"
-        y="4"
+        y="4.5"
         textAnchor="middle"
         fill={toneStyle.text}
         fontFamily="var(--font-jetbrains-mono), ui-monospace, monospace"
         fontWeight="700"
-        fontSize="10.5"
+        fontSize="13"
       >
         {text}
       </text>

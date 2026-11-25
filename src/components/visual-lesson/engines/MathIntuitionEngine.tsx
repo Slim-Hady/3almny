@@ -169,7 +169,7 @@ export function MathIntuitionEngine({
       {/* Bottom: 2.5D Geometric Intuition Plot */}
       <div className="overflow-hidden rounded-xl border-[1.5px] border-[#D8CFC0] bg-[#FAF6EE]">
         <IsoStageSvg
-          viewBox="0 0 760 320"
+          viewBox={`0 0 ${ISO_VIEWBOX_WIDTH} 340`}
           ariaLabel={`${module.title} geometric math intuition`}
         >
           <MathGeometricPlot

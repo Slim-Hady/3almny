@@ -11,12 +11,17 @@ import {
 } from "@/components/visual-lesson/IsoPrimitives";
 import type { VisualEngineProps } from "@/components/visual-lesson/engines/types";
 import {
+  computeIsoNodeBounds,
   computeIsoOrigin,
+  formatIsoMathText,
+  getBidirectionalArrowCurveMap,
   getCubeFacePolygons,
   projectIso,
+  resolveCalloutPlacements,
   sortNodesBackToFront,
   truncateIsoText,
   type IsoPoint,
+  type IsoRect,
 } from "@/lib/visual-lesson/iso-math";
 
 export function IsometricMemoryEngine({
@@ -54,11 +59,12 @@ export function IsometricMemoryEngine({
   const viewport = useMemo(
     () =>
       computeIsoOrigin(allModuleNodes, {
-        baseTileW: 108,
-        baseTileH: 54,
-        padX: 98,
-        padTop: 112,
-        padBottom: 88,
+        baseTileW: 196,
+        baseTileH: 98,
+        padX: 132,
+        padTop: 156,
+        padBottom: 116,
+        maxScale: 1.12,
       }),
     [allModuleNodes]
   );
@@ -138,13 +144,41 @@ export function IsometricMemoryEngine({
     return map;
   }, [sortedNodes, viewport]);
 
+  const cellHalfW = Math.max(46, Math.min(54, viewport.tileW * 0.36));
+  const cellHalfH = cellHalfW / 2;
+  const cellDepth = Math.max(26, Math.min(32, viewport.tileH * 0.38));
+  const cellDiamond = useMemo(
+    () => ({ halfW: cellHalfW, halfH: cellHalfH }),
+    [cellHalfW, cellHalfH]
+  );
+
+  const arrowCurveMap = useMemo(
+    () => getBidirectionalArrowCurveMap(scene?.arrows ?? []),
+    [scene?.arrows]
+  );
+
+  const calloutPlacements = useMemo(() => {
+    if (!scene || scene.callouts.length === 0) return [];
+    const nodeBoxes = new Map<string, IsoRect>();
+    for (const node of sortedNodes) {
+      const pt = nodePositions.get(node.id);
+      if (!pt) continue;
+      nodeBoxes.set(
+        node.id,
+        computeIsoNodeBounds(node, pt, cellHalfW, cellHalfH, cellDepth, {
+          hasSublabel: true,
+        })
+      );
+    }
+    return resolveCalloutPlacements(scene.callouts, nodeBoxes, nodePositions, {
+      preferredTail: "up",
+    });
+  }, [scene, sortedNodes, nodePositions, cellHalfW, cellHalfH, cellDepth]);
+
   if (!step || !scene) return null;
 
   const isTargetMode =
     activeCheckpoint?.kind === "click_node" && !isCheckpointUnlocked;
-  const cellHalfW = Math.max(36, Math.min(48, viewport.tileW * 0.44));
-  const cellHalfH = cellHalfW / 2;
-  const cellDepth = Math.max(22, Math.min(28, viewport.tileH * 0.5));
   const packetIndexByArrow = new Map<string, number>();
 
   return (
@@ -159,9 +193,9 @@ export function IsometricMemoryEngine({
             const tray = getCubeFacePolygons(
               slot.pt.sx,
               slot.pt.sy + cellDepth - 8,
-              cellHalfW + 5,
-              cellHalfH + 3,
-              9
+              cellHalfW + 8,
+              cellHalfH + 4,
+              10
             );
             return (
               <g key={slot.key}>
@@ -169,31 +203,34 @@ export function IsometricMemoryEngine({
                   points={tray.left}
                   fill="#EAE1D0"
                   stroke="#C9BCA6"
-                  strokeWidth="1.2"
+                  strokeWidth="1.4"
                 />
                 <polygon
                   points={tray.right}
                   fill="#DED2BD"
                   stroke="#C9BCA6"
-                  strokeWidth="1.2"
+                  strokeWidth="1.4"
                 />
                 <polygon
                   points={tray.top}
                   fill="#FFFDF8"
                   stroke="#C9BCA6"
-                  strokeWidth="1.3"
+                  strokeWidth="1.5"
                   strokeDasharray="3 2"
                 />
                 <text
                   x={slot.pt.sx}
-                  y={slot.pt.sy + cellDepth + cellHalfH + 17}
+                  y={slot.pt.sy + cellDepth + cellHalfH + 23}
                   textAnchor="middle"
-                  fill="#57534E"
+                  fill="#27272A"
+                  stroke="#FAF6EE"
+                  strokeWidth="4.2"
+                  paintOrder="stroke"
                   fontFamily="var(--font-jetbrains-mono), ui-monospace, monospace"
                   fontWeight="700"
-                  fontSize="10"
+                  fontSize="12"
                 >
-                  {truncateIsoText(slot.addr, 12)}
+                  {truncateIsoText(formatIsoMathText(slot.addr), 14)}
                 </text>
               </g>
             );
@@ -234,6 +271,7 @@ export function IsometricMemoryEngine({
             const fromPt = nodePositions.get(arrow.from);
             const toPt = nodePositions.get(arrow.to);
             if (!fromPt || !toPt) return null;
+            const curveInfo = arrowCurveMap.get(arrow.id);
             return (
               <IsoArrow
                 key={arrow.id}
@@ -242,9 +280,12 @@ export function IsometricMemoryEngine({
                   curved: arrow.curved ?? true,
                   style: arrow.style ?? "coral",
                 }}
-                from={{ sx: fromPt.sx, sy: fromPt.sy - 12 }}
-                to={{ sx: toPt.sx, sy: toPt.sy - 12 }}
-                lift={64}
+                from={fromPt}
+                to={toPt}
+                curveDirection={curveInfo?.curveDirection ?? 1}
+                fromDiamond={cellDiamond}
+                toDiamond={cellDiamond}
+                lift={84}
                 replayNonce={replayNonce}
                 playbackSpeed={playbackSpeed}
                 onPathElement={handlePathElement}
@@ -273,7 +314,7 @@ export function IsometricMemoryEngine({
           })}
         </g>
 
-        {/* Variable / Dereference Callout Pills */}
+        {/* Collision-Resolved Variable / Dereference Callout Pills */}
         <AnimatePresence>
           {scene.callouts.map((callout, idx) => {
             const anchor = nodePositions.get(callout.targetNodeId);
@@ -283,7 +324,7 @@ export function IsometricMemoryEngine({
                 key={`${callout.targetNodeId}-${idx}`}
                 callout={callout}
                 anchor={anchor}
-                yOffset={-cellHalfH - 42}
+                placement={calloutPlacements[idx]}
               />
             );
           })}

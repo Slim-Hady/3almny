@@ -367,7 +367,7 @@ export default function LectureWorkspacePage() {
 
       <main
         className={`mx-auto w-full flex-1 px-4 pt-6 pb-24 sm:px-6 ${
-          activeTab === "visual" ? "max-w-[1360px]" : "max-w-6xl"
+          activeTab === "visual" ? "max-w-[1560px]" : "max-w-6xl"
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">

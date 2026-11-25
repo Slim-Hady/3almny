@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, RefreshCw, Sparkles } from "lucide-react";
+import { ArrowLeft, Maximize2, Minimize2, RefreshCw, Sparkles } from "lucide-react";
 import {
   AlmyPixelSprite,
   type MascotMood,
@@ -119,6 +119,7 @@ export function VisualLessonStudio({
   const [playbackSpeed, setPlaybackSpeed] = useState<PlaybackSpeed>(1);
   const [replayNonce, setReplayNonce] = useState<number>(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
+  const [expandedStage, setExpandedStage] = useState<boolean>(false);
 
   // Interactive node & checkpoint state
   const [inspectedNodeId, setInspectedNodeId] = useState<string | null>(null);
@@ -775,16 +776,29 @@ export function VisualLessonStudio({
           blueprint={blueprint}
           activeModuleId={activeModule.moduleId}
           progress={progress}
-          collapsed={sidebarCollapsed}
-          onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+          collapsed={sidebarCollapsed || expandedStage}
+          onToggleCollapse={() => {
+            if (expandedStage) {
+              setExpandedStage(false);
+              setSidebarCollapsed(false);
+            } else {
+              setSidebarCollapsed((c) => !c);
+            }
+          }}
           onSelectModule={handleSelectModule}
         />
 
         {/* CENTER + RIGHT Container */}
-        <div className="grid min-w-0 flex-1 gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div
+          className={`grid min-w-0 flex-1 gap-4 ${
+            expandedStage
+              ? "grid-cols-1"
+              : "xl:grid-cols-[minmax(0,1fr)_316px]"
+          }`}
+        >
           {/* CENTER: 2.5D Isometric Stage + Live Metrics + Checkpoint Overlay */}
           <div className="min-w-0">
-            {/* Top Stage Header + Live Metrics Pills */}
+            {/* Top Stage Header + Live Metrics Pills + Expand Stage Toggle */}
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <h2 className="font-display truncate text-lg font-bold tracking-tight text-[#18181B]">
@@ -792,24 +806,54 @@ export function VisualLessonStudio({
                 </h2>
               </div>
 
-              {activeStep?.metrics && activeStep.metrics.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {activeStep.metrics.map((metric, idx) => {
-                    const toneCls =
-                      METRIC_TONE_CLASSES[metric.tone ?? "butter"] ??
-                      METRIC_TONE_CLASSES.butter;
-                    return (
-                      <span
-                        key={`${metric.label}-${idx}`}
-                        className={`inline-flex items-center gap-1.5 rounded-md border-[1.5px] border-[#18181B] px-2.5 py-0.5 font-mono text-[11px] font-bold shadow-[2px_2px_0px_#18181B] ${toneCls}`}
-                      >
-                        <span className="opacity-75">{metric.label}:</span>
-                        <span>{metric.value}</span>
-                      </span>
-                    );
-                  })}
-                </div>
-              ) : null}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeStep?.metrics && activeStep.metrics.length > 0
+                  ? activeStep.metrics.map((metric, idx) => {
+                      const toneCls =
+                        METRIC_TONE_CLASSES[metric.tone ?? "butter"] ??
+                        METRIC_TONE_CLASSES.butter;
+                      return (
+                        <span
+                          key={`${metric.label}-${idx}`}
+                          className={`inline-flex items-center gap-1.5 rounded-md border-[1.5px] border-[#18181B] px-2.5 py-0.5 font-mono text-[11px] font-bold shadow-[2px_2px_0px_#18181B] ${toneCls}`}
+                        >
+                          <span className="opacity-75">{metric.label}:</span>
+                          <span>{metric.value}</span>
+                        </span>
+                      );
+                    })
+                  : null}
+
+                {!isFlashcardModule ? (
+                  <button
+                    type="button"
+                    data-testid="visual-stage-expand-toggle"
+                    onClick={() => setExpandedStage((prev) => !prev)}
+                    title={
+                      expandedStage
+                        ? "Return to split view with notes beside the stage"
+                        : "Expand the 2.5D diagram across the full workspace width"
+                    }
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border-[1.5px] border-[#18181B] px-2.5 py-0.5 font-mono text-[11px] font-bold shadow-[2px_2px_0px_#18181B] transition-transform hover:-translate-y-0.5 ${
+                      expandedStage
+                        ? "bg-[#232326] text-[#FAF6EE]"
+                        : "bg-[#FFFDF8] text-[#18181B]"
+                    }`}
+                  >
+                    {expandedStage ? (
+                      <>
+                        <Minimize2 className="h-3 w-3" />
+                        <span>Split View</span>
+                      </>
+                    ) : (
+                      <>
+                        <Maximize2 className="h-3 w-3" />
+                        <span>Expand Stage</span>
+                      </>
+                    )}
+                  </button>
+                ) : null}
+              </div>
             </div>
 
             {/* Active Visual Engine Stage */}

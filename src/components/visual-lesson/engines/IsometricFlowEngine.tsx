@@ -11,11 +11,21 @@ import {
 } from "@/components/visual-lesson/IsoPrimitives";
 import type { VisualEngineProps } from "@/components/visual-lesson/engines/types";
 import {
+  buildIsoArrowPath,
+  computeIsoNodeBounds,
   computeIsoOrigin,
+  formatIsoMathText,
+  getBidirectionalArrowCurveMap,
   getCubeFacePolygons,
+  ISO_VIEWBOX_HEIGHT,
+  ISO_VIEWBOX_WIDTH,
   projectIso,
+  relaxIsoPositions,
+  resolveCalloutPlacements,
   sortNodesBackToFront,
+  truncateIsoText,
   type IsoPoint,
+  type IsoRect,
 } from "@/lib/visual-lesson/iso-math";
 
 export function IsometricFlowEngine({
@@ -50,26 +60,60 @@ export function IsometricFlowEngine({
     [module.steps]
   );
 
+  const uniqueNodeCount = useMemo(() => {
+    const ids = new Set<string>();
+    for (const n of allModuleNodes) ids.add(n.id);
+    return ids.size;
+  }, [allModuleNodes]);
+
+  const sizing = useMemo(() => {
+    if (uniqueNodeCount <= 3) {
+      return {
+        cubeHalfW: 64,
+        cubeHalfH: 32,
+        cubeDepth: 36,
+        minDx: 260,
+        minDy: 195,
+        maxScale: 1.25,
+      };
+    }
+    if (uniqueNodeCount === 4) {
+      return {
+        cubeHalfW: 58,
+        cubeHalfH: 29,
+        cubeDepth: 33,
+        minDx: 235,
+        minDy: 175,
+        maxScale: 1.15,
+      };
+    }
+    return {
+      cubeHalfW: 50,
+      cubeHalfH: 25,
+      cubeDepth: 29,
+      minDx: 205,
+      minDy: 158,
+      maxScale: 1.05,
+    };
+  }, [uniqueNodeCount]);
+
   const viewport = useMemo(
     () =>
       computeIsoOrigin(allModuleNodes, {
-        padX: 108,
-        padTop: 94,
-        padBottom: 94,
+        padX: 142,
+        padTop: 132,
+        padBottom: 118,
+        maxScale: sizing.maxScale,
       }),
-    [allModuleNodes]
+    [allModuleNodes, sizing.maxScale]
   );
 
-  const scene = step?.sceneState;
-  const sortedNodes = useMemo(
-    () => sortNodesBackToFront(scene?.nodes ?? []),
-    [scene?.nodes]
-  );
-
-  const nodePositions = useMemo(() => {
-    const map = new Map<string, IsoPoint>();
-    for (const node of sortedNodes) {
-      map.set(
+  // Module-wide deconflicted positions so nodes stay spacious AND never jump across steps
+  const stableNodePositions = useMemo(() => {
+    const rawMap = new Map<string, IsoPoint>();
+    for (const node of allModuleNodes) {
+      if (rawMap.has(node.id)) continue;
+      rawMap.set(
         node.id,
         projectIso(
           node.gridX,
@@ -83,41 +127,130 @@ export function IsometricFlowEngine({
         )
       );
     }
-    return map;
-  }, [sortedNodes, viewport]);
 
-  // Ground floor tiles for visual depth grounding
+    return relaxIsoPositions(allModuleNodes, rawMap, {
+      minDx: sizing.minDx,
+      minDy: sizing.minDy,
+      boundsLeft: 138,
+      boundsRight: ISO_VIEWBOX_WIDTH - 138,
+      boundsTop: 128,
+      boundsBottom: ISO_VIEWBOX_HEIGHT - 114,
+    });
+  }, [allModuleNodes, viewport, sizing.minDx, sizing.minDy]);
+
+  const scene = step?.sceneState;
+  const sortedNodes = useMemo(
+    () => sortNodesBackToFront(scene?.nodes ?? []),
+    [scene?.nodes]
+  );
+
+  const nodePositions = useMemo(() => {
+    const map = new Map<string, IsoPoint>();
+    for (const node of sortedNodes) {
+      const relaxed = stableNodePositions.get(node.id);
+      if (relaxed) {
+        map.set(node.id, relaxed);
+      } else {
+        map.set(
+          node.id,
+          projectIso(
+            node.gridX,
+            node.gridY,
+            node.gridZ ?? 0,
+            viewport.originX,
+            viewport.originY,
+            viewport.tileW,
+            viewport.tileH,
+            viewport.zStep
+          )
+        );
+      }
+    }
+    return map;
+  }, [sortedNodes, stableNodePositions, viewport]);
+
+  // Ground floor tiles aligned exactly beneath the relaxed module positions
   const floorTiles = useMemo(() => {
     const seen = new Set<string>();
     const tiles: { key: string; pt: IsoPoint }[] = [];
     for (const node of allModuleNodes) {
-      const k = `${Math.round(node.gridX)}:${Math.round(node.gridY)}`;
-      if (seen.has(k)) continue;
-      seen.add(k);
+      if (seen.has(node.id)) continue;
+      seen.add(node.id);
+      const pt = stableNodePositions.get(node.id);
+      if (!pt) continue;
       tiles.push({
-        key: k,
-        pt: projectIso(
-          node.gridX,
-          node.gridY,
-          0,
-          viewport.originX,
-          viewport.originY,
-          viewport.tileW,
-          viewport.tileH,
-          viewport.zStep
-        ),
+        key: node.id,
+        pt: { sx: pt.sx, sy: pt.sy + (node.gridZ ?? 0) * viewport.zStep },
       });
     }
     return tiles;
-  }, [allModuleNodes, viewport]);
+  }, [allModuleNodes, stableNodePositions, viewport.zStep]);
+
+  const { cubeHalfW, cubeHalfH, cubeDepth } = sizing;
+  const cubeDiamond = useMemo(
+    () => ({ halfW: cubeHalfW, halfH: cubeHalfH }),
+    [cubeHalfW, cubeHalfH]
+  );
+
+  const arrowCurveMap = useMemo(
+    () => getBidirectionalArrowCurveMap(scene?.arrows ?? []),
+    [scene?.arrows]
+  );
+
+  const calloutPlacements = useMemo(() => {
+    if (!scene || scene.callouts.length === 0) return [];
+    const nodeBoxes = new Map<string, IsoRect>();
+    for (const node of sortedNodes) {
+      const pt = nodePositions.get(node.id);
+      if (!pt) continue;
+      nodeBoxes.set(
+        node.id,
+        computeIsoNodeBounds(node, pt, cubeHalfW, cubeHalfH, cubeDepth)
+      );
+    }
+
+    const arrowLabelBoxes: IsoRect[] = [];
+    for (const arrow of scene.arrows) {
+      if (!arrow.label) continue;
+      const fromPt = nodePositions.get(arrow.from);
+      const toPt = nodePositions.get(arrow.to);
+      if (!fromPt || !toPt) continue;
+      const curveInfo = arrowCurveMap.get(arrow.id);
+      const geom = buildIsoArrowPath(fromPt, toPt, {
+        curved: curveInfo?.curved ?? arrow.curved,
+        curveDirection: curveInfo?.curveDirection ?? 1,
+        fromDiamond: cubeDiamond,
+        toDiamond: cubeDiamond,
+        isSelfLoop: arrow.from === arrow.to,
+      });
+      const labelText = truncateIsoText(formatIsoMathText(arrow.label), 24);
+      const labelW = Math.max(54, labelText.length * 7.6 + 22);
+      arrowLabelBoxes.push({
+        left: geom.labelPoint.x - labelW / 2 - 4,
+        right: geom.labelPoint.x + labelW / 2 + 4,
+        top: geom.labelPoint.y - 15,
+        bottom: geom.labelPoint.y + 15,
+      });
+    }
+
+    return resolveCalloutPlacements(scene.callouts, nodeBoxes, nodePositions, {
+      arrowLabelBoxes,
+    });
+  }, [
+    scene,
+    sortedNodes,
+    nodePositions,
+    cubeHalfW,
+    cubeHalfH,
+    cubeDepth,
+    arrowCurveMap,
+    cubeDiamond,
+  ]);
 
   if (!step || !scene) return null;
 
   const isTargetMode =
     activeCheckpoint?.kind === "click_node" && !isCheckpointUnlocked;
-  const cubeHalfW = Math.max(36, Math.min(48, viewport.tileW * 0.42));
-  const cubeHalfH = cubeHalfW / 2;
-  const cubeDepth = Math.max(22, Math.min(30, viewport.tileH * 0.5));
 
   // Count packets per arrow so multiple packets on the same arrow stay spaced out
   const packetIndexByArrow = new Map<string, number>();
@@ -129,13 +262,13 @@ export function IsometricFlowEngine({
     >
       <IsoStageSvg ariaLabel={`${module.title} — ${step.heading}`}>
         {/* Subtle Isometric Floor Pads */}
-        <g opacity="0.65">
+        <g opacity="0.62">
           {floorTiles.map((tile) => {
             const pad = getCubeFacePolygons(
               tile.pt.sx,
               tile.pt.sy + cubeDepth,
-              cubeHalfW + 8,
-              cubeHalfH + 4,
+              cubeHalfW + 12,
+              cubeHalfH + 6,
               0
             );
             return (
@@ -144,7 +277,7 @@ export function IsometricFlowEngine({
                 points={pad.top}
                 fill="#F4EDE0"
                 stroke="#DFD5C3"
-                strokeWidth="1.2"
+                strokeWidth="1.3"
               />
             );
           })}
@@ -174,18 +307,25 @@ export function IsometricFlowEngine({
           })}
         </AnimatePresence>
 
-        {/* Self-Drawing Isometric Connector Arrows */}
+        {/* Self-Drawing Isometric Connector Arrows (perimeter-trimmed & bidirectional-aware) */}
         <g>
           {scene.arrows.map((arrow) => {
             const fromPt = nodePositions.get(arrow.from);
             const toPt = nodePositions.get(arrow.to);
             if (!fromPt || !toPt) return null;
+            const curveInfo = arrowCurveMap.get(arrow.id);
             return (
               <IsoArrow
                 key={arrow.id}
-                arrow={arrow}
-                from={{ sx: fromPt.sx, sy: fromPt.sy - 6 }}
-                to={{ sx: toPt.sx, sy: toPt.sy - 6 }}
+                arrow={{
+                  ...arrow,
+                  curved: curveInfo?.curved ?? arrow.curved,
+                }}
+                from={fromPt}
+                to={toPt}
+                curveDirection={curveInfo?.curveDirection ?? 1}
+                fromDiamond={cubeDiamond}
+                toDiamond={cubeDiamond}
                 replayNonce={replayNonce}
                 playbackSpeed={playbackSpeed}
                 onPathElement={handlePathElement}
@@ -214,7 +354,7 @@ export function IsometricFlowEngine({
           })}
         </g>
 
-        {/* Floating Neo-Brutalist Callout Pills */}
+        {/* Collision-Resolved Floating Neo-Brutalist Callout Pills */}
         <AnimatePresence>
           {scene.callouts.map((callout, idx) => {
             const anchor = nodePositions.get(callout.targetNodeId);
@@ -224,7 +364,7 @@ export function IsometricFlowEngine({
                 key={`${callout.targetNodeId}-${idx}`}
                 callout={callout}
                 anchor={anchor}
-                yOffset={-cubeHalfH - 36}
+                placement={calloutPlacements[idx]}
               />
             );
           })}
