@@ -1,11 +1,11 @@
 import { setSessionCookie, signSessionToken } from "@/lib/auth/jwt";
-import { verifyDummyPassword, verifyPassword } from "@/lib/auth/password";
+import { hashPassword } from "@/lib/auth/password";
 import { jsonOk, serializeUser } from "@/lib/auth/responses";
 import type { AuthUserResponse } from "@/lib/auth/types";
-import { loginSchema } from "@/lib/auth/validation";
+import { registerSchema } from "@/lib/auth/validation";
 import { prisma } from "@/lib/db";
 import {
-  UnauthorizedError,
+  ConflictError,
   parseValidatedBody,
   withErrorHandler,
 } from "@/lib/errors";
@@ -15,34 +15,42 @@ export const dynamic = "force-dynamic";
 
 export const POST = withErrorHandler(
   async (request: Request) => {
-    const { email, password } = await parseValidatedBody(request, loginSchema);
+    const { username, email, password } = await parseValidatedBody(
+      request,
+      registerSchema
+    );
 
-    const user = await prisma.user.findUnique({
+    const existing = await prisma.user.findUnique({
       where: { email },
+      select: { id: true },
+    });
+
+    if (existing) {
+      throw new ConflictError(
+        "An account with this email already exists.",
+        "EMAIL_EXISTS"
+      );
+    }
+
+    const passwordHash = await hashPassword(password);
+
+    const user = await prisma.user.create({
+      data: {
+        username,
+        email,
+        passwordHash,
+        provider: "email",
+        avatarUrl: null,
+      },
       select: {
         id: true,
         username: true,
         email: true,
-        passwordHash: true,
         avatarUrl: true,
         provider: true,
         createdAt: true,
       },
     });
-
-    if (!user || !user.passwordHash) {
-      await verifyDummyPassword(password);
-      throw new UnauthorizedError("Invalid email or password.", {
-        code: "INVALID_CREDENTIALS",
-      });
-    }
-
-    const isPasswordValid = await verifyPassword(password, user.passwordHash);
-    if (!isPasswordValid) {
-      throw new UnauthorizedError("Invalid email or password.", {
-        code: "INVALID_CREDENTIALS",
-      });
-    }
 
     const token = await signSessionToken({
       sub: user.id,
@@ -52,14 +60,14 @@ export const POST = withErrorHandler(
 
     const response = jsonOk<AuthUserResponse>(
       { user: serializeUser(user) },
-      200
+      201
     );
     setSessionCookie(response, token);
     return response;
   },
   {
-    route: "auth/login",
+    route: "v1/auth/register",
     fallbackMessage:
-      "Something went wrong while signing in. Please try again.",
+      "Something went wrong while creating your account. Please try again.",
   }
 );

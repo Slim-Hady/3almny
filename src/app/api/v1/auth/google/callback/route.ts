@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { type NextRequest, NextResponse } from "next/server";
+import { apiPath } from "@/lib/api/config";
 import { getAppOrigin, getGoogleOAuthConfig } from "@/lib/auth/env";
 import { googleHttpsRequest } from "@/lib/auth/google-http";
 import {
@@ -131,7 +132,7 @@ export const GET = withErrorHandler(
       );
     }
 
-    const redirectUri = `${getAppOrigin(request)}/api/auth/google/callback`;
+    const redirectUri = `${getAppOrigin(request)}${apiPath("/auth/google/callback")}`;
 
     const tokenBody = new URLSearchParams({
       code,
@@ -283,7 +284,7 @@ export const GET = withErrorHandler(
     return response;
   },
   {
-    route: "auth/google/callback",
+    route: "v1/auth/google/callback",
     onUnexpectedError: () =>
       redirectAndClearOAuthState("/login?error=oauth_failed"),
   }

@@ -47,7 +47,7 @@ export const GET = withErrorHandler(
     return jsonOk<AuthUserResponse>({ user: serializeUser(user) }, 200);
   },
   {
-    route: "auth/me",
+    route: "v1/auth/me",
     fallbackMessage:
       "Something went wrong while loading your session. Please try again.",
   }

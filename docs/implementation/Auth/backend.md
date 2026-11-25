@@ -19,18 +19,18 @@ Server-side implementation of [`docs/auth/api.md`](../../auth/api.md). Reach for
 | `password.ts` | `bcryptjs` hashing/verification at cost factor `12`, plus a precomputed cost-12 dummy hash so missing-user and Google-only logins avoid timing leaks. |
 | `validation.ts` | Shared Zod schemas (`registerSchema`, `loginSchema`) matching `docs/auth/api.md` Section 3 (email trimmed & lowercased; passwords never trimmed). |
 | `responses.ts` | Serializes `User` -> `AuthUser` (stripping `passwordHash`), builds uniform error envelopes, and attaches `Cache-Control: no-store` to every response. |
-| `require-auth.ts` | Reusable `requireAuth(request?)` helper for future protected `/api/*` routes; verifies `almny_session` and returns `{ user }` or a `401 UNAUTHORIZED` `NextResponse`. |
+| `require-auth.ts` | Reusable `requireAuth(request?)` helper for future protected `/api/v1/*` routes; verifies `almny_session` and returns `{ user }` or a `401 UNAUTHORIZED` `NextResponse`. |
 
-## Route Handlers (`src/app/api/auth/`)
+## Route Handlers (`src/app/api/v1/auth/`)
 
 | Route | Behavior |
 | :--- | :--- |
-| `POST /api/auth/register` | Validates input (`400`), checks lowercase email & catches Prisma `P2002` race (`409 EMAIL_EXISTS`), hashes password, creates `User`, sets `almny_session`, returns `201`. |
-| `POST /api/auth/login` | Validates input (`400`), checks user + password (dummy bcrypt compare on miss), returns uniform `401 INVALID_CREDENTIALS` on failure or `200` + `almny_session` on success. |
-| `POST /api/auth/logout` | Idempotently expires `almny_session` (`Max-Age=0`) and returns `200 { ok: true }`. |
-| `GET /api/auth/me` | Verifies `almny_session` and loads fresh DB row; clears invalid/stale cookie (`Max-Age=0`) and returns `401 UNAUTHORIZED` if missing, tampered, or deleted. |
-| `GET /api/auth/google` | If unconfigured: `503 OAUTH_NOT_CONFIGURED` for JSON `Accept`, or `302 /login?error=oauth_not_configured` for browsers. When configured: sets 32-byte hex `almny_oauth_state` and redirects to Google. |
-| `GET /api/auth/google/callback` | Always clears `almny_oauth_state` (`Max-Age=0`); performs timing-safe state check, exchanges auth code, validates `email_verified: true`, upserts `User` by `googleId` or `email`, sets `almny_session`, redirects `302 /library`. |
+| `POST /api/v1/auth/register` | Validates input (`400`), checks lowercase email & catches Prisma `P2002` race (`409 EMAIL_EXISTS`), hashes password, creates `User`, sets `almny_session`, returns `201`. |
+| `POST /api/v1/auth/login` | Validates input (`400`), checks user + password (dummy bcrypt compare on miss), returns uniform `401 INVALID_CREDENTIALS` on failure or `200` + `almny_session` on success. |
+| `POST /api/v1/auth/logout` | Idempotently expires `almny_session` (`Max-Age=0`) and returns `200 { ok: true }`. |
+| `GET /api/v1/auth/me` | Verifies `almny_session` and loads fresh DB row; clears invalid/stale cookie (`Max-Age=0`) and returns `401 UNAUTHORIZED` if missing, tampered, or deleted. |
+| `GET /api/v1/auth/google` | If unconfigured: `503 OAUTH_NOT_CONFIGURED` for JSON `Accept`, or `302 /login?error=oauth_not_configured` for browsers. When configured: sets 32-byte hex `almny_oauth_state` and redirects to Google. |
+| `GET /api/v1/auth/google/callback` | Always clears `almny_oauth_state` (`Max-Age=0`); performs timing-safe state check, exchanges auth code, validates `email_verified: true`, upserts `User` by `googleId` or `email`, sets `almny_session`, redirects `302 /library`. |
 
 ## Edge Middleware (`src/middleware.ts`)
 

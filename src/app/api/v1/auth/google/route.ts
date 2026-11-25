@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
+import { apiPath } from "@/lib/api/config";
 import { getAppOrigin, getGoogleOAuthConfig } from "@/lib/auth/env";
 import { setOAuthStateCookie } from "@/lib/auth/jwt";
 import {
@@ -42,11 +43,11 @@ export const GET = withErrorHandler(
       .toLowerCase();
 
     if (incomingHost && incomingHost !== expectedHost) {
-      throw new RedirectError(`${appOrigin}/api/auth/google`);
+      throw new RedirectError(`${appOrigin}${apiPath("/auth/google")}`);
     }
 
     const state = randomBytes(32).toString("hex");
-    const redirectUri = `${appOrigin}/api/auth/google/callback`;
+    const redirectUri = `${appOrigin}${apiPath("/auth/google/callback")}`;
 
     const authUrl = new URL(GOOGLE_AUTH_ENDPOINT);
     authUrl.searchParams.set("client_id", oauthConfig.clientId);
@@ -66,5 +67,5 @@ export const GET = withErrorHandler(
     setOAuthStateCookie(response, state);
     return response;
   },
-  { route: "auth/google" }
+  { route: "v1/auth/google" }
 );

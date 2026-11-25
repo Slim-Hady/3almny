@@ -1,5 +1,7 @@
 "use client";
 
+import { apiPath } from "@/lib/api/config";
+
 interface GoogleOAuthButtonProps {
   label?: string;
   disabled?: boolean;
@@ -25,7 +27,7 @@ export function GoogleOAuthButton({
 
   return (
     <a
-      href="/api/auth/google"
+      href={apiPath("/auth/google")}
       data-testid="google-oauth-button"
       className="btn-tactile w-full rounded-lg bg-[#FFFDF8] px-4 py-2.5 text-sm font-semibold text-[#18181B] hover:bg-[#FAF6EE]"
     >

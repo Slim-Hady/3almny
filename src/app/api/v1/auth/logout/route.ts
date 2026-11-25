@@ -12,5 +12,5 @@ export const POST = withErrorHandler(
     clearSessionCookie(response);
     return response;
   },
-  { route: "auth/logout" }
+  { route: "v1/auth/logout" }
 );

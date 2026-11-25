@@ -3,9 +3,9 @@
 Authoritative REST API, session, DTO, Demo Mode, and route-guard contract for **FR-1 (Authentication & Access)**. Backend and Frontend implement directly against this file.
 
 - **Scope:** Authentication only (`FR-1`). PDF, lesson, whiteboard, summary, and chat endpoints are out of scope.
-- **Base URL:** `/api/auth/*` (same-origin Next.js App Router Route Handlers)
+- **Base URL:** `/api/v1/auth/*` (same-origin Next.js App Router Route Handlers)
 - **Content-Type:** `application/json` (UTF-8) for all JSON requests and responses.
-- **Caching:** Set `Cache-Control: no-store` on all `/api/auth/*` responses.
+- **Caching:** Set `Cache-Control: no-store` on all `/api/v1/auth/*` responses.
 
 ---
 
@@ -158,7 +158,7 @@ export interface AuthErrorResponse {
 
 ## 4. Endpoints
 
-### `POST /api/auth/register`
+### `POST /api/v1/auth/register`
 
 Creates an email/password account and starts an authenticated session.
 
@@ -189,7 +189,7 @@ Creates an email/password account and starts an authenticated session.
 
 ---
 
-### `POST /api/auth/login`
+### `POST /api/v1/auth/login`
 
 Authenticates an existing email/password account and sets the session cookie.
 
@@ -210,7 +210,7 @@ Authenticates an existing email/password account and sets the session cookie.
 
 ---
 
-### `POST /api/auth/logout`
+### `POST /api/v1/auth/logout`
 
 Ends the current session by expiring `almny_session`. Idempotent even when already logged out.
 
@@ -223,7 +223,7 @@ Ends the current session by expiring `almny_session`. Idempotent even when alrea
 
 ---
 
-### `GET /api/auth/me`
+### `GET /api/v1/auth/me`
 
 Verifies `almny_session` and returns fresh user data from PostgreSQL.
 
@@ -239,7 +239,7 @@ Verifies `almny_session` and returns fresh user data from PostgreSQL.
 
 ---
 
-### `GET /api/auth/google`
+### `GET /api/v1/auth/google`
 
 Starts the Google OAuth 2.0 Authorization Code flow with CSRF protection.
 
@@ -249,7 +249,7 @@ Starts the Google OAuth 2.0 Authorization Code flow with CSRF protection.
 - **Configured Behavior:**
   1. Generate cryptographically random 32-byte hex `state` token.
   2. Set `almny_oauth_state` cookie (`HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age=600`, `Secure` in production).
-  3. Build `redirect_uri = "${APP_URL || requestOrigin}/api/auth/google/callback"`.
+  3. Build `redirect_uri = "${APP_URL || requestOrigin}/api/v1/auth/google/callback"`.
   4. Respond `302 Found` to `https://accounts.google.com/o/oauth2/v2/auth` with query params:
      - `client_id`: `GOOGLE_CLIENT_ID`
      - `redirect_uri`: callback URL above
@@ -260,7 +260,7 @@ Starts the Google OAuth 2.0 Authorization Code flow with CSRF protection.
 
 ---
 
-### `GET /api/auth/google/callback`
+### `GET /api/v1/auth/google/callback`
 
 Completes Google OAuth, upserts the PostgreSQL `User`, sets `almny_session`, and redirects to `/library`.
 
@@ -309,7 +309,7 @@ Demo Mode lets judges and first-time visitors explore pre-loaded sample lectures
 - **Pre-loaded Sample Lectures:** Static, read-only frontend fixture data rendered in `/library` when `isDemo === true`.
 - **Hard Isolation Rules:**
   1. Demo Mode lives **strictly in the browser**. It NEVER writes to PostgreSQL, NEVER receives an `almny_session` cookie or server JWT, and NEVER calls protected backend mutation or AI-quota endpoints.
-  2. **Session Precedence:** On app hydration, call `GET /api/auth/me`.
+  2. **Session Precedence:** On app hydration, call `GET /api/v1/auth/me`.
      - `200 OK` → Authenticated (`user` from server). Clear any stale `almny_demo_mode` key.
      - `401 UNAUTHORIZED` + `localStorage.getItem("almny_demo_mode") === "true"` → Demo Guest (`DEMO_USER`).
      - Otherwise → Unauthenticated (`null`).
@@ -324,9 +324,9 @@ Demo Mode lets judges and first-time visitors explore pre-loaded sample lectures
 | `/` | Allowed — renders landing page with **"Open Library"** CTA (and user badge) | Allowed — renders landing page with **"Continue Demo"** / **"Sign In"** CTAs | Allowed — renders landing page with **Sign Up**, **Log In**, and **Try Demo** CTAs |
 | `/login` | Redirect → `/library` (server `middleware.ts` `307` + client fallback) | Allowed — lets Demo Guest sign into a real account (clears `almny_demo_mode` on success) | Allowed — renders email login, Google OAuth button, and Try Demo option |
 | `/signup` | Redirect → `/library` (server `middleware.ts` `307` + client fallback) | Allowed — lets Demo Guest create a real account (clears `almny_demo_mode` on success) | Allowed — renders signup form, Google OAuth button, and Try Demo option |
-| `/library` | Allowed — renders user's Lecture Library backed by PostgreSQL | Allowed — renders read-only sample lectures + Demo Mode banner (**"Create Account"** / **"Exit Demo"**) | Redirect → `/login` (client auth guard after `/api/auth/me` returns `401` and `almny_demo_mode !== "true"`) |
+| `/library` | Allowed — renders user's Lecture Library backed by PostgreSQL | Allowed — renders read-only sample lectures + Demo Mode banner (**"Create Account"** / **"Exit Demo"**) | Redirect → `/login` (client auth guard after `/api/v1/auth/me` returns `401` and `almny_demo_mode !== "true"`) |
 
 ### Next.js `middleware.ts` Boundary Note
 
 - `middleware.ts` verifies `almny_session` via `jose` (Edge-compatible) to redirect **Authenticated** visitors away from `/login` and `/signup` to `/library`.
-- Keep `/library` pass-through in `middleware.ts` when `almny_session` is absent: `almny_demo_mode` is `localStorage`-only, so blocking `/library` in Edge middleware would break Demo Guest access. `/library` enforces Unauthenticated → `/login` redirection via its client Auth Guard, while every protected `/api/*` data route enforces authentication server-side via `requireAuth()`.
+- Keep `/library` pass-through in `middleware.ts` when `almny_session` is absent: `almny_demo_mode` is `localStorage`-only, so blocking `/library` in Edge middleware would break Demo Guest access. `/library` enforces Unauthenticated → `/login` redirection via its client Auth Guard, while every protected `/api/v1/*` data route enforces authentication server-side via `requireAuth()`.

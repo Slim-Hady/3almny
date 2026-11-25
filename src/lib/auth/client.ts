@@ -1,3 +1,4 @@
+import { apiPath } from "@/lib/api/config";
 import {
   DEMO_MODE_STORAGE_KEY,
   type AuthErrorCode,
@@ -119,7 +120,7 @@ async function requestAuth<T>(
 export function registerAccount(
   input: RegisterInput
 ): Promise<AuthClientResult<AuthUserResponse>> {
-  return requestAuth<AuthUserResponse>("/api/auth/register", {
+  return requestAuth<AuthUserResponse>(apiPath("/auth/register"), {
     method: "POST",
     body: JSON.stringify(input),
   });
@@ -128,20 +129,20 @@ export function registerAccount(
 export function loginAccount(
   input: LoginInput
 ): Promise<AuthClientResult<AuthUserResponse>> {
-  return requestAuth<AuthUserResponse>("/api/auth/login", {
+  return requestAuth<AuthUserResponse>(apiPath("/auth/login"), {
     method: "POST",
     body: JSON.stringify(input),
   });
 }
 
 export function logoutAccount(): Promise<AuthClientResult<LogoutResponse>> {
-  return requestAuth<LogoutResponse>("/api/auth/logout", {
+  return requestAuth<LogoutResponse>(apiPath("/auth/logout"), {
     method: "POST",
   });
 }
 
 export function fetchCurrentUser(): Promise<AuthClientResult<AuthUserResponse>> {
-  return requestAuth<AuthUserResponse>("/api/auth/me", {
+  return requestAuth<AuthUserResponse>(apiPath("/auth/me"), {
     method: "GET",
   });
 }

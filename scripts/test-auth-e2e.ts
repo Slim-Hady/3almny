@@ -96,7 +96,7 @@ function isExpectedAuth401ConsoleError(text: string, url: string): boolean {
   const is401Text =
     text.includes("status of 401") || text.includes("401 (Unauthorized)");
   const isExpectedAuthEndpoint =
-    url.includes("/api/auth/me") || url.includes("/api/auth/login");
+    url.includes("/api/v1/auth/me") || url.includes("/api/v1/auth/login");
   return is401Text && isExpectedAuthEndpoint;
 }
 

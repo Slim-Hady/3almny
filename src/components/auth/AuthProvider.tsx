@@ -46,7 +46,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [status, setStatus] = useState<AuthStatus>("loading");
-  // Monotonic sequence guard ensures a slow in-flight GET /api/auth/me cannot
+  // Monotonic sequence guard ensures a slow in-flight GET /api/v1/auth/me cannot
   // overwrite a newer login, register, logout, or Demo Mode state transition.
   const authVersionRef = useRef(0);
 

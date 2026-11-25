@@ -11,9 +11,9 @@ Client-side auth flows, Demo Mode isolation, and "Tactile Study Studio" styling 
 
 ## Session State & Precedence (`src/components/auth/AuthProvider.tsx`, `src/lib/auth/client.ts`)
 
-`AuthProvider` hydrates once on mount using a monotonic `authVersionRef` sequence guard (so slow in-flight `/api/auth/me` calls cannot clobber newer login/logout/demo transitions):
+`AuthProvider` hydrates once on mount using a monotonic `authVersionRef` sequence guard (so slow in-flight `/api/v1/auth/me` calls cannot clobber newer login/logout/demo transitions):
 
-1. Call `GET /api/auth/me`.
+1. Call `GET /api/v1/auth/me`.
 2. **`200 OK`:** Set `status = "authenticated"`, bind DB `AuthUser`, and clear any stale `almny_demo_mode` flag.
 3. **`401` + `localStorage.almny_demo_mode === "true"`:** Set `status = "demo"` and bind `DEMO_USER`.
 4. **Otherwise:** Set `status = "unauthenticated"` and `user = null`.
@@ -30,7 +30,7 @@ Client-side auth flows, Demo Mode isolation, and "Tactile Study Studio" styling 
 | :--- | :--- |
 | `src/components/auth/BrandHeader.tsx` | Top bar with 8-bit 3almny wordmark and auth-state-aware nav controls. |
 | `src/components/auth/AuthShell.tsx` | Split layout pairing an interactive 8-bit **3almny** pixel-art study desk diorama (`Study` / `Coffee` / `Cheer` moods + comic note) with the auth form card. |
-| `src/components/auth/GoogleOAuthButton.tsx` | Full-navigation link to `/api/auth/google` (disabled button state during submission). |
+| `src/components/auth/GoogleOAuthButton.tsx` | Full-navigation link to `/api/v1/auth/google` (disabled button state during submission). |
 | `src/components/mascot/AlmyMascot.tsx` | Fixed bottom-right 8-bit **3almny** buddy: click to boop (cycles Neo-Brutalist speech bubbles with `YES` / `NO` replies) + 1-click hide/show toggle. |
 | `src/app/page.tsx` | Landing page with interactive 4-step isometric `CS201` pointer diagram and auth-aware hero CTAs (`Get Started Free` / `Log In` / `Try Demo Mode`, or `Open Library` / `Continue Demo`). |
 | `src/app/(auth)/login/page.tsx` | Client-Zod validated login form, `?error=oauth_not_configured` / `oauth_failed` banner, Google OAuth button, and Try Demo button. |

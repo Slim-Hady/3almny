@@ -103,27 +103,27 @@ async function main(): Promise<void> {
   let sessionCookie = "";
 
   try {
-    // 1. GET /api/auth/me unauthenticated
+    // 1. GET /api/v1/auth/me unauthenticated
     await runCheck(
-      "1. GET /api/auth/me unauthenticated -> 401 UNAUTHORIZED + Cache-Control: no-store",
+      "1. GET /api/v1/auth/me unauthenticated -> 401 UNAUTHORIZED + Cache-Control: no-store",
       async () => {
-        const res = await fetch(`${BASE_URL}/api/auth/me`, {
+        const res = await fetch(`${BASE_URL}/api/v1/auth/me`, {
           method: "GET",
           redirect: "manual",
         });
         assert.equal(res.status, 401);
-        assertCacheControlNoStore(res, "GET /api/auth/me (unauth)");
+        assertCacheControlNoStore(res, "GET /api/v1/auth/me (unauth)");
         const body = await res.json();
         assert.equal(body?.error?.code, "UNAUTHORIZED");
         assert.equal(typeof body?.error?.message, "string");
       }
     );
 
-    // 2. POST /api/auth/register invalid body -> 400 VALIDATION_ERROR + fieldErrors
+    // 2. POST /api/v1/auth/register invalid body -> 400 VALIDATION_ERROR + fieldErrors
     await runCheck(
-      "2. POST /api/auth/register invalid body -> 400 VALIDATION_ERROR with exact fieldErrors",
+      "2. POST /api/v1/auth/register invalid body -> 400 VALIDATION_ERROR with exact fieldErrors",
       async () => {
-        const res = await fetch(`${BASE_URL}/api/auth/register`, {
+        const res = await fetch(`${BASE_URL}/api/v1/auth/register`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -133,7 +133,7 @@ async function main(): Promise<void> {
           }),
         });
         assert.equal(res.status, 400);
-        assertCacheControlNoStore(res, "POST /api/auth/register (invalid)");
+        assertCacheControlNoStore(res, "POST /api/v1/auth/register (invalid)");
         const body = await res.json();
         assert.equal(body?.error?.code, "VALIDATION_ERROR");
         assert.ok(body?.error?.fieldErrors, "Expected fieldErrors object");
@@ -145,27 +145,27 @@ async function main(): Promise<void> {
       }
     );
 
-    // 3. POST /api/auth/register malformed JSON -> 400 VALIDATION_ERROR
+    // 3. POST /api/v1/auth/register malformed JSON -> 400 VALIDATION_ERROR
     await runCheck(
-      "3. POST /api/auth/register malformed JSON -> 400 VALIDATION_ERROR",
+      "3. POST /api/v1/auth/register malformed JSON -> 400 VALIDATION_ERROR",
       async () => {
-        const res = await fetch(`${BASE_URL}/api/auth/register`, {
+        const res = await fetch(`${BASE_URL}/api/v1/auth/register`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: '{"username": "Broken JSON',
         });
         assert.equal(res.status, 400);
-        assertCacheControlNoStore(res, "POST /api/auth/register (malformed)");
+        assertCacheControlNoStore(res, "POST /api/v1/auth/register (malformed)");
         const body = await res.json();
         assert.equal(body?.error?.code, "VALIDATION_ERROR");
       }
     );
 
-    // 4. POST /api/auth/register valid user -> 201 + cookie + sanitized user
+    // 4. POST /api/v1/auth/register valid user -> 201 + cookie + sanitized user
     await runCheck(
-      "4. POST /api/auth/register valid user -> 201 Created + almny_session cookie + lowercase email",
+      "4. POST /api/v1/auth/register valid user -> 201 Created + almny_session cookie + lowercase email",
       async () => {
-        const res = await fetch(`${BASE_URL}/api/auth/register`, {
+        const res = await fetch(`${BASE_URL}/api/v1/auth/register`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -175,7 +175,7 @@ async function main(): Promise<void> {
           }),
         });
         assert.equal(res.status, 201);
-        assertCacheControlNoStore(res, "POST /api/auth/register (valid)");
+        assertCacheControlNoStore(res, "POST /api/v1/auth/register (valid)");
 
         const setCookies = getSetCookies(res.headers);
         const rawCookie = findCookieHeader(setCookies, "almny_session");
@@ -205,11 +205,11 @@ async function main(): Promise<void> {
       }
     );
 
-    // 5. POST /api/auth/register duplicate email (uppercase variant) -> 409 EMAIL_EXISTS
+    // 5. POST /api/v1/auth/register duplicate email (uppercase variant) -> 409 EMAIL_EXISTS
     await runCheck(
-      "5. POST /api/auth/register duplicate email (uppercase) -> 409 EMAIL_EXISTS",
+      "5. POST /api/v1/auth/register duplicate email (uppercase) -> 409 EMAIL_EXISTS",
       async () => {
-        const res = await fetch(`${BASE_URL}/api/auth/register`, {
+        const res = await fetch(`${BASE_URL}/api/v1/auth/register`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -219,22 +219,22 @@ async function main(): Promise<void> {
           }),
         });
         assert.equal(res.status, 409);
-        assertCacheControlNoStore(res, "POST /api/auth/register (duplicate)");
+        assertCacheControlNoStore(res, "POST /api/v1/auth/register (duplicate)");
         const body = await res.json();
         assert.equal(body?.error?.code, "EMAIL_EXISTS");
       }
     );
 
-    // 6. GET /api/auth/me with valid cookie -> 200 OK matching DB user
+    // 6. GET /api/v1/auth/me with valid cookie -> 200 OK matching DB user
     await runCheck(
-      "6. GET /api/auth/me with valid almny_session -> 200 OK with fresh DB user",
+      "6. GET /api/v1/auth/me with valid almny_session -> 200 OK with fresh DB user",
       async () => {
-        const res = await fetch(`${BASE_URL}/api/auth/me`, {
+        const res = await fetch(`${BASE_URL}/api/v1/auth/me`, {
           method: "GET",
           headers: { Cookie: sessionCookie },
         });
         assert.equal(res.status, 200);
-        assertCacheControlNoStore(res, "GET /api/auth/me (auth)");
+        assertCacheControlNoStore(res, "GET /api/v1/auth/me (auth)");
         const body = await res.json();
         assert.equal(body?.user?.id, registeredUserId);
         assert.equal(body?.user?.email, canonicalEmail);
@@ -243,62 +243,62 @@ async function main(): Promise<void> {
       }
     );
 
-    // 7. GET /api/auth/me with tampered cookie -> 401 UNAUTHORIZED + clears cookie
+    // 7. GET /api/v1/auth/me with tampered cookie -> 401 UNAUTHORIZED + clears cookie
     await runCheck(
-      "7. GET /api/auth/me with tampered almny_session -> 401 UNAUTHORIZED + Max-Age=0",
+      "7. GET /api/v1/auth/me with tampered almny_session -> 401 UNAUTHORIZED + Max-Age=0",
       async () => {
-        const res = await fetch(`${BASE_URL}/api/auth/me`, {
+        const res = await fetch(`${BASE_URL}/api/v1/auth/me`, {
           method: "GET",
           headers: { Cookie: "almny_session=tampered.invalid.jwt.token" },
         });
         assert.equal(res.status, 401);
-        assertCacheControlNoStore(res, "GET /api/auth/me (tampered)");
+        assertCacheControlNoStore(res, "GET /api/v1/auth/me (tampered)");
         const body = await res.json();
         assert.equal(body?.error?.code, "UNAUTHORIZED");
         assertClearedCookie(
           getSetCookies(res.headers),
           "almny_session",
-          "GET /api/auth/me (tampered)"
+          "GET /api/v1/auth/me (tampered)"
         );
       }
     );
 
-    // 8. POST /api/auth/logout -> 200 { ok: true } + clears cookie + idempotent
+    // 8. POST /api/v1/auth/logout -> 200 { ok: true } + clears cookie + idempotent
     await runCheck(
-      "8. POST /api/auth/logout -> 200 { ok: true } + clears cookie + idempotent without cookie",
+      "8. POST /api/v1/auth/logout -> 200 { ok: true } + clears cookie + idempotent without cookie",
       async () => {
-        const res1 = await fetch(`${BASE_URL}/api/auth/logout`, {
+        const res1 = await fetch(`${BASE_URL}/api/v1/auth/logout`, {
           method: "POST",
           headers: { Cookie: sessionCookie },
         });
         assert.equal(res1.status, 200);
-        assertCacheControlNoStore(res1, "POST /api/auth/logout (1)");
+        assertCacheControlNoStore(res1, "POST /api/v1/auth/logout (1)");
         assert.deepEqual(await res1.json(), { ok: true });
         assertClearedCookie(
           getSetCookies(res1.headers),
           "almny_session",
-          "POST /api/auth/logout (1)"
+          "POST /api/v1/auth/logout (1)"
         );
 
-        const res2 = await fetch(`${BASE_URL}/api/auth/logout`, {
+        const res2 = await fetch(`${BASE_URL}/api/v1/auth/logout`, {
           method: "POST",
         });
         assert.equal(res2.status, 200);
-        assertCacheControlNoStore(res2, "POST /api/auth/logout (2)");
+        assertCacheControlNoStore(res2, "POST /api/v1/auth/logout (2)");
         assert.deepEqual(await res2.json(), { ok: true });
         assertClearedCookie(
           getSetCookies(res2.headers),
           "almny_session",
-          "POST /api/auth/logout (2)"
+          "POST /api/v1/auth/logout (2)"
         );
       }
     );
 
-    // 9. POST /api/auth/login wrong password vs non-existent email -> identical 401 INVALID_CREDENTIALS
+    // 9. POST /api/v1/auth/login wrong password vs non-existent email -> identical 401 INVALID_CREDENTIALS
     await runCheck(
-      "9. POST /api/auth/login wrong password & non-existent email -> identical 401 INVALID_CREDENTIALS",
+      "9. POST /api/v1/auth/login wrong password & non-existent email -> identical 401 INVALID_CREDENTIALS",
       async () => {
-        const wrongPassRes = await fetch(`${BASE_URL}/api/auth/login`, {
+        const wrongPassRes = await fetch(`${BASE_URL}/api/v1/auth/login`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -307,10 +307,10 @@ async function main(): Promise<void> {
           }),
         });
         assert.equal(wrongPassRes.status, 401);
-        assertCacheControlNoStore(wrongPassRes, "POST /api/auth/login (wrong pass)");
+        assertCacheControlNoStore(wrongPassRes, "POST /api/v1/auth/login (wrong pass)");
         const wrongPassBody = await wrongPassRes.json();
 
-        const missingEmailRes = await fetch(`${BASE_URL}/api/auth/login`, {
+        const missingEmailRes = await fetch(`${BASE_URL}/api/v1/auth/login`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -319,7 +319,7 @@ async function main(): Promise<void> {
           }),
         });
         assert.equal(missingEmailRes.status, 401);
-        assertCacheControlNoStore(missingEmailRes, "POST /api/auth/login (missing)");
+        assertCacheControlNoStore(missingEmailRes, "POST /api/v1/auth/login (missing)");
         const missingEmailBody = await missingEmailRes.json();
 
         assert.equal(wrongPassBody?.error?.code, "INVALID_CREDENTIALS");
@@ -332,11 +332,11 @@ async function main(): Promise<void> {
       }
     );
 
-    // 10. POST /api/auth/login valid credentials -> 200 OK + fresh almny_session cookie
+    // 10. POST /api/v1/auth/login valid credentials -> 200 OK + fresh almny_session cookie
     await runCheck(
-      "10. POST /api/auth/login valid credentials -> 200 OK + fresh almny_session cookie",
+      "10. POST /api/v1/auth/login valid credentials -> 200 OK + fresh almny_session cookie",
       async () => {
-        const res = await fetch(`${BASE_URL}/api/auth/login`, {
+        const res = await fetch(`${BASE_URL}/api/v1/auth/login`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -345,7 +345,7 @@ async function main(): Promise<void> {
           }),
         });
         assert.equal(res.status, 200);
-        assertCacheControlNoStore(res, "POST /api/auth/login (valid)");
+        assertCacheControlNoStore(res, "POST /api/v1/auth/login (valid)");
 
         const setCookies = getSetCookies(res.headers);
         const rawCookie = findCookieHeader(setCookies, "almny_session");
@@ -399,21 +399,21 @@ async function main(): Promise<void> {
       }
     );
 
-    // 12. GET /api/auth/google without config (JSON vs HTML)
+    // 12. GET /api/v1/auth/google without config (JSON vs HTML)
     await runCheck(
-      "12. GET /api/auth/google unconfigured -> 503 JSON & 302 HTML redirect",
+      "12. GET /api/v1/auth/google unconfigured -> 503 JSON & 302 HTML redirect",
       async () => {
-        const jsonRes = await fetch(`${BASE_URL}/api/auth/google`, {
+        const jsonRes = await fetch(`${BASE_URL}/api/v1/auth/google`, {
           method: "GET",
           headers: { Accept: "application/json" },
           redirect: "manual",
         });
         assert.equal(jsonRes.status, 503);
-        assertCacheControlNoStore(jsonRes, "GET /api/auth/google (JSON)");
+        assertCacheControlNoStore(jsonRes, "GET /api/v1/auth/google (JSON)");
         const jsonBody = await jsonRes.json();
         assert.equal(jsonBody?.error?.code, "OAUTH_NOT_CONFIGURED");
 
-        const htmlRes = await fetch(`${BASE_URL}/api/auth/google`, {
+        const htmlRes = await fetch(`${BASE_URL}/api/v1/auth/google`, {
           method: "GET",
           headers: { Accept: "text/html,application/xhtml+xml" },
           redirect: "manual",
@@ -427,12 +427,12 @@ async function main(): Promise<void> {
       }
     );
 
-    // 13. GET /api/auth/google/callback with bad/missing state -> 302 + clears almny_oauth_state
+    // 13. GET /api/v1/auth/google/callback with bad/missing state -> 302 + clears almny_oauth_state
     await runCheck(
-      "13. GET /api/auth/google/callback bad/missing state -> 302 + clears almny_oauth_state",
+      "13. GET /api/v1/auth/google/callback bad/missing state -> 302 + clears almny_oauth_state",
       async () => {
         const res = await fetch(
-          `${BASE_URL}/api/auth/google/callback?state=invalid_state&code=fake_code`,
+          `${BASE_URL}/api/v1/auth/google/callback?state=invalid_state&code=fake_code`,
           {
             method: "GET",
             headers: { Cookie: "almny_oauth_state=different_state_value" },
@@ -449,7 +449,7 @@ async function main(): Promise<void> {
         assertClearedCookie(
           getSetCookies(res.headers),
           "almny_oauth_state",
-          "GET /api/auth/google/callback"
+          "GET /api/v1/auth/google/callback"
         );
       }
     );
