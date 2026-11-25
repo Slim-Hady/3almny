@@ -19,6 +19,10 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { BrandHeader } from "@/components/auth/BrandHeader";
 import { AlmyPixelSprite } from "@/components/mascot/AlmyMascot";
 import {
+  AlmyPixelDeskLoader,
+  AlmySlideImage,
+} from "@/components/mascot/AlmyPixelLoader";
+import {
   AlmyInteractiveStage,
   AlmyLectureCompanion,
   AlmySlideNoteBadge,
@@ -186,13 +190,22 @@ export default function LectureWorkspacePage() {
         </div>
 
         {loading ? (
-          <div className="panel-calm mt-6 p-8">
-            <div className="flex items-center gap-3 font-mono text-sm text-[#57534E]">
-              <div className="animate-almy-bob flex h-10 w-10 items-center justify-center rounded-lg border-[1.5px] border-[#18181B] bg-[#F4D37B]">
-                <AlmyPixelSprite size={28} mood="studying" />
-              </div>
-              <Loader2 className="h-4 w-4 animate-spin text-[#E86F51]" />
-              <span>Loading lecture...</span>
+          <div className="mt-6 space-y-4">
+            <AlmyPixelDeskLoader title="Opening your lecture..." />
+            <div className="grid gap-4 lg:grid-cols-2">
+              {[0, 1].map((slot) => (
+                <div
+                  key={slot}
+                  className="panel-calm flex items-center gap-4 p-4 opacity-70"
+                >
+                  <div className="h-24 w-32 shrink-0 animate-pulse rounded-lg border border-[#D8CFC0] bg-[#FAF6EE]" />
+                  <div className="flex-1 space-y-2.5">
+                    <div className="h-4 w-24 animate-pulse rounded bg-[#E8E0D0]" />
+                    <div className="h-3 w-full animate-pulse rounded bg-[#FAF6EE]" />
+                    <div className="h-3 w-4/5 animate-pulse rounded bg-[#FAF6EE]" />
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         ) : error || !detail ? (
@@ -428,20 +441,17 @@ function SlideInspectorCard({ slide }: { slide: SlideDetail }) {
       className="panel-calm overflow-hidden p-4 sm:p-5"
     >
       <div className="grid items-start gap-5 lg:grid-cols-[300px_1fr]">
-        <div className="flex items-center justify-center overflow-hidden rounded-lg border-[1.5px] border-[#18181B] bg-[#FAF6EE]">
-          {slide.imageUrl ? (
-            <img
-              src={slide.imageUrl}
-              alt={`Slide ${slide.slideNumber}`}
-              loading="lazy"
-              className="block max-h-72 w-full bg-white object-contain"
-            />
-          ) : (
-            <div className="flex aspect-[16/10] w-full items-center justify-center font-mono text-xs text-[#57534E]">
-              Slide {slide.slideNumber}
-            </div>
-          )}
-        </div>
+        {slide.imageUrl ? (
+          <AlmySlideImage
+            src={slide.imageUrl}
+            slideNumber={slide.slideNumber}
+          />
+        ) : (
+          <div className="flex aspect-[16/10] w-full flex-col items-center justify-center gap-2 rounded-lg border-[1.5px] border-[#18181B] bg-[#FAF6EE] font-mono text-xs text-[#57534E]">
+            <AlmyPixelSprite size={32} mood="studying" />
+            <span>Slide {slide.slideNumber}</span>
+          </div>
+        )}
 
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">

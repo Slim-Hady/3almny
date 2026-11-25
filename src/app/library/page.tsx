@@ -20,6 +20,7 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { BrandHeader } from "@/components/auth/BrandHeader";
 import { LectureLibraryWorkspace } from "@/components/lectures/LectureLibraryWorkspace";
 import { AlmyPixelSprite } from "@/components/mascot/AlmyMascot";
+import { AlmyPixelDeskLoader } from "@/components/mascot/AlmyPixelLoader";
 import {
   SAMPLE_LECTURES,
   type SampleLecture,
@@ -72,31 +73,33 @@ function LibraryLoadingSkeleton({ redirecting }: { redirecting: boolean }) {
     <div className="bg-iso-grid flex min-h-screen flex-col">
       <BrandHeader />
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 sm:px-6">
-        <div
-          data-testid="library-loading"
-          className="panel-calm p-6 sm:p-8"
-        >
-          <div className="flex items-center gap-3">
-            <div className="h-11 w-11 animate-pulse rounded-lg border-2 border-[#D8CFC0] bg-[#FAF6EE]" />
-            <div className="space-y-2">
-              <div className="h-5 w-48 animate-pulse rounded bg-[#E8E0D0]" />
-              <div className="h-3.5 w-64 animate-pulse rounded bg-[#FAF6EE]" />
-            </div>
-          </div>
-          {redirecting ? (
-            <p className="mt-5 font-mono text-xs text-[#57534E]">
-              Redirecting to sign in...
-            </p>
-          ) : (
-            <div className="mt-6 grid gap-4 md:grid-cols-3">
+        <div data-testid="library-loading" className="space-y-6">
+          <AlmyPixelDeskLoader
+            title={
+              redirecting
+                ? "Heading to sign in..."
+                : "Opening your study studio..."
+            }
+            messages={
+              redirecting
+                ? ["Redirecting to sign in..."]
+                : [
+                    "Warming up your study desk...",
+                    "Checking your saved lectures...",
+                    "Almost ready!",
+                  ]
+            }
+          />
+          {!redirecting ? (
+            <div className="grid gap-4 md:grid-cols-3">
               {[0, 1, 2].map((slot) => (
                 <div
                   key={slot}
-                  className="h-44 animate-pulse rounded-xl border-[1.5px] border-[#D8CFC0] bg-[#FAF6EE]"
+                  className="h-44 animate-pulse rounded-xl border-[1.5px] border-[#D8CFC0] bg-[#FAF6EE]/80"
                 />
               ))}
             </div>
-          )}
+          ) : null}
         </div>
       </main>
     </div>

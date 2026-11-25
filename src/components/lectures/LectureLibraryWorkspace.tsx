@@ -18,6 +18,7 @@ import {
 import { BrandHeader } from "@/components/auth/BrandHeader";
 import { LectureUploadZone } from "@/components/lectures/LectureUploadZone";
 import { AlmyPixelSprite } from "@/components/mascot/AlmyMascot";
+import { AlmyPixelDeskLoader } from "@/components/mascot/AlmyPixelLoader";
 import { AlmyInteractiveStage } from "@/components/mascot/InteractiveAlmyCompanion";
 import {
   deleteLecture,
@@ -34,6 +35,12 @@ const STUDIO_TABS = [
   "3. Summary",
   "4. Cheat Sheet",
   "5. Slide Chatbot",
+] as const;
+
+const LIBRARY_LOADING_MESSAGES = [
+  "Grabbing your lecture decks...",
+  "Checking slide progress...",
+  "Dusting off your study shelf...",
 ] as const;
 
 function formatRelativeDate(isoDate: string): string {
@@ -271,13 +278,20 @@ export function LectureLibraryWorkspace() {
           {/* Lecture Cards Grid / Loading / Empty State */}
           <div className="mt-7">
             {loading ? (
-              <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-                {[0, 1, 2].map((slot) => (
-                  <div
-                    key={slot}
-                    className="h-56 animate-pulse rounded-xl border-2 border-[#D8CFC0] bg-[#FFFDF8]"
-                  />
-                ))}
+              <div className="space-y-5">
+                <AlmyPixelDeskLoader
+                  compact
+                  title="Fetching your lectures..."
+                  messages={LIBRARY_LOADING_MESSAGES}
+                />
+                <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+                  {[0, 1, 2].map((slot) => (
+                    <div
+                      key={slot}
+                      className="h-44 animate-pulse rounded-xl border-[1.5px] border-[#D8CFC0] bg-[#FFFDF8]/75"
+                    />
+                  ))}
+                </div>
               </div>
             ) : loadError ? (
               <div className="panel-calm p-8 text-center">
