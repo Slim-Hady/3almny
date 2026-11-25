@@ -1,0 +1,22 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: almny-db
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-almny}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-almny_dev_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-almny}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-almny} -d $${POSTGRES_DB:-almny}"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    volumes:
+      - almny_pgdata:/var/lib/postgresql/data
+
+volumes:
+  almny_pgdata:

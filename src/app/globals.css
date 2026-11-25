@@ -1,0 +1,204 @@
+@import "tailwindcss";
+
+@theme {
+  /* 3almny "Tactile Study Studio" Color Tokens */
+  --color-paper: #FAF6EE;
+  --color-cream: #FFFDF8;
+  --color-sand: #E8E0D0;
+  --color-panel-border: #D8CFC0;
+  --color-ink: #18181B;
+  --color-muted: #57534E;
+  --color-coral: #E86F51;
+  --color-mint: #B8E0A8;
+  --color-butter: #F4D37B;
+  --color-rose: #F09AA0;
+  --color-lavender: #DDD6FE;
+  --color-ochre: #E09A52;
+  --color-chalkboard: #232326;
+
+  /* Font Stacks mapped to next/font/google CSS variables */
+  --font-display: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-plus-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+
+  /* Hard Neo-Brutalist Shadows */
+  --shadow-brutal-sm: 2px 2px 0px #18181B;
+  --shadow-brutal: 3px 3px 0px #18181B;
+  --shadow-brutal-lg: 4px 4px 0px #18181B;
+}
+
+:root {
+  color-scheme: light;
+}
+
+html,
+body {
+  background-color: #FAF6EE;
+  color: #18181B;
+  font-family: var(--font-plus-jakarta), ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3,
+h4,
+.font-display {
+  font-family: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
+}
+
+code,
+pre,
+.font-mono {
+  font-family: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Warm Paper + Faint Isometric 30° Diamond Grid */
+.bg-iso-grid {
+  background-color: #FAF6EE;
+  background-image:
+    radial-gradient(circle at 50% 25%, transparent 45%, rgba(250, 246, 238, 0.85) 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='32.33' viewBox='0 0 56 32.33'%3E%3Cpath d='M0 16.165L28 0L56 16.165L28 32.33Z' fill='none' stroke='%23E8E0D0' stroke-width='1'/%3E%3C/svg%3E");
+  background-size: cover, 56px 32.33px;
+}
+
+/* Soft Neo-Brutalist Tactile Button */
+.btn-tactile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: 2px solid #18181B;
+  box-shadow: 3px 3px 0px #18181B;
+  transition: transform 110ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 110ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 140ms ease;
+  cursor: pointer;
+}
+
+.btn-tactile:hover:not(:disabled) {
+  transform: translate(-0.5px, -0.5px);
+  box-shadow: 3.5px 3.5px 0px #18181B;
+}
+
+.btn-tactile:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0px #18181B;
+}
+
+.btn-tactile:focus-visible {
+  outline: 2px solid #E86F51;
+  outline-offset: 2px;
+}
+
+.btn-tactile:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Small Tactile Pill / Badge */
+.pill-tactile {
+  border: 2px solid #18181B;
+  box-shadow: 2px 2px 0px #18181B;
+}
+
+/* Sharp Neo-Brutalist Card */
+.card-brutal {
+  background-color: #FFFDF8;
+  border: 2px solid #18181B;
+  box-shadow: 4px 4px 0px #18181B;
+}
+
+/* Calm Study Workspace Panel */
+.panel-calm {
+  background-color: #FFFDF8;
+  border: 1.5px solid #D8CFC0;
+  border-radius: 12px;
+}
+
+/* Tactile Form Input */
+.input-tactile {
+  width: 100%;
+  background-color: #FFFDF8;
+  color: #18181B;
+  border: 2px solid #18181B;
+  border-radius: 8px;
+  padding: 0.65rem 0.875rem;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  transition: box-shadow 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+
+.input-tactile::placeholder {
+  color: #8C857B;
+}
+
+.input-tactile:focus {
+  outline: none;
+  box-shadow: 3px 3px 0px #E86F51;
+  background-color: #FFFFFF;
+}
+
+.input-tactile[aria-invalid="true"] {
+  border-color: #B91C1C;
+  background-color: #FFF5F5;
+  box-shadow: 2px 2px 0px #F09AA0;
+}
+
+/* Subtle Mascot & Micro-Step Keyframes */
+@keyframes almy-bob {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes bubble-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cube-drop {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-almy-bob {
+  animation: almy-bob 2.6s ease-in-out infinite;
+}
+
+.animate-bubble-pop {
+  animation: bubble-pop 180ms cubic-bezier(0.2, 0.9, 0.3, 1.15) forwards;
+}
+
+.animate-cube-drop {
+  animation: cube-drop 260ms cubic-bezier(0.2, 0.9, 0.25, 1.1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-almy-bob,
+  .animate-bubble-pop,
+  .animate-cube-drop {
+    animation: none;
+  }
+
+  .btn-tactile {
+    transition: none;
+  }
+}

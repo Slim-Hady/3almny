@@ -17,3 +17,11 @@ dist/
 build/
 __pycache__/
 *.pyc
+
+# Generated Prisma Client
+src/generated/prisma/
+
+# Next.js / TypeScript build metadata
+next-env.d.ts
+*.tsbuildinfo
+
