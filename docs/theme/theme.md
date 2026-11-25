@@ -105,15 +105,22 @@ Use the canonical components from `src/components/mascot/AlmyPixelLoader.tsx`:
 2. **Simple student-friendly sentences:** Keep loading copy warm and non-technical (e.g., `"Opening your lecture..."`, `"Preparing your slides..."`, `"Building your visual lesson..."` — keep infrastructure/AI internals out of UI text).
 3. **Interactive even while waiting:** Clicking/tapping 3almny inside `AlmyPixelDeskLoader`, `AlmyLoadingModal`, or `AlmySlideImage` triggers a playful hop + quip so slow connections feel alive.
 
-### 3almny Pixel Live Presenter on Excalidraw ("Video Explain" Stage)
-Because **Excalidraw Live Tutor** runs as a real-time interactive playback engine over the live `@excalidraw/excalidraw` canvas (not a static video), **3almny Pixel appears right on the whiteboard stage** so the student feels a live tutor is drawing, talking, and reacting to them even while just watching:
+### 3almny Pixel Live Presenter & Creative Pop-Ups on Excalidraw ("Video Explain" Stage)
+Because **Excalidraw Live Tutor** runs as a real-time interactive playback engine over the live `@excalidraw/excalidraw` canvas (not a static video), **3almny Pixel lives right on the whiteboard stage** (`$0` extra AI tokens) so students feel a lively, expressive tutor is drawing, talking, and reacting to them even while just watching:
 
-- **Stage Presence (`AlmyLiveTutorOverlay`):** A compact Neo-Brutalist floating presenter dock (bottom-left above the YouTube `CC` bar, collapsible to a tiny corner pill) featuring the animated 8-bit **3almny** sprite holding a glowing coral chalk stylus + live status chip (`EXPLAINING · TOPIC 02`, `LISTENING`, `CHECKING SKETCH`, `EXAM READY!`).
-- **Real-Time Speech & Draw Sync (`$0` local animation):**
-  - While speaking (Web Speech TTS `onboundary` word beats) or stepping silently with `CC`, 3almny gently bobs with a tiny animated speech/chalk pulse and points toward the active diagram step.
-  - Switches smoothly across moods (`explaining` → `listening` during student mic/sketch → `thinking` while grading → `cheering` on score ≥ 70 → `hint` on gentle correction).
-- **Interactive While Watching:** Clicking/booping 3almny mid-explanation opens a friendly Neo-Brutalist speech bubble (`"Pause here? Ask me anything about Topic 02!"`) with 1-click **`Ask a Question`**, **`Replay Step`**, speed toggle (`0.75× / 1× / 1.25×`), or **`Minimize`**.
-- **Excalidraw Canvas Palette Match:** The Excalidraw canvas uses Warm Paper (`#FAF6EE`) background, Deep Charcoal (`#18181B`) strokes, `Virgil` handwriting for notes, semantic fills (`#E86F51` Coral, `#B8E0A8` Mint, `#F4D37B` Butter, `#DDD6FE` Lavender for `Q&A · Topic 0N` margin cards, `#232326` dark code/formula blocks), and `<30%` boxed text so every whiteboard reads like a clean visual argument.
+- **Stage Presence (`AlmyLiveTutorOverlay`):** A compact, collapsible Neo-Brutalist presenter dock anchored on the stage (bottom-left above the YouTube `CC` bar) featuring the animated 8-bit **3almny** sprite on a mini chalk ledge holding a glowing coral stylus, with a live status pill (`EXPLAINING · 02`, `POP CHECK!`, `LISTENING`, `CHECKING SKETCH`, `EXAM READY!`).
+- **Real-Time Speech, Chalk-Sparkle & Mood Sync (`$0` local animation):**
+  - Syncs expressive talking/chalk-bob motion to Web Speech TTS `onboundary` word beats (or silent `CC` timer ticks when muted) and triggers a tiny pixel chalk-dust sparkle whenever a new diagram element lands on the board.
+  - Holds up a mini `#F4D37B` **`EXAM GOLD ★`** pixel sign whenever a dark chalkboard formula/key theorem draws.
+  - Shifts smoothly across moods: `explaining` → `pop_quiz` (`!` pixel alert) → `listening` (animated pixel mic equalizer) → `thinking` (cascading pixel dots) → `cheering` (pixel confetti burst + `#E09A52` `EXAM READY!` sign on score ≥ 70) → `hint` (gentle head-tilt smile on score < 70).
+- **Creative 8-Bit RPG/Comic Pop-Up Windows (`AlmyTutorPopup`):**
+  - **Mid-Explanation Brain-Check Pop-Up:** At key turning points between topics, 3almny hops up with a pixel `!` badge and opens a tactile Neo-Brutalist **Retro Comic Dialog Window** right over the stage (sharp `2px` border, hard `4px 4px 0px #18181B` shadow, comic tail pointing to 3almny, typewriter question text, and instant 1-tap reaction chips: `[A]` / `[B]` quick intuition check, `💡 Got it — keep going!`, `🔁 Replay this part`, or `🎤 Wait, ask 3almny`).
+  - **Hand-Raise "Pause & Ask" Pop-Up:** Clicking/booping 3almny (or pressing `Space` / `Ask 3almny`) pauses narration, flashes a pixel lightbulb, and opens a lively **Ask 3almny Dialog** (Mic `Hold to Speak` with animated pixel wave + quick type box). When answered, 3almny pans to the right margin, drops a lavender `Q&A · Topic 0N` sticky card with a dashed arrow back to the concept, and offers `▶ Resume Lesson`.
+  - **Playful, Never Annoying:** Every pop-up has a 1-click skip/dismiss, speed toggle (`0.75× / 1× / 1.25×`), and `Quiet / Minimize` toggle so students stay 100% in control.
+- **Super-Organized 3-Column Excalidraw Whiteboard Grid (Warm Paper `#FAF6EE`):**
+  - **Column 1 — Left Chapter Index Spine (`x: 0..140`):** Numbered vertical topic pills (`01`, `02`, `03`...) + slide tags linked by a clean vertical rail so zooming out reveals a crystal-clear lecture roadmap.
+  - **Column 2 — Main Teaching Lane (`x: 180..1360`, fixed `1180px` width):** Each topic lives inside a clean, generously padded Topic Section Container (`72px` inner padding, `220px` vertical gap between topics, `≥ 96px` horizontal / `72px` vertical node spacing), max `5–6` main shapes, `<30%` boxed text (free-floating `Virgil` annotations), dark `#232326` formula/code blocks, and a bottom **Key Takeaway Strip**.
+  - **Column 3 — Dedicated Right Margin Q&A Lane (`x: 1480..1920`):** Strictly reserved for lavender `Q&A · Topic 0N` cards (`+120px` clear gutter right of the main lane, stacked cleanly with `40px` gaps + dashed lavender connector arrows)—never overlapping or cluttering the main board.
 
 ---
 

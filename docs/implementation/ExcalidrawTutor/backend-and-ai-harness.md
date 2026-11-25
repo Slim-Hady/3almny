@@ -49,28 +49,28 @@ Add 3 task names to `AiTaskName` (`excalidraw_plan`, `excalidraw_qa`, `excalidra
 
 ---
 
-## 4. Semantic Plan Schema & Deterministic Layout Compiler
+## 4. Semantic Plan Schema & Super-Organized 3-Column Layout Compiler
 
 Instead of asking the LLM for raw pixel coordinates, the LLM outputs a compact **Semantic Whiteboard Plan**:
 
 - **`ExcalidrawTeachingPlanSchema` (Zod):**
   - `title`, `topics[]` (`1..8` numbered study topics, zero logistics):
-    - `topicNumber` (`1..N`), `title`, `slideNumbers[]`, `visualPattern` (`"flow" | "fan_out" | "convergence" | "compare" | "timeline" | "tree" | "cycle" | "formula_breakdown"`), `guidedCheckPrompt`, `teachBackPrompt`, `keyCriteria[]` (3–5 concrete rubric checks for Mode 2.2/2.3 grading).
+    - `topicNumber` (`1..N`), `title`, `slideNumbers[]`, `visualPattern` (`"flow" | "fan_out" | "convergence" | "compare" | "timeline" | "tree" | "cycle" | "formula_breakdown"`), `keyTakeaway` (1 punchy exam sentence for the bottom strip of the topic frame), `guidedCheckPrompt`, `teachBackPrompt`, `keyCriteria[]` (3–5 concrete rubric checks for Mode 2.2/2.3 grading).
+    - `quickPopCheck?` (optional `$0` instant mini brain-check popped by 3almny at the end of a topic: `{ question, options: [string, string], correctIndex: 0 | 1, reactionRight, reactionWrong }`).
     - `steps[]` (`3..6` progressive drawing beats per topic):
-      - `stepId`, `spokenLine` (1–2 crisp tutor sentences for TTS + `CC`), `almyMood` (`"explaining" | "emphasis" | "question"`), `nodes[]` (`id`, `label`, `sublabel?`, `kind`: `"hero" | "step" | "free_label" | "formula_dark" | "callout" | "decision"`, `color`: `"coral" | "mint" | "butter" | "cream" | "lavender" | "dark"`), `edges[]` (`id`, `from`, `to`, `label?`, `style`: `"solid" | "dashed"`).
+      - `stepId`, `spokenLine` (1–2 crisp tutor sentences for TTS + `CC`), `almyMood` (`"explaining" | "formula_gold" | "question"`), `nodes[]` (`id`, `label`, `sublabel?`, `kind`: `"hero" | "step" | "free_label" | "formula_dark" | "callout" | "decision"`, `color`: `"coral" | "mint" | "butter" | "cream" | "lavender" | "dark"`), `edges[]` (`id`, `from`, `to`, `label?`, `style`: `"solid" | "dashed"`).
 
-- **Deterministic Layout Compiler (`src/lib/excalidraw/layout.ts`):**
-  1. Lays out each topic vertically (`yOffset` per topic frame with generous `180px` vertical spacing) inside a subtle numbered topic frame (`01 · Topic Name`, fixed main-track width `1100px`).
-  2. Applies the matching geometric template for `visualPattern` (`flow` left-to-right, `compare` split 2-column with `VS` divider, `tree`/`fan_out` hierarchical tiers, `cycle` clean polygon ring, `formula_breakdown` dark chalkboard block + free-floating callout arrows).
-  3. Enforces **Excalidraw visual craft**: `<30%` boxed shapes (free-floating `Virgil` text labels for hierarchy), safe font-width estimation + line wrapping, zero bounding-box overlap (repulsion pass), and exact `startBinding`/`endBinding` on every arrow.
-  4. **Margin Allocator (`allocateQaMarginSlot`):** Places every Pause & Ask `Q&A · Topic 0N` lavender card + optional mini-diagram in the right margin (`x = topicFrame.x + topicFrame.width + 120`, stacked cleanly at `y = maxExistingQaBottom + 36`) with a dashed connector arrow pointing back to the relevant node—**never overlapping the main explanation**.
+- **Deterministic 3-Column Layout Compiler (`src/lib/excalidraw/layout.ts`):**
+  1. **Column 1 — Left Chapter Index Spine (`x: 0..140`):** Draws each topic's bold coral chapter pill (`01`, `02`, `03`...) + slide tag (`Slides 3–6`) linked vertically by a clean spine rail so zooming out reads like a clean study roadmap.
+  2. **Column 2 — Main Teaching Lane (`x: 180..1360`, fixed `1180px`):** Wraps each topic in a softly tinted Topic Section Container (`01 · Topic Title` header + `72px` inner padding + `220px` vertical spacing between topics + dedicated **Key Takeaway Strip** at bottom). Applies the geometric template for `visualPattern` with **minimum `96px` horizontal / `72px` vertical node clearance**, safe font-width text wrapping, `<30%` boxed text (free-floating `Virgil` annotations), repulsion pass for **0 overlap**, and exact `startBinding`/`endBinding` on every arrow.
+  3. **Column 3 — Dedicated Right Margin Q&A Lane (`x: 1480..1920`, `allocateQaMarginSlot`):** Places every Pause & Ask lavender `Q&A · Topic 0N` card + optional 1–3 mini-nodes strictly at `x = 1480` (`+120px` gutter right of Column 2), stacked top-to-bottom (`y = maxExistingQaBottom + 40`) with a subtle dashed lavender arrow back to the referenced node—**guaranteed never to touch Column 2**.
 
 - **Deterministic Guards (`src/lib/excalidraw/guards.ts`):**
   1. Reject logistics/admin topics.
   2. Clamp all `slideNumbers` to valid lecture pages.
-  3. Enforce `3–7` nodes per topic frame (anti-clutter cap) and validate all `edge.from` / `edge.to` IDs.
-  4. Enforce non-empty `spokenLine` and `keyCriteria` per topic.
-  5. Sanitize LaTeX tokens (`S_{t+1}` → `Sₜ₊₁`, `\gamma` → `γ`) for clean handwritten Excalidraw text.
+  3. Enforce `3–6` main nodes per topic frame (anti-clutter cap) and validate all `edge.from` / `edge.to` IDs.
+  4. Enforce non-empty `spokenLine`, `keyTakeaway`, and `keyCriteria` per topic.
+  5. Sanitize LaTeX tokens (`S_{t+1}` → `Sₜ₊₁`, `\gamma` → `γ`, `->` → `→`) for clean handwritten Excalidraw text.
 
 ---
 
