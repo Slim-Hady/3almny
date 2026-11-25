@@ -256,11 +256,9 @@ export async function extractPdfPagesLocally(
   }
 
   const pdfjs = await loadPdfJs();
-  const data = new Uint8Array(
-    pdfBuffer.buffer,
-    pdfBuffer.byteOffset,
-    pdfBuffer.byteLength
-  );
+  // Copy into a standalone Uint8Array because pdfjs-dist transfers (detaches)
+  // the backing ArrayBuffer to its worker; keeping pdfBuffer intact for pdftoppm.
+  const data = Uint8Array.from(pdfBuffer);
 
   const loadingTask = pdfjs.getDocument({
     data,

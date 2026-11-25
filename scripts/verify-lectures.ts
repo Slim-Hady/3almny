@@ -137,11 +137,22 @@ async function runUnitChecks() {
     (err: unknown) => err instanceof PdfExtractionError && err.code === "CORRUPTED_PDF"
   );
 
-  console.log("3) Testing pdftoppm slide PNG rendering...");
+  console.log("3) Testing pdftoppm slide PNG rendering (including non-pooled >16KB buffer)...");
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "3almny-verify-"));
   try {
+    // Allocate a dedicated non-pooled ArrayBuffer (> 8KB Buffer slab) to ensure
+    // pdfjs-dist worker transfer never detaches the caller's Buffer before fs.writeFile.
+    const dedicatedBuffer = Buffer.alloc(Math.max(samplePdf.byteLength, 24 * 1024), 0x20);
+    samplePdf.copy(dedicatedBuffer, 0);
+    await extractPdfPagesLocally(dedicatedBuffer);
+    assert.equal(
+      dedicatedBuffer.buffer.detached,
+      false,
+      "pdfBuffer ArrayBuffer must not be detached after extractPdfPagesLocally"
+    );
+
     const pdfPath = path.join(tmpDir, "sample.pdf");
-    await fs.writeFile(pdfPath, samplePdf);
+    await fs.writeFile(pdfPath, dedicatedBuffer);
     const pngs = await renderPdfSlideBatchToPng(pdfPath, 1, 3, tmpDir);
     assert.equal(pngs.size, 3, "pdftoppm should render all 3 pages");
     for (const [pageNum, buf] of pngs.entries()) {
