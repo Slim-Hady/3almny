@@ -10,7 +10,6 @@ import {
   CheckSquare,
   FileText,
   Layers,
-  Loader2,
   RotateCcw,
   Square,
   Trash2,
@@ -18,7 +17,10 @@ import {
 import { BrandHeader } from "@/components/auth/BrandHeader";
 import { LectureUploadZone } from "@/components/lectures/LectureUploadZone";
 import { AlmyPixelSprite } from "@/components/mascot/AlmyMascot";
-import { AlmyPixelDeskLoader } from "@/components/mascot/AlmyPixelLoader";
+import {
+  AlmyInlineLoader,
+  AlmyPixelDeskLoader,
+} from "@/components/mascot/AlmyPixelLoader";
 import { AlmyInteractiveStage } from "@/components/mascot/InteractiveAlmyCompanion";
 import {
   deleteLecture,
@@ -430,11 +432,16 @@ function LectureCard({
                 Ready
               </span>
             ) : isPreparing ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-[#18181B] bg-[#F4D37B] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#18181B]">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                {lecture.totalSlides > 0
-                  ? `Preparing ${lecture.processedSlides}/${lecture.totalSlides}`
-                  : "Preparing"}
+              <span className="inline-flex items-center rounded-full border border-[#18181B] bg-[#F4D37B] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#18181B]">
+                <AlmyInlineLoader
+                  sentence={
+                    lecture.totalSlides > 0
+                      ? `Preparing ${lecture.processedSlides}/${lecture.totalSlides}`
+                      : "Preparing slides..."
+                  }
+                  size="xs"
+                  showDots={false}
+                />
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 rounded-full border border-[#18181B] bg-[#E86F51] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#FFFDF8]">

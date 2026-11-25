@@ -33,38 +33,49 @@ const PIXEL_BLOCK_COLORS = [
 ] as const;
 
 /**
- * Creative 8-bit 3almny pixel loading card for slow-network page loads
- * (Library and Lecture Workspace). Interactive even while loading — users
- * can tap 3almny for a playful speed-boost hop!
+ * Creative 8-bit 3almny pixel loading card for page, section, and pop-up loads.
+ * Uses the unified 3almny pixel icon + cascading block animation — only `title`
+ * and `sentence` / `messages` change per context. Interactive even while loading:
+ * students can tap 3almny for a playful speed-boost hop!
  */
 export function AlmyPixelDeskLoader({
   title = "Loading your study studio",
+  sentence,
   messages = DEFAULT_LOADING_MESSAGES,
   compact = false,
+  showTip = true,
 }: {
   title?: string;
+  sentence?: string;
   messages?: readonly string[];
   compact?: boolean;
+  showTip?: boolean;
 }) {
+  const effectiveMessages = sentence ? [sentence] : messages;
   const [msgIndex, setMsgIndex] = useState(0);
   const [tapCount, setTapCount] = useState(0);
   const [hopping, setHopping] = useState(false);
 
   useEffect(() => {
+    if (effectiveMessages.length <= 1) return;
     const timer = window.setInterval(() => {
-      setMsgIndex((prev) => (prev + 1) % messages.length);
+      setMsgIndex((prev) => (prev + 1) % effectiveMessages.length);
     }, 1800);
     return () => window.clearInterval(timer);
-  }, [messages.length]);
+  }, [effectiveMessages.length]);
 
   const moods: MascotMood[] = ["studying", "cheering", "coffee", "thinking"];
   const activeMood =
-    tapCount > 0 ? moods[tapCount % moods.length] : msgIndex % 2 === 0 ? "studying" : "thinking";
+    tapCount > 0
+      ? moods[tapCount % moods.length]
+      : msgIndex % 2 === 0
+        ? "studying"
+        : "thinking";
 
   const activeCaption =
     tapCount > 0
       ? TAP_BOOST_QUIPS[(tapCount - 1) % TAP_BOOST_QUIPS.length]
-      : messages[msgIndex % messages.length];
+      : effectiveMessages[msgIndex % effectiveMessages.length];
 
   function handleTap() {
     setTapCount((prev) => prev + 1);
@@ -173,9 +184,11 @@ export function AlmyPixelDeskLoader({
             ))}
           </div>
 
-          <p className="mt-2 font-mono text-[10px] text-[#8C857B]">
-            Tip: tap 3almny while your slides load
-          </p>
+          {showTip ? (
+            <p className="mt-2 font-mono text-[10px] text-[#8C857B]">
+              Tip: tap 3almny while we get things ready
+            </p>
+          ) : null}
         </div>
       </div>
     </div>
@@ -183,17 +196,106 @@ export function AlmyPixelDeskLoader({
 }
 
 /**
+ * Full-screen pop-up loading modal wrapping the exact same 3almny pixel icon
+ * and cascading block animation. Use whenever an action needs a modal/overlay
+ * loader — only change `title` and `sentence` (or `messages`).
+ */
+export function AlmyLoadingModal({
+  open,
+  title = "Getting things ready",
+  sentence,
+  messages = DEFAULT_LOADING_MESSAGES,
+}: {
+  open: boolean;
+  title?: string;
+  sentence?: string;
+  messages?: readonly string[];
+}) {
+  if (!open) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-busy="true"
+      aria-label={title}
+      data-testid="almy-loading-modal"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#18181B]/35 p-4 backdrop-blur-[2px]"
+    >
+      <div className="w-full max-w-lg">
+        <AlmyPixelDeskLoader
+          title={title}
+          sentence={sentence}
+          messages={messages}
+          compact
+        />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Compact inline 3almny pixel loader for buttons, status pills, and small
+ * panels. Keeps the exact same animated 3almny pixel sprite and cascading
+ * pixel blocks — only `sentence` changes.
+ */
+export function AlmyInlineLoader({
+  sentence,
+  size = "sm",
+  showDots = true,
+  className = "",
+}: {
+  sentence: string;
+  size?: "xs" | "sm" | "md";
+  showDots?: boolean;
+  className?: string;
+}) {
+  const spriteSize = size === "xs" ? 16 : size === "sm" ? 18 : 22;
+  const dotClass = size === "xs" ? "h-1.5 w-1.5" : "h-2 w-2";
+
+  return (
+    <span
+      role="status"
+      aria-live="polite"
+      data-testid="almy-inline-loader"
+      className={`inline-flex items-center gap-1.5 ${className}`}
+    >
+      <span className="animate-almy-bob inline-flex shrink-0 items-center justify-center">
+        <AlmyPixelSprite size={spriteSize} mood="studying" />
+      </span>
+      <span>{sentence}</span>
+      {showDots ? (
+        <span aria-hidden="true" className="inline-flex items-center gap-0.5">
+          {["#E86F51", "#F4D37B", "#B8E0A8"].map((color, i) => (
+            <span
+              key={i}
+              className={`animate-pixel-wave ${dotClass} rounded-[1px] border border-[#18181B]`}
+              style={{
+                backgroundColor: color,
+                animationDelay: `${i * 120}ms`,
+              }}
+            />
+          ))}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/**
  * Creative 3almny pixel slide-image loader for individual slide cards.
  * Eliminates blank/empty white boxes on slow connections by showing 3almny
- * actively sketching the slide on an 8-bit pixel canvas until the PNG finishes
- * downloading, then smoothly fading the slide in.
+ * actively sketching the slide on an 8-bit pixel canvas until the image
+ * finishes downloading, then smoothly fading the slide in.
  */
 export function AlmySlideImage({
   src,
   slideNumber,
+  loadingSentence,
 }: {
   src: string;
   slideNumber: number;
+  loadingSentence?: string;
 }) {
   const imgRef = useRef<HTMLImageElement>(null);
   const [loaded, setLoaded] = useState(false);
@@ -251,7 +353,7 @@ export function AlmySlideImage({
 
           <div className="space-y-1.5">
             <p className="font-mono text-[11px] font-bold text-[#18181B]">
-              Sketching Slide {slideNumber}...
+              {loadingSentence ?? `Sketching Slide ${slideNumber}...`}
             </p>
             <div
               aria-hidden="true"

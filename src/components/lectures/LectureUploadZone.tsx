@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   CloudUpload,
   FileText,
-  Loader2,
   RotateCcw,
   X,
 } from "lucide-react";
@@ -13,6 +12,7 @@ import {
   AlmyPixelSprite,
   type MascotMood,
 } from "@/components/mascot/AlmyMascot";
+import { AlmyInlineLoader } from "@/components/mascot/AlmyPixelLoader";
 import {
   LectureApiError,
   uploadLecturePdf,
@@ -295,9 +295,12 @@ export function LectureUploadZone({
 
                 <div className="flex items-center gap-2">
                   {item.stage === "uploading" ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#18181B] bg-[#F4D37B] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#18181B]">
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                      Uploading · {item.progress}%
+                    <span className="inline-flex items-center rounded-full border border-[#18181B] bg-[#F4D37B] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#18181B]">
+                      <AlmyInlineLoader
+                        sentence={`Uploading · ${item.progress}%`}
+                        size="xs"
+                        showDots={false}
+                      />
                     </span>
                   ) : null}
 

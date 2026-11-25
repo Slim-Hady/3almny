@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { AlertCircle, ArrowRight, Loader2, Sparkles } from "lucide-react";
+import { AlertCircle, ArrowRight, Sparkles } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { AlmyInlineLoader } from "@/components/mascot/AlmyPixelLoader";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { GoogleOAuthButton } from "@/components/auth/GoogleOAuthButton";
 import { registerSchema } from "@/lib/auth/validation";
@@ -218,10 +219,7 @@ export default function SignupPage() {
           className="btn-tactile w-full rounded-lg bg-[#E86F51] px-4 py-2.5 text-sm font-bold text-[#FFFDF8]"
         >
           {submitting ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>Creating account...</span>
-            </>
+            <AlmyInlineLoader sentence="Creating your account..." size="xs" />
           ) : (
             <>
               <span>Create Account</span>

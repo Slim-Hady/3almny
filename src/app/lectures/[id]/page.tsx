@@ -11,7 +11,6 @@ import {
   ExternalLink,
   FileText,
   Layers,
-  Loader2,
   RefreshCw,
   RotateCcw,
 } from "lucide-react";
@@ -19,6 +18,7 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { BrandHeader } from "@/components/auth/BrandHeader";
 import { AlmyPixelSprite } from "@/components/mascot/AlmyMascot";
 import {
+  AlmyInlineLoader,
   AlmyPixelDeskLoader,
   AlmySlideImage,
 } from "@/components/mascot/AlmyPixelLoader";
@@ -236,10 +236,12 @@ export default function LectureWorkspacePage() {
                         Ready
                       </span>
                     ) : isPreparing ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[#18181B] bg-[#F4D37B] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#18181B]">
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                        Preparing {detail.lecture.processedSlides}/
-                        {detail.lecture.totalSlides || "?"}
+                      <span className="inline-flex items-center rounded-full border border-[#18181B] bg-[#F4D37B] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#18181B]">
+                        <AlmyInlineLoader
+                          sentence={`Preparing ${detail.lecture.processedSlides}/${detail.lecture.totalSlides || "?"}`}
+                          size="xs"
+                          showDots={false}
+                        />
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 rounded-full border border-[#18181B] bg-[#E86F51] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#FFFDF8]">
@@ -288,10 +290,18 @@ export default function LectureWorkspacePage() {
                       title="Re-scan slides for updated visual notes and formulas"
                       className="btn-tactile rounded-lg bg-[#FAF6EE] px-3.5 py-2 text-xs font-bold text-[#18181B]"
                     >
-                      <RefreshCw
-                        className={`h-3.5 w-3.5 ${retrying ? "animate-spin" : ""}`}
-                      />
-                      <span>{retrying ? "Scanning..." : "Re-scan Slides"}</span>
+                      {retrying ? (
+                        <AlmyInlineLoader
+                          sentence="Scanning slides..."
+                          size="xs"
+                          showDots={false}
+                        />
+                      ) : (
+                        <>
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          <span>Re-scan Slides</span>
+                        </>
+                      )}
                     </button>
                   ) : null}
 

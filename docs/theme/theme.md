@@ -87,6 +87,23 @@ A small pixel-art tutor character (round glasses, dark hoodie, tiny glowing styl
 - **Passed a Guided Check / Draw-to-Unlock:** `"Boom. You actually own this concept now."`
 - **30-min late-night study check:** `"Have you eaten something that isn't coffee?"` → `[YES]` / `[NO]` → *(if NO)* `"Coffee is a bean. Beans are food. Fine."`
 
+### Unified 3almny Pixel Loading System (All Surfaces)
+Every loading state across the app—full pages, panels, modal pop-ups, slide images, status badges, and buttons—shares the **exact same 3almny 8-bit pixel sprite (`AlmyPixelSprite`), bob/hop motion (`animate-almy-bob` / `animate-pixel-hop`), and cascading pixel block wave (`animate-pixel-wave`)**. **Only the friendly sentence (`title` / `sentence` / `messages`) changes** for each context.
+
+Use the canonical components from `src/components/mascot/AlmyPixelLoader.tsx`:
+
+| Surface | Component | Visual & Animation | What Changes |
+| :--- | :--- | :--- | :--- |
+| **Page / Section / Workspace** | `AlmyPixelDeskLoader` | Interactive pixel study desk diorama + bobbing 3almny (tap to hop) + 8 cascading color pixel blocks | `title` + `sentence` (or rotating `messages`) |
+| **Pop-up / Modal Overlay** | `AlmyLoadingModal` | Translucent warm backdrop + centered `AlmyPixelDeskLoader` (`role="dialog" aria-modal="true"`) | `open`, `title`, `sentence` (or `messages`) |
+| **Slide / Media Image** | `AlmySlideImage` | Warm cream frame + scanning glow + bobbing 3almny tile + 4 cascading blocks until image loads | `loadingSentence` (default: `"Sketching Slide N..."`) |
+| **Inline Button / Status Pill** | `AlmyInlineLoader` | Bobbing mini `AlmyPixelSprite` + 3 cascading pixel dots (`size`: `"xs" \| "sm" \| "md"`) | `sentence` (e.g., `"Signing you in..."`, `"Preparing 4/20"`) |
+
+**Copy & Consistency Rules:**
+1. **Same icon and animation everywhere:** Reuse `AlmyPixelLoader` variants for every loading indicator across pages, pop-ups, and buttons instead of generic spinners or blank skeleton boxes.
+2. **Simple student-friendly sentences:** Keep loading copy warm and non-technical (e.g., `"Opening your lecture..."`, `"Preparing your slides..."`, `"Building your visual lesson..."` — keep infrastructure/AI internals out of UI text).
+3. **Interactive even while waiting:** Clicking/tapping 3almny inside `AlmyPixelDeskLoader`, `AlmyLoadingModal`, or `AlmySlideImage` triggers a playful hop + quip so slow connections feel alive.
+
 ---
 
 ## 6. Isometric 2.5D Animation & Step-by-Step Motion Rules
