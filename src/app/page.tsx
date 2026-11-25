@@ -93,7 +93,7 @@ const STUDIO_FLOW = [
   {
     step: "03",
     title: "Draw it back on the board",
-    body: "Sketch the concept on an embedded whiteboard or speak your answer out loud while 3almy checks your understanding.",
+    body: "Sketch the concept on an embedded whiteboard or speak your answer out loud while 3almny checks your understanding.",
     tag: "Active recall",
     tagBg: "bg-[#DDD6FE]",
   },

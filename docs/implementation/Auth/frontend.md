@@ -7,7 +7,7 @@ Client-side auth flows, Demo Mode isolation, and "Tactile Study Studio" styling 
 - **Fonts (`next/font/google`):** `Space Grotesk` (headings), `Plus Jakarta Sans` (body), `JetBrains Mono` (badges, code, mascot bubbles).
 - **Palette:** Warm Paper `#FAF6EE` + faint 30° isometric diamond grid (`.bg-iso-grid`), Cream White `#FFFDF8`, Deep Charcoal `#18181B`, Terracotta Coral `#E86F51`, Sage Mint `#B8E0A8`, Butter Yellow `#F4D37B`, Dusty Rose `#F09AA0`, Soft Lavender `#DDD6FE`, Warm Ochre `#E09A52`, Chalkboard Slate `#232326`.
 - **Tactile Utilities:** `.btn-tactile` (2px ink border, `3px 3px 0px #18181B` shadow, physical `2px` press shift), `.card-brutal`, `.panel-calm`, `.input-tactile`.
-- **App Icon (`src/app/icon.svg`):** 8-bit 3almy portrait inside a Butter Yellow Neo-Brutalist square.
+- **App Icon (`src/app/icon.svg`):** 8-bit 3almny portrait inside a Butter Yellow Neo-Brutalist square.
 
 ## Session State & Precedence (`src/components/auth/AuthProvider.tsx`, `src/lib/auth/client.ts`)
 
@@ -28,10 +28,10 @@ Client-side auth flows, Demo Mode isolation, and "Tactile Study Studio" styling 
 
 | File | Role |
 | :--- | :--- |
-| `src/components/auth/BrandHeader.tsx` | Top bar with 8-bit 3almy wordmark and auth-state-aware nav controls. |
-| `src/components/auth/AuthShell.tsx` | Split layout pairing an interactive 8-bit **3almy** pixel-art study desk diorama (`Study` / `Coffee` / `Cheer` moods + comic note) with the auth form card. |
+| `src/components/auth/BrandHeader.tsx` | Top bar with 8-bit 3almny wordmark and auth-state-aware nav controls. |
+| `src/components/auth/AuthShell.tsx` | Split layout pairing an interactive 8-bit **3almny** pixel-art study desk diorama (`Study` / `Coffee` / `Cheer` moods + comic note) with the auth form card. |
 | `src/components/auth/GoogleOAuthButton.tsx` | Full-navigation link to `/api/auth/google` (disabled button state during submission). |
-| `src/components/mascot/AlmyMascot.tsx` | Fixed bottom-right 8-bit **3almy** buddy: click to boop (cycles Neo-Brutalist speech bubbles with `YES` / `NO` replies) + 1-click hide/show toggle. |
+| `src/components/mascot/AlmyMascot.tsx` | Fixed bottom-right 8-bit **3almny** buddy: click to boop (cycles Neo-Brutalist speech bubbles with `YES` / `NO` replies) + 1-click hide/show toggle. |
 | `src/app/page.tsx` | Landing page with interactive 4-step isometric `CS201` pointer diagram and auth-aware hero CTAs (`Get Started Free` / `Log In` / `Try Demo Mode`, or `Open Library` / `Continue Demo`). |
 | `src/app/(auth)/login/page.tsx` | Client-Zod validated login form, `?error=oauth_not_configured` / `oauth_failed` banner, Google OAuth button, and Try Demo button. |
 | `src/app/(auth)/signup/page.tsx` | Client-Zod validated registration form (`username`, `email`, `password`) with field-level errors and instant `/library` transition. |

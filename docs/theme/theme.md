@@ -63,13 +63,13 @@ Keep the workspace **calm where students read** and **punchy where students inte
 
 ---
 
-## 5. Mascot & Brand Icon — Meet "3almy"
+## 5. Mascot & Brand Icon — Meet "3almny"
 
 ### Logo & App Icon
-- **Favicon / App Icon:** A crisp **8-bit pixel-art portrait of 3almy** (or an isometric coral-and-cream 3D cube with dark ink outline) inside a `#F4D37B` Butter Yellow Neo-Brutalist square with a `2px` black border.
+- **Favicon / App Icon:** A crisp **8-bit pixel-art portrait of 3almny** (or an isometric coral-and-cream 3D cube with dark ink outline) inside a `#F4D37B` Butter Yellow Neo-Brutalist square with a `2px` black border.
 - **Wordmark:** `[Icon] 3almny` in bold `Space Grotesk`, with an optional tiny `JetBrains Mono` pill tag (`BETA` or `STUDY STUDIO`).
 
-### The 8-Bit Study Buddy ("3almy")
+### The 8-Bit Study Buddy ("3almny")
 A small pixel-art tutor character (round glasses, dark hoodie, tiny glowing stylus/chalk) living in the bottom corner of the screen. Students can click ("boop") him or hide/minimize him anytime with one click.
 
 **7 Core Pixel States:**
@@ -129,4 +129,4 @@ Match the presentation slides directly to the web app so judges immediately reco
 - **Slide Background:** `#FAF6EE` Warm Paper with a faint `#E8E0D0` isometric diamond grid watermark.
 - **Titles:** `Space Grotesk` Bold in `#18181B` with one key word highlighted in `#E86F51` Coral or boxed in `#F4D37B` Butter Yellow.
 - **Data & Research Callouts:** Sharp Neo-Brutalist cream cards (`2px solid #18181B`, `4px 4px 0px #18181B` shadow) with `JetBrains Mono` labels (e.g., `SCHROEDER ET AL., 2018` · `g = 0.72 vs. 0.43`).
-- **Mascot Touch:** Place **3almy** (8-bit buddy) in the bottom-right corner of 3–4 key slides with a punchy speech bubble summarizing the takeaway (e.g., on the Problem slide: `"80 slides. 1 exam. Zero sleep."`; on the Demo slide: `"Let's go! Move your mouse!"`).
+- **Mascot Touch:** Place **3almny** (8-bit buddy) in the bottom-right corner of 3–4 key slides with a punchy speech bubble summarizing the takeaway (e.g., on the Problem slide: `"80 slides. 1 exam. Zero sleep."`; on the Demo slide: `"Let's go! Move your mouse!"`).

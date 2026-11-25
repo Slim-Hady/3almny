@@ -13,7 +13,7 @@
 ## 3. Real-World Edge Cases Handled
 | Edge Case | Guard Behavior |
 | :--- | :--- |
-| **Student submits empty board & no speech/text** | Short-circuit BEFORE calling AI → show gentle **3almy** prompt: *"Try speaking, typing, or sketching at least 1 idea first!"* |
+| **Student submits empty board & no speech/text** | Short-circuit BEFORE calling AI → show gentle **3almny** prompt: *"Try speaking, typing, or sketching at least 1 idea first!"* |
 | **Student draws ONLY (no mic/text)** | Allow submission! Pass `[No spoken text — evaluate board drawing only]` so Vision model grades the sketch fairly. |
 | **Student speaks/types ONLY (no drawing)** | Allow submission! Pass board text notes so quiet/non-drawing learners aren't blocked. |
 | **Browser has no Web Speech API (Firefox / older Safari)** | Auto-switch gracefully to **Mute + YouTube `CC` Captions** for AI voice and **Type-Instead-of-Mic** box for student answers — zero crashes! |

@@ -60,7 +60,7 @@ This document defines the organized functional requirements, user stories, accep
     - **Skip Logistics Completely:** Course overview, grading rules, office hours, and "Thank You" slides are excluded entirely from the Visual Lesson.
     - **Flashcards for Plain Concepts:** The AI visualizes as much real study content as possible; for genuinely plain verbal definitions/rules that don't benefit from a 2.5D diagram, it renders an interactive **Flip Flashcard Deck** (`Front Question` ↔ `Back Simple Answer` + `Got It` / `Review Again`) instead of passive text.
   - `3.5` **Draw-to-Unlock Checkpoints:** Every 1–2 visual steps, `Next` can lock behind a quick interactive visual check (select/label/sketch the next step) validated by AI before unlocking.
-  - `3.6` **3almy Mascot Integration:** Users see and interact with **3almy** pixel companion alongside the lesson.
+  - `3.6` **3almny Mascot Integration:** Users see and interact with **3almny** pixel companion alongside the lesson.
 
 #### Technical Specification — AI-to-JSON Animation Pipeline (`FR-3-TECH`)
 The AI **never writes raw SVG markup** (which breaks layout and animations). Instead, the system runs a deterministic 4-stage pipeline:

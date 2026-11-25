@@ -31,7 +31,7 @@ End-to-end QA verifying **FR-1** by running the Backend API Contract Suite and t
 
 ### Live Website E2E (`scripts/test-auth-e2e.ts`)
 
-1. Landing page (`/`) Warm Paper (`#FAF6EE`) UI, unauthenticated CTAs, and **3almy** boop speech bubble + 1-click hide/show.
+1. Landing page (`/`) Warm Paper (`#FAF6EE`) UI, unauthenticated CTAs, and **3almny** boop speech bubble + 1-click hide/show.
 2. Direct unauthenticated visit to `/library` redirects to `/login`.
 3. Demo Mode (`FR-1.5`) sets `localStorage.almny_demo_mode = "true"`, renders Demo Mode banner + `CS201`/`CS304`/`MATH210`, with zero `almny_session` cookie.
 4. Clicking **Exit Demo** clears `almny_demo_mode` and lands cleanly on `/` (no redirect hijack to `/login`).
@@ -44,7 +44,7 @@ End-to-end QA verifying **FR-1** by running the Backend API Contract Suite and t
 
 ## Issues Caught & Fixed During QA
 
-- **Missing Favicon 404 (`console.error`):** Added `src/app/icon.svg` (8-bit 3almy portrait on `#F4D37B` Butter Yellow Neo-Brutalist square), eliminating `/favicon.ico` 404 console errors across all routes.
+- **Missing Favicon 404 (`console.error`):** Added `src/app/icon.svg` (8-bit 3almny portrait on `#F4D37B` Butter Yellow Neo-Brutalist square), eliminating `/favicon.ico` 404 console errors across all routes.
 - **Isometric Cube SVG Transform Override (`src/app/page.tsx`):** CSS `animation: cube-drop ... forwards` (`transform: translateY(0)`) overrode the SVG `transform="translate(x, y)"` attribute on both memory cubes (`42` and `102`), stacking them at `(0, 0)`. Wrapped `.animate-cube-drop` in a nested `<g>` inside the positioned parent `<g>` so both cubes sit cleanly on `addr 102` and `addr 105`.
 
 ## How to Re-Run Both Suites in Parallel

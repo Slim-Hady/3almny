@@ -16,7 +16,7 @@
 | Edge Case | Guard Behavior |
 | :--- | :--- |
 | **1-Slide or Single-Topic PDF** | Sets `isFlatSingleModule: true` → left sidebar renders 1 clean flat item instead of an awkward 1-item folder. |
-| **All-Logistics / Syllabus-Only PDF** | Returns `hasStudyContent: false` → UI displays a friendly **3almy** message suggesting Summary or Slide Chat instead of crashing. |
+| **All-Logistics / Syllabus-Only PDF** | Returns `hasStudyContent: false` → UI displays a friendly **3almny** message suggesting Summary or Slide Chat instead of crashing. |
 | **Purely Theoretical / Law / History PDF** | Routes non-visual concepts to `flashcard_deck` so student still gets active recall flip cards. |
 | **1 Malformed Module Inside a 10-Module Deck** | Auto-retry once with exact Zod error; if still broken, downgrade **only that 1 module** to `flashcard_deck` while the other 9 animated modules play cleanly! |
 | **Student stuck on Draw-to-Unlock (3 failed tries)** | Software unlocks a **"Show Solution & Continue"** button after 3 attempts so the student is never permanently trapped. |

@@ -25,7 +25,7 @@ const SCENE_MODES: readonly {
 ];
 
 /**
- * Hand-crafted 8-bit pixel-art study diorama featuring 3almy at his studio desk.
+ * Hand-crafted 8-bit pixel-art study diorama featuring 3almny at his studio desk.
  * Strictly uses 3almny's Tactile Study Studio palette with crisp pixel edges.
  */
 function AlmyPixelDiorama({ mode }: { mode: SceneMode }) {
@@ -37,7 +37,7 @@ function AlmyPixelDiorama({ mode }: { mode: SceneMode }) {
       viewBox="0 0 80 54"
       shapeRendering="crispEdges"
       role="img"
-      aria-label="8-bit pixel art illustration of 3almy studying at his warm paper desk"
+      aria-label="8-bit pixel art illustration of 3almny studying at his warm paper desk"
       className="block h-auto w-full select-none"
     >
       {/* Warm Paper Room Wall */}
@@ -159,7 +159,7 @@ function AlmyPixelDiorama({ mode }: { mode: SceneMode }) {
       <rect x="6" y="29" width="11" height="4" fill="#18181B" />
       <rect x="7" y="30" width="9" height="2" fill="#DDD6FE" />
 
-      {/* === 3ALMY PIXEL CHARACTER (Centerpiece!) === */}
+      {/* === 3ALMNY PIXEL CHARACTER (Centerpiece!) === */}
       <g className={isCheer ? "animate-almy-bob" : ""}>
         {/* Hoodie hood + outer ink outline */}
         <rect x="33" y="18" width="14" height="1" fill="#18181B" />
@@ -257,7 +257,7 @@ function AlmyPixelDiorama({ mode }: { mode: SceneMode }) {
         )}
       </g>
 
-      {/* Open Pixel Study Notebook in front of 3almy */}
+      {/* Open Pixel Study Notebook in front of 3almny */}
       <rect x="24" y="37" width="32" height="3" fill="#18181B" />
       <rect x="25" y="38" width="14" height="1" fill="#FFFDF8" />
       <rect x="41" y="38" width="14" height="1" fill="#FFFDF8" />
@@ -276,7 +276,7 @@ function AlmyPixelDiorama({ mode }: { mode: SceneMode }) {
           <rect x="66" y="28" width="1" height="2" fill="#E09A52" opacity="0.85" />
         </g>
       ) : (
-        /* Cute pixel plant when mug is in 3almy's hands */
+        /* Cute pixel plant when mug is in 3almny's hands */
         <g>
           <rect x="63" y="34" width="6" height="4" fill="#18181B" />
           <rect x="64" y="35" width="4" height="2" fill="#E86F51" />
@@ -314,9 +314,9 @@ export function AuthShell({
 
       <main className="mx-auto flex w-full max-w-6xl flex-1 items-center px-4 py-8 sm:px-6 lg:py-12">
         <div className="grid w-full items-center gap-8 lg:grid-cols-12 lg:gap-12">
-          {/* Left Pixel Art Studio Showcase — 3almy at his Study Desk */}
+          {/* Left Pixel Art Studio Showcase — 3almny at his Study Desk */}
           <section
-            aria-label="3almy pixel study desk"
+            aria-label="3almny pixel study desk"
             className="order-2 flex flex-col gap-5 lg:order-1 lg:col-span-6"
           >
             <div className="card-brutal overflow-hidden rounded-xl">
@@ -327,7 +327,7 @@ export function AuthShell({
                   <span className="h-2.5 w-2.5 rounded-[2px] border border-[#18181B] bg-[#F4D37B]" />
                   <span className="h-2.5 w-2.5 rounded-[2px] border border-[#18181B] bg-[#B8E0A8]" />
                   <span className="ml-1 font-mono text-xs font-bold text-[#18181B]">
-                    3almy_studio.px
+                    3almny_studio.px
                   </span>
                 </div>
                 <span
@@ -344,7 +344,7 @@ export function AuthShell({
                   const idx = SCENE_MODES.findIndex((m) => m.id === sceneMode);
                   setSceneMode(SCENE_MODES[(idx + 1) % SCENE_MODES.length].id);
                 }}
-                aria-label="Tap 3almy's pixel scene to switch mood"
+                aria-label="Tap 3almny's pixel scene to switch mood"
                 className="group relative block w-full cursor-pointer bg-[#FAF6EE] text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#E86F51]"
               >
                 <AlmyPixelDiorama mode={sceneMode} />
@@ -355,7 +355,7 @@ export function AuthShell({
                 <span className="font-mono text-[11px] font-medium text-[#57534E]">
                   Tap the scene or pick a mood
                 </span>
-                <div className="flex items-center gap-2" role="group" aria-label="3almy desk mood">
+                <div className="flex items-center gap-2" role="group" aria-label="3almny desk mood">
                   {SCENE_MODES.map((item) => {
                     const active = item.id === sceneMode;
                     return (
@@ -378,13 +378,13 @@ export function AuthShell({
               </div>
             </div>
 
-            {/* 3almy Retro Comic Speech Note */}
+            {/* 3almny Retro Comic Speech Note */}
             <div className="flex items-start gap-3">
               <div className="pill-tactile flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#F4D37B]">
                 <AlmyPixelSprite size={34} portraitOnly />
               </div>
               <div className="rounded-[2px] border-2 border-[#18181B] bg-[#FFFDF8] px-4 py-3 font-mono text-xs leading-relaxed text-[#18181B] shadow-[3px_3px_0px_#18181B]">
-                <p className="font-bold text-[#E86F51]">3almy says:</p>
+                <p className="font-bold text-[#E86F51]">3almny says:</p>
                 <p className="mt-0.5">{bubbleCopy}</p>
               </div>
             </div>

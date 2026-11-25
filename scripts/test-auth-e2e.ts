@@ -160,9 +160,9 @@ async function main(): Promise<void> {
       consoleErrors.push(`console.error (${locUrl || "page"}): ${text}`);
     });
 
-    // 1. Landing Page (/) Unauthenticated + 3almy Mascot Boop / Hide / Show
+    // 1. Landing Page (/) Unauthenticated + 3almny Mascot Boop / Hide / Show
     await runStep(
-      "1. Landing Page (/) Unauthenticated: Warm Paper UI, CTAs, 3almy boop & hide/show",
+      "1. Landing Page (/) Unauthenticated: Warm Paper UI, CTAs, 3almny boop & hide/show",
       async () => {
         await page.goto(`${BASE_URL}/`, { waitUntil: "networkidle" });
 
@@ -186,7 +186,7 @@ async function main(): Promise<void> {
           "Expected 3almny brand wordmark in header"
         );
 
-        // 3almy mascot visible + boop opens speech bubble
+        // 3almny mascot visible + boop opens speech bubble
         const boopBtn = page.getByTestId("almy-boop-button");
         await boopBtn.waitFor({ state: "visible" });
         await boopBtn.click();
@@ -201,7 +201,7 @@ async function main(): Promise<void> {
         // Wait for 180ms bubble-pop animation to settle before screenshot
         await page.waitForTimeout(250);
 
-        // Capture screenshot 01-landing.png while 3almy speech bubble is visible
+        // Capture screenshot 01-landing.png while 3almny speech bubble is visible
         await page.screenshot({
           path: path.join(SCREENSHOT_DIR, "01-landing.png"),
           fullPage: false,

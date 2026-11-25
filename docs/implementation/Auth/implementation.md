@@ -7,7 +7,7 @@ Entry point for the shipped **FR-1 Authentication & Access** slice of **3almny**
 - **Email & Password Accounts (`FR-1.1`, `FR-1.2`, `FR-1.4`):** Registration, login, logout, and session hydration backed by PostgreSQL 16 + Prisma 7 (`bcryptjs` cost 12, `HS256` JWT in `HttpOnly` `almny_session` cookie).
 - **Google OAuth 2.0 (`FR-1.3`):** CSRF-protected `/api/auth/google` and `/api/auth/google/callback` flow with graceful unconfigured fallback (`503` JSON / `302` banner redirect).
 - **Browser-Only Demo Mode (`FR-1.5`):** Zero-friction Guest access via `localStorage.almny_demo_mode` showing 3 read-only sample lectures (`CS201`, `CS304`, `MATH210`) with zero database writes or session cookies.
-- **Tactile Study Studio UI:** Warm Paper (`#FAF6EE`) isometric grid, Soft Neo-Brutalist controls, and the interactive 8-bit **3almy** study buddy across `/`, `/login`, `/signup`, and `/library`.
+- **Tactile Study Studio UI:** Warm Paper (`#FAF6EE`) isometric grid, Soft Neo-Brutalist controls, and the interactive 8-bit **3almny** study buddy across `/`, `/login`, `/signup`, and `/library`.
 
 ## End-to-End Architecture
 

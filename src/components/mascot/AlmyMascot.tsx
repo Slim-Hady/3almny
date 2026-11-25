@@ -38,7 +38,7 @@ const BOOP_PROMPTS: readonly SpeechPrompt[] = [
 ];
 
 /**
- * Hand-crafted crisp 8-bit pixel-art portrait of 3almy:
+ * Hand-crafted crisp 8-bit pixel-art portrait of 3almny:
  * Dark hoodie, round pixel glasses with glint, warm skin, glowing coral stylus.
  */
 export function AlmyPixelSprite({
@@ -206,7 +206,7 @@ export function AlmyMascot() {
 
   const activePrompt = BOOP_PROMPTS[promptIndex % BOOP_PROMPTS.length];
 
-  // Soft auto-dismiss for confirmation messages so 3almy stays playful, never annoying.
+  // Soft auto-dismiss for confirmation messages so 3almny stays playful, never annoying.
   useEffect(() => {
     if (!bubbleOpen || !customMessage) return;
     const timer = window.setTimeout(() => {
@@ -260,13 +260,13 @@ export function AlmyMascot() {
         <button
           type="button"
           onClick={() => setHidden(false)}
-          aria-label="Show 3almy study buddy"
+          aria-label="Show 3almny study buddy"
           data-testid="almy-show-button"
           className="btn-tactile rounded-md bg-[#F4D37B] px-2.5 py-2 font-mono text-xs font-bold text-[#18181B]"
-          title="Bring back 3almy"
+          title="Bring back 3almny"
         >
           <AlmyPixelSprite size={20} portraitOnly />
-          <span className="hidden sm:inline">3almy</span>
+          <span className="hidden sm:inline">3almny</span>
         </button>
       </div>
     );
@@ -274,7 +274,7 @@ export function AlmyMascot() {
 
   return (
     <aside
-      aria-label="3almy study buddy companion"
+      aria-label="3almny study buddy companion"
       className="fixed right-4 bottom-4 z-40 flex flex-col items-end gap-2"
     >
       {bubbleOpen ? (
@@ -287,7 +287,7 @@ export function AlmyMascot() {
           <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-[#E8E0D0] pb-1">
             <span className="inline-flex items-center gap-1 text-[10px] font-bold tracking-wider text-[#E86F51]">
               <Sparkles className="h-3 w-3" />
-              3ALMY
+              3ALMNY
             </span>
             <button
               type="button"
@@ -342,9 +342,9 @@ export function AlmyMascot() {
             setCustomMessage(null);
             setHidden(true);
           }}
-          aria-label="Hide 3almy study buddy"
+          aria-label="Hide 3almny study buddy"
           data-testid="almy-hide-button"
-          title="Hide 3almy"
+          title="Hide 3almny"
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border-2 border-[#18181B] bg-[#FFFDF8] text-[#57534E] shadow-[2px_2px_0px_#18181B] transition-colors hover:bg-[#FAF6EE] hover:text-[#18181B]"
         >
           <EyeOff className="h-3.5 w-3.5" />
@@ -353,10 +353,10 @@ export function AlmyMascot() {
         <button
           type="button"
           onClick={handleBoop}
-          aria-label="Boop 3almy study buddy"
+          aria-label="Boop 3almny study buddy"
           aria-expanded={bubbleOpen}
           data-testid="almy-boop-button"
-          title="Boop 3almy!"
+          title="Boop 3almny!"
           className="btn-tactile group relative flex h-14 w-14 items-center justify-center rounded-lg bg-[#F4D37B] p-1.5"
         >
           <div className="animate-almy-bob">
