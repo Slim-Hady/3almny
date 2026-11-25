@@ -22,4 +22,87 @@ model User {
   provider     AuthProvider @default(email)
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
+  lectures     Lecture[]
 }
+
+enum UploadStatus {
+  uploading
+  uploaded
+  failed
+}
+
+enum ProcessingStatus {
+  pending
+  extracting
+  ready
+  failed
+}
+
+enum SlideCategory {
+  study_content
+  logistics
+}
+
+model Lecture {
+  id                     String           @id @default(cuid())
+  userId                 String
+  user                   User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title                  String
+  originalFileName       String
+  fileSizeBytes          Int
+  r2PdfKey               String           @unique
+  uploadStatus           UploadStatus     @default(uploading)
+  processingStatus       ProcessingStatus @default(pending)
+  totalSlides            Int              @default(0)
+  processedSlides        Int              @default(0)
+  skippedLogisticsSlides Int              @default(0)
+  errorMessage           String?
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+  slides                 Slide[]
+  aiTelemetry            AiTelemetry[]
+
+  @@index([userId, createdAt(sort: Desc)])
+}
+
+model Slide {
+  id                  String        @id @default(cuid())
+  lectureId           String
+  lecture             Lecture       @relation(fields: [lectureId], references: [id], onDelete: Cascade)
+  slideNumber         Int
+  rawText             String        @default("")
+  slideCategory       SlideCategory @default(study_content)
+  isBlank             Boolean       @default(false)
+  hasEmbeddedVisual   Boolean       @default(false)
+  isIncrementalReveal Boolean       @default(false)
+  ocrUsed             Boolean       @default(false)
+  equationsLatex      Json          @default("[]")
+  tablesMarkdown      Json          @default("[]")
+  diagramDescription  String        @default("")
+  r2ImageKey          String?
+  createdAt           DateTime      @default(now())
+
+  @@unique([lectureId, slideNumber])
+  @@index([lectureId])
+}
+
+model AiTelemetry {
+  id            String   @id @default(cuid())
+  lectureId     String?
+  lecture       Lecture? @relation(fields: [lectureId], references: [id], onDelete: Cascade)
+  task          String
+  promptVersion String
+  model         String
+  provider      String
+  slideNumber   Int?
+  cacheHit      Boolean  @default(false)
+  retries       Int      @default(0)
+  latencyMs     Int      @default(0)
+  success       Boolean  @default(true)
+  errorCode     String?
+  createdAt     DateTime @default(now())
+
+  @@index([lectureId, createdAt(sort: Desc)])
+  @@index([task, createdAt(sort: Desc)])
+}
+

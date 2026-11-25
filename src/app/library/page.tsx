@@ -9,7 +9,6 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
-  FileUp,
   FolderOpen,
   Layers,
   Lock,
@@ -19,19 +18,12 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { BrandHeader } from "@/components/auth/BrandHeader";
+import { LectureLibraryWorkspace } from "@/components/lectures/LectureLibraryWorkspace";
 import { AlmyPixelSprite } from "@/components/mascot/AlmyMascot";
 import {
   SAMPLE_LECTURES,
   type SampleLecture,
 } from "@/lib/demo/sample-lectures";
-
-const STUDIO_TABS = [
-  "1. Visual Lesson",
-  "2. Excalidraw Tutor",
-  "3. Summary",
-  "4. Cheat Sheet",
-  "5. Slide Chatbot",
-] as const;
 
 export default function LibraryPage() {
   const router = useRouter();
@@ -72,7 +64,7 @@ export default function LibraryPage() {
     return <LibraryLoadingSkeleton redirecting={false} />;
   }
 
-  return <AuthenticatedLibraryView />;
+  return <LectureLibraryWorkspace />;
 }
 
 function LibraryLoadingSkeleton({ redirecting }: { redirecting: boolean }) {
@@ -106,80 +98,6 @@ function LibraryLoadingSkeleton({ redirecting }: { redirecting: boolean }) {
             </div>
           )}
         </div>
-      </main>
-    </div>
-  );
-}
-
-function AuthenticatedLibraryView() {
-  return (
-    <div className="bg-iso-grid flex min-h-screen flex-col">
-      <BrandHeader />
-
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-8 pb-24 sm:px-6">
-        {/* Lecture Library & Upload Workspace (FR-2) */}
-        <section aria-labelledby="library-heading">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h1
-                id="library-heading"
-                className="font-display text-3xl font-bold tracking-tight text-[#18181B]"
-              >
-                Your Lecture Library
-              </h1>
-              <p className="mt-1 text-sm text-[#57534E]">
-                Every PDF you upload becomes a 5-tab visual study workspace saved to your account.
-              </p>
-            </div>
-            <span className="rounded-full border-[1.5px] border-[#18181B] bg-[#FFFDF8] px-3 py-1 font-mono text-xs font-bold text-[#18181B]">
-              0 lectures yet
-            </span>
-          </div>
-
-          <div
-            data-testid="library-empty-state"
-            className="panel-calm mt-5 p-6 sm:p-10"
-          >
-            <div className="mx-auto flex max-w-xl flex-col items-center text-center">
-              <div className="pill-tactile flex h-16 w-16 items-center justify-center rounded-xl bg-[#F4D37B]">
-                <FileUp className="h-7 w-7 text-[#18181B]" />
-              </div>
-
-              <h3 className="font-display mt-5 text-2xl font-bold text-[#18181B]">
-                Your study desk is ready for its first PDF
-              </h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#57534E]">
-                PDF lecture upload and automatic slide parsing are queued next
-                (FR-2). Once live, drop any university deck here to generate
-                animated 2.5D lessons, Excalidraw checks, and cheat sheets.
-              </p>
-
-              {/* Calm dashed drop-zone preview */}
-              <div className="mt-6 w-full rounded-xl border-2 border-dashed border-[#18181B]/40 bg-[#FAF6EE] px-5 py-6">
-                <div className="flex flex-col items-center gap-2">
-                  <span className="rounded-full border-[1.5px] border-[#18181B] bg-[#B8E0A8] px-3 py-0.5 font-mono text-[11px] font-bold text-[#18181B]">
-                    UP NEXT · FR-2 PDF INGESTION
-                  </span>
-                  <p className="font-mono text-xs text-[#57534E]">
-                    Drop lecture slides (.pdf) · Logistics &amp; syllabus pages auto-skipped
-                  </p>
-                </div>
-              </div>
-
-              {/* 5 Studio Tabs Preview */}
-              <div className="mt-6 flex flex-wrap justify-center gap-2">
-                {STUDIO_TABS.map((tab) => (
-                  <span
-                    key={tab}
-                    className="rounded-md border border-[#D8CFC0] bg-[#FAF6EE] px-2.5 py-1 font-mono text-[11px] font-medium text-[#57534E]"
-                  >
-                    {tab}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
       </main>
     </div>
   );

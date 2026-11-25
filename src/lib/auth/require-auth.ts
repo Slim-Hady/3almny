@@ -3,6 +3,7 @@ import type { NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth/jwt";
 import { jsonError } from "@/lib/auth/responses";
 import type { AuthErrorResponse } from "@/lib/auth/types";
+import { UnauthorizedError } from "@/lib/errors";
 
 export interface AuthenticatedPrincipal {
   userId: string;
@@ -89,4 +90,19 @@ export async function requireAuth(
   }
 
   return { user: principal };
+}
+
+/**
+ * Throws `UnauthorizedError` when no valid session cookie is present.
+ * Designed for API routes wrapped with `withErrorHandler`.
+ */
+export async function requireAuthenticatedUser(
+  request?: NextRequest | Request
+): Promise<AuthenticatedPrincipal> {
+  const principal = await getSessionPrincipal(request);
+  if (!principal) {
+    throw new UnauthorizedError("Please sign in to continue.");
+  }
+
+  return principal;
 }
