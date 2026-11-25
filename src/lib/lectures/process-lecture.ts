@@ -2,7 +2,12 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { SlideCategory } from "@/generated/prisma/client";
-import { runSlideVisionOcr } from "@/lib/ai/ocr-slide";
+import {
+  runSlideBatchVisionOcr,
+  runSlideVisionOcr,
+  type BatchOcrSlideInput,
+  type OcrSlideOutput,
+} from "@/lib/ai/ocr-slide";
 import { prisma } from "@/lib/db";
 import {
   extractPdfPagesLocally,
@@ -17,7 +22,9 @@ import {
 } from "@/lib/storage/r2";
 
 const SLIDE_BATCH_SIZE = 20;
-const MAX_OCR_CONCURRENCY = 3;
+const OCR_SLIDES_PER_BATCH = 4;
+const MAX_OCR_BATCH_CONCURRENCY = 2;
+const MAX_OCR_FALLBACK_CONCURRENCY = 2;
 const MAX_R2_UPLOAD_CONCURRENCY = 5;
 
 async function runWithConcurrency<T>(
@@ -51,6 +58,29 @@ interface ProcessedSlideRecord {
   tablesMarkdown: string[];
   diagramDescription: string;
   r2ImageKey: string | null;
+}
+
+function applyOcrOutputToRecord(
+  current: ProcessedSlideRecord,
+  data: OcrSlideOutput
+): ProcessedSlideRecord {
+  const ocrText = data.raw_text.trim();
+  const mergedText =
+    ocrText.length >= Math.floor(current.rawText.length * 0.75) &&
+    ocrText.length > 0
+      ? ocrText
+      : current.rawText;
+
+  return {
+    ...current,
+    rawText: mergedText,
+    slideCategory: data.slide_category,
+    isBlank: data.is_blank,
+    ocrUsed: true,
+    equationsLatex: data.equations_latex,
+    tablesMarkdown: data.tables_markdown,
+    diagramDescription: data.diagram_description.trim(),
+  };
 }
 
 /**
@@ -152,7 +182,7 @@ export async function processLecturePipeline(
         }
       );
 
-      // 3. Run Vision OCR ONLY on slides matching the 2-signal trigger (max 3 concurrent)
+      // 3. Run Vision OCR in 4-slide batches (4x fewer RPM calls) with single-slide fallback
       const recordsBySlide = new Map<number, ProcessedSlideRecord>();
       const slidesNeedingOcr: LocalExtractedSlide[] = [];
 
@@ -179,43 +209,82 @@ export async function processLecturePipeline(
         }
       }
 
-      await runWithConcurrency(
-        slidesNeedingOcr,
-        MAX_OCR_CONCURRENCY,
-        async (slide) => {
-          const pngBuffer = renderedPngs.get(slide.slideNumber);
-          if (!pngBuffer) return;
+      const ocrChunks: LocalExtractedSlide[][] = [];
+      for (let i = 0; i < slidesNeedingOcr.length; i += OCR_SLIDES_PER_BATCH) {
+        ocrChunks.push(slidesNeedingOcr.slice(i, i + OCR_SLIDES_PER_BATCH));
+      }
 
-          const ocrResult = await runSlideVisionOcr({
+      const missedSlides: LocalExtractedSlide[] = [];
+
+      await runWithConcurrency(
+        ocrChunks,
+        MAX_OCR_BATCH_CONCURRENCY,
+        async (chunk) => {
+          const inputs: BatchOcrSlideInput[] = [];
+          for (const slide of chunk) {
+            const pngBuffer = renderedPngs.get(slide.slideNumber);
+            if (!pngBuffer) continue;
+            inputs.push({
+              slideNumber: slide.slideNumber,
+              localRawText: slide.rawText,
+              slidePngBuffer: pngBuffer,
+            });
+          }
+
+          if (inputs.length === 0) return;
+
+          const batchResult = await runSlideBatchVisionOcr({
             lectureId: lecture.id,
-            slideNumber: slide.slideNumber,
             totalSlides: extracted.totalSlides,
-            localRawText: slide.rawText,
-            slidePngBuffer: pngBuffer,
+            slides: inputs,
           });
 
-          if (ocrResult.ok && ocrResult.data) {
-            const current = recordsBySlide.get(slide.slideNumber);
-            if (!current) return;
-
-            const mergedText =
-              ocrResult.data.raw_text.trim().length >= current.rawText.length
-                ? ocrResult.data.raw_text.trim()
-                : current.rawText;
-
-            recordsBySlide.set(slide.slideNumber, {
-              ...current,
-              rawText: mergedText,
-              slideCategory: ocrResult.data.slide_category,
-              isBlank: ocrResult.data.is_blank,
-              ocrUsed: true,
-              equationsLatex: ocrResult.data.equations_latex,
-              tablesMarkdown: ocrResult.data.tables_markdown,
-              diagramDescription: ocrResult.data.diagram_description,
-            });
+          for (const slide of chunk) {
+            const output = batchResult.results.get(slide.slideNumber);
+            if (output) {
+              const current = recordsBySlide.get(slide.slideNumber);
+              if (current) {
+                recordsBySlide.set(
+                  slide.slideNumber,
+                  applyOcrOutputToRecord(current, output)
+                );
+              }
+            } else {
+              missedSlides.push(slide);
+            }
           }
         }
       );
+
+      // Single-slide fallback ONLY for slides omitted or failed during batching
+      if (missedSlides.length > 0) {
+        await runWithConcurrency(
+          missedSlides,
+          MAX_OCR_FALLBACK_CONCURRENCY,
+          async (slide) => {
+            const pngBuffer = renderedPngs.get(slide.slideNumber);
+            if (!pngBuffer) return;
+
+            const ocrResult = await runSlideVisionOcr({
+              lectureId: lecture.id,
+              slideNumber: slide.slideNumber,
+              totalSlides: extracted.totalSlides,
+              localRawText: slide.rawText,
+              slidePngBuffer: pngBuffer,
+            });
+
+            if (ocrResult.ok && ocrResult.data) {
+              const current = recordsBySlide.get(slide.slideNumber);
+              if (current) {
+                recordsBySlide.set(
+                  slide.slideNumber,
+                  applyOcrOutputToRecord(current, ocrResult.data)
+                );
+              }
+            }
+          }
+        );
+      }
 
       // 4. Persist batch slides to PostgreSQL & update live progress counter
       const batchRecords = batchSlides

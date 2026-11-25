@@ -2,15 +2,25 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { ipv4HttpsRequest } from "@/lib/http/ipv4-https";
 
-export const OCR_PROMPT_VERSION = "ocr_slide_v2" as const;
+export const OCR_PROMPT_VERSION = "ocr_slide_v3" as const;
 
 const ocrSlideOutputSchema = z.object({
   raw_text: z.string().default(""),
   equations_latex: z.array(z.string()).default([]),
   tables_markdown: z.array(z.string()).default([]),
   diagram_description: z.string().default(""),
-  slide_category: z.enum(["study_content", "logistics"]).default("study_content"),
+  slide_category: z
+    .enum(["study_content", "logistics"])
+    .default("study_content"),
   is_blank: z.boolean().default(false),
+});
+
+const batchOcrSlideItemSchema = ocrSlideOutputSchema.extend({
+  slide_number: z.number().int().positive(),
+});
+
+const batchOcrOutputSchema = z.object({
+  slides: z.array(batchOcrSlideItemSchema).default([]),
 });
 
 export type OcrSlideOutput = z.infer<typeof ocrSlideOutputSchema>;
@@ -23,21 +33,76 @@ export interface OcrSlideResult {
   reason?: string;
 }
 
-const OCR_SYSTEM_INSTRUCTIONS = [
-  "You are an academic lecture slide OCR and visual-diagram extractor for 3almny.",
-  "Inspect the provided slide PNG image and local PDF text hint.",
+export interface BatchOcrSlideInput {
+  slideNumber: number;
+  localRawText: string;
+  slidePngBuffer: Buffer;
+}
+
+export interface BatchOcrSlideResult {
+  ok: boolean;
+  results: Map<number, OcrSlideOutput>;
+  model?: string;
+  provider?: string;
+  reason?: string;
+}
+
+const OCR_KNOWLEDGE_GUIDELINES = [
+  "You are an expert university tutor and academic lecture slide visual-knowledge extractor for 3almny.",
+  "Inspect the provided slide PNG image(s) carefully alongside any local PDF text hint.",
+  "",
+  "CRITICAL EXTRACTION RULES:",
+  "1. raw_text: Extract ALL readable text on the slide (headings, bullets, captions, callouts, and text embedded inside figures/diagrams/tables). Clean up broken line breaks from PDF text extraction.",
+  "2. diagram_description: Whenever a slide contains ANY diagram, illustration, example figure, state-transition graph, Markov chain, flowchart, scheduler timeline, grid world, game board, tree, chart, plot, circuit, or architecture visual — NEVER leave this empty and NEVER write a vague 1-line summary.",
+  "   Write a rich, exam-useful visual explanation structured clearly with:",
+  "   - What concept or real-world example the visual demonstrates (e.g., why it is an episodic task, continuing task/scheduler, policy, or MDP).",
+  "   - Every key labeled element, state, action, transition arrow, probability, reward, axis, step, or annotation shown in the figure.",
+  "   - A concise 'Key takeaway:' sentence summarizing what a student must understand from the visual.",
+  "   - Wrap inline mathematical variables/expressions inside diagram_description in standard single-dollar LaTeX ($S_t$, $A_t$, $R_{t+1}$, $\\gamma$, $\\pi(a \\mid s)$) so they render cleanly.",
+  "   - Leave diagram_description as an empty string ONLY if the slide has purely plain text/equations with no figure, graphic, or visual example.",
+  "3. equations_latex: Extract EVERY mathematical equation, formula, or formal definition shown anywhere on the slide (including equations inside images or boxes) as valid KaTeX-compatible LaTeX strings WITHOUT surrounding $ or $$ delimiters.",
+  "4. tables_markdown: Extract any data table, policy table, comparison matrix, or state-action table into clean GitHub-Flavored Markdown tables.",
+  '5. slide_category: Classify as "logistics" ONLY for title/cover pages, syllabus/grading/office hours, instructor contact info, agenda/outline, references/bibliography, or Thank You/Q&A slides. Otherwise ALWAYS classify as "study_content".',
+].join("\n");
+
+const SINGLE_OCR_SYSTEM_INSTRUCTIONS = [
+  OCR_KNOWLEDGE_GUIDELINES,
+  "",
   "Return ONLY valid JSON matching this exact schema (no markdown fences, no commentary):",
   "{",
   '  "raw_text": "All readable text from the slide preserving key headings and bullets",',
-  '  "equations_latex": ["LaTeX string for each mathematical equation on the slide"],',
-  '  "tables_markdown": ["Markdown table for each data table on the slide"],',
-  '  "diagram_description": "Concise, accurate explanation of any diagram, chart, architecture, circuit, or figure on the slide (empty string if none)",',
+  '  "equations_latex": ["Valid KaTeX LaTeX string without $ delimiters"],',
+  '  "tables_markdown": ["Markdown table for each table on the slide"],',
+  '  "diagram_description": "Rich student-ready explanation of every diagram, visual example, state graph, chart, or figure on the slide (empty string only if no visual)",',
   '  "slide_category": "study_content" | "logistics",',
   '  "is_blank": false',
   "}",
-  'Classify slide_category as "logistics" ONLY for title/cover pages, syllabus/grading/office hours, instructor contact info, agenda/outline, references/bibliography, or Thank You/Q&A slides.',
-  "Otherwise always classify as study_content.",
 ].join("\n");
+
+const BATCH_OCR_SYSTEM_INSTRUCTIONS = [
+  OCR_KNOWLEDGE_GUIDELINES,
+  "",
+  "You will receive MULTIPLE labeled slide images in order (e.g. SLIDE 16, SLIDE 17, SLIDE 18, SLIDE 19).",
+  "Extract EVERY slide thoroughly and independently — do NOT skip or abbreviate later slides in the batch.",
+  "Return ONLY valid JSON matching this exact schema (no markdown fences, no commentary):",
+  "{",
+  '  "slides": [',
+  "    {",
+  '      "slide_number": 16,',
+  '      "raw_text": "All readable text from slide 16",',
+  '      "equations_latex": ["Valid KaTeX LaTeX string without $ delimiters"],',
+  '      "tables_markdown": ["Markdown table if present"],',
+  '      "diagram_description": "Rich student-ready visual explanation of diagrams/examples on slide 16 (empty string only if no visual)",',
+  '      "slide_category": "study_content" | "logistics",',
+  '      "is_blank": false',
+  "    }",
+  "  ]",
+  "}",
+].join("\n");
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function extractJsonObject(rawText: string): unknown {
   const trimmed = rawText.trim();
@@ -62,18 +127,25 @@ function getGeminiCandidateModels(): string[] {
   const configured = (process.env.GEMINI_OCR_MODEL ?? "").trim();
   const candidates = [
     ...(configured ? [configured] : []),
+    "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
   ];
   return Array.from(new Set(candidates));
 }
 
-async function callGeminiVision(params: {
+type GeminiPart =
+  | { text: string }
+  | { inline_data: { mime_type: "image/png"; data: string } };
+
+async function callGeminiVisionParts(params: {
   apiKey: string;
   model: string;
-  slidePngBase64: string;
-  prompt: string;
-}): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string }> {
+  parts: GeminiPart[];
+  timeoutMs?: number;
+}): Promise<
+  | { ok: true; text: string }
+  | { ok: false; status: number; retryAfterMs?: number; error: string }
+> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     params.model
   )}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
@@ -82,20 +154,15 @@ async function callGeminiVision(params: {
     contents: [
       {
         role: "user",
-        parts: [
-          { text: params.prompt },
-          {
-            inline_data: {
-              mime_type: "image/png",
-              data: params.slidePngBase64,
-            },
-          },
-        ],
+        parts: params.parts,
       },
     ],
     generationConfig: {
-      temperature: 0.1,
+      temperature: 0.15,
       responseMimeType: "application/json",
+      ...(params.model.includes("2.5")
+        ? { thinkingConfig: { thinkingBudget: 0 } }
+        : {}),
     },
   };
 
@@ -104,14 +171,22 @@ async function callGeminiVision(params: {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
-    timeoutMs: 30_000,
+    timeoutMs: params.timeoutMs ?? 60_000,
     retries: 1,
   });
 
   if (!response.ok) {
+    const retryMatch = response.text.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i);
+    const retrySeconds = retryMatch ? Number.parseFloat(retryMatch[1]) : Number.NaN;
+    const retryAfterMs =
+      Number.isFinite(retrySeconds) && retrySeconds > 0
+        ? Math.min(25_000, Math.ceil(retrySeconds * 1000))
+        : undefined;
+
     return {
       ok: false,
       status: response.status,
+      retryAfterMs,
       error: `Gemini HTTP ${response.status}`,
     };
   }
@@ -137,30 +212,41 @@ async function callGeminiVision(params: {
 
 async function callOpenCodeVisionFallback(params: {
   apiKey: string;
-  slidePngBase64: string;
+  images: Array<{ label: string; base64: string }>;
   prompt: string;
-}): Promise<{ ok: true; text: string; model: string } | { ok: false; error: string }> {
+}): Promise<
+  { ok: true; text: string; model: string } | { ok: false; error: string }
+> {
   const baseUrl = (
     process.env.OPENCODE_BASE_URL ?? "https://api.opencode.ai/v1"
   ).replace(/\/+$/, "");
-  const model = (process.env.OPENCODE_OCR_MODEL ?? "deepseek-v4.1-flash").trim();
+  const model = (
+    process.env.OPENCODE_OCR_MODEL ?? "deepseek-v4.1-flash"
+  ).trim();
+
+  const content: Array<
+    | { type: "text"; text: string }
+    | { type: "image_url"; image_url: { url: string } }
+  > = [{ type: "text", text: params.prompt }];
+
+  for (const image of params.images) {
+    content.push({ type: "text", text: image.label });
+    content.push({
+      type: "image_url",
+      image_url: {
+        url: `data:image/png;base64,${image.base64}`,
+      },
+    });
+  }
 
   const payload = {
     model,
-    temperature: 0.1,
+    temperature: 0.15,
     response_format: { type: "json_object" },
     messages: [
       {
         role: "user",
-        content: [
-          { type: "text", text: params.prompt },
-          {
-            type: "image_url",
-            image_url: {
-              url: `data:image/png;base64,${params.slidePngBase64}`,
-            },
-          },
-        ],
+        content,
       },
     ],
   };
@@ -173,7 +259,7 @@ async function callOpenCodeVisionFallback(params: {
       Authorization: `Bearer ${params.apiKey}`,
     },
     body: JSON.stringify(payload),
-    timeoutMs: 30_000,
+    timeoutMs: 45_000,
     retries: 0,
   });
 
@@ -191,6 +277,86 @@ async function callOpenCodeVisionFallback(params: {
   }
 
   return { ok: true, text, model };
+}
+
+async function invokeVisionWithFailover(params: {
+  geminiParts: GeminiPart[];
+  openCodePrompt: string;
+  openCodeImages: Array<{ label: string; base64: string }>;
+  timeoutMs?: number;
+}): Promise<{ text: string; model: string; provider: string } | null> {
+  const geminiKey = (process.env.GEMINI_API_KEY ?? "").trim();
+  const openCodeKey = (process.env.OPENCODE_API_KEY ?? "").trim();
+  const candidateModels = getGeminiCandidateModels();
+
+  if (geminiKey && candidateModels.length > 0) {
+    // Up to 3 rounds with backoff if every model hits HTTP 429 / 503
+    for (let round = 0; round < 3; round++) {
+      let sawRateLimitOrBusy = false;
+      let suggestedDelayMs = 4_500 * (round + 1);
+
+      for (const candidateModel of candidateModels) {
+        try {
+          const result = await callGeminiVisionParts({
+            apiKey: geminiKey,
+            model: candidateModel,
+            parts: params.geminiParts,
+            timeoutMs: params.timeoutMs,
+          });
+
+          if (result.ok) {
+            return {
+              text: result.text,
+              model: candidateModel,
+              provider: "gemini",
+            };
+          }
+
+          if (result.status === 429 || result.status === 503) {
+            sawRateLimitOrBusy = true;
+            if (result.retryAfterMs) {
+              suggestedDelayMs = Math.max(suggestedDelayMs, result.retryAfterMs);
+            }
+            // Immediately try next Gemini model (separate free-tier RPM bucket)
+            continue;
+          }
+
+          if (result.status === 404 || result.status === 400) {
+            continue;
+          }
+        } catch {
+          sawRateLimitOrBusy = true;
+        }
+      }
+
+      if (!sawRateLimitOrBusy || round === 2) {
+        break;
+      }
+
+      await sleep(Math.min(18_000, suggestedDelayMs));
+    }
+  }
+
+  if (openCodeKey) {
+    try {
+      const fallback = await callOpenCodeVisionFallback({
+        apiKey: openCodeKey,
+        images: params.openCodeImages,
+        prompt: params.openCodePrompt,
+      });
+      if (fallback.ok) {
+        return {
+          text: fallback.text,
+          model: fallback.model,
+          provider: "opencode",
+        };
+      }
+    } catch {
+      // Fall through cleanly
+    }
+  }
+
+  return null;
 }
 
 async function recordOcrTelemetry(entry: {
@@ -225,9 +391,187 @@ async function recordOcrTelemetry(entry: {
 }
 
 /**
- * Vision OCR harness (`ocr_slide_v2`) with Zod boundary validation, 1x
- * remediation self-heal retry, Gemini -> OpenCode failover, and strict
- * single-page fault isolation.
+ * Multi-slide Vision OCR batch call (`ocr_slide_v3`):
+ * Processes up to 4 slides in ONE Gemini Vision request (4x fewer RPM calls,
+ * stays comfortably within free-tier rate limits, and preserves cross-slide context).
+ */
+export async function runSlideBatchVisionOcr(params: {
+  lectureId: string;
+  totalSlides: number;
+  slides: BatchOcrSlideInput[];
+}): Promise<BatchOcrSlideResult> {
+  const geminiKey = (process.env.GEMINI_API_KEY ?? "").trim();
+  const openCodeKey = (process.env.OPENCODE_API_KEY ?? "").trim();
+
+  if (params.slides.length === 0) {
+    return { ok: true, results: new Map() };
+  }
+
+  if (!geminiKey && !openCodeKey) {
+    return {
+      ok: false,
+      results: new Map(),
+      reason: "NO_OCR_PROVIDER_CONFIGURED",
+    };
+  }
+
+  const startedAt = Date.now();
+  const baseIntro = [
+    BATCH_OCR_SYSTEM_INSTRUCTIONS,
+    "",
+    `Total lecture slides: ${params.totalSlides}.`,
+    `Slides included in this batch: ${params.slides
+      .map((s) => s.slideNumber)
+      .join(", ")}.`,
+  ].join("\n");
+
+  const encodedSlides = params.slides.map((slide) => ({
+    slideNumber: slide.slideNumber,
+    localRawText: slide.localRawText,
+    base64: slide.slidePngBuffer.toString("base64"),
+  }));
+
+  function buildParts(introText: string): GeminiPart[] {
+    const parts: GeminiPart[] = [{ text: introText }];
+    for (const slide of encodedSlides) {
+      parts.push({
+        text: [
+          `=== SLIDE ${slide.slideNumber} of ${params.totalSlides} ===`,
+          `local_extracted_text_hint: ${slide.localRawText.slice(0, 1000) || "(none)"}`,
+        ].join("\n"),
+      });
+      parts.push({
+        inline_data: {
+          mime_type: "image/png",
+          data: slide.base64,
+        },
+      });
+    }
+    return parts;
+  }
+
+  let promptIntro = baseIntro;
+  let retries = 0;
+
+  for (let attempt = 0; attempt <= 1; attempt++) {
+    const providerReply = await invokeVisionWithFailover({
+      geminiParts: buildParts(promptIntro),
+      openCodePrompt: promptIntro,
+      openCodeImages: encodedSlides.map((s) => ({
+        label: `=== SLIDE ${s.slideNumber} ===\nlocal_hint: ${s.localRawText.slice(0, 800) || "(none)"}`,
+        base64: s.base64,
+      })),
+      timeoutMs: 75_000,
+    });
+
+    if (!providerReply) {
+      for (const slide of params.slides) {
+        await recordOcrTelemetry({
+          lectureId: params.lectureId,
+          slideNumber: slide.slideNumber,
+          model: "unknown",
+          provider: "unknown",
+          retries,
+          latencyMs: Date.now() - startedAt,
+          success: false,
+          errorCode: "PROVIDER_UNAVAILABLE",
+        });
+      }
+      return {
+        ok: false,
+        results: new Map(),
+        reason: "PROVIDER_UNAVAILABLE",
+      };
+    }
+
+    try {
+      const jsonPayload = extractJsonObject(providerReply.text);
+      const parsed = batchOcrOutputSchema.parse(jsonPayload);
+      const allowedSlideNumbers = new Set(
+        params.slides.map((s) => s.slideNumber)
+      );
+      const resultMap = new Map<number, OcrSlideOutput>();
+
+      for (const item of parsed.slides) {
+        if (!allowedSlideNumbers.has(item.slide_number)) continue;
+        resultMap.set(item.slide_number, {
+          raw_text: item.raw_text,
+          equations_latex: item.equations_latex,
+          tables_markdown: item.tables_markdown,
+          diagram_description: item.diagram_description,
+          slide_category: item.slide_category,
+          is_blank: item.is_blank,
+        });
+      }
+
+      if (resultMap.size === 0 && attempt === 0) {
+        retries++;
+        promptIntro = `${baseIntro}\n\nREMEDIATION REQUIRED: Your previous reply had an empty slides array. Return a valid JSON object {"slides": [...]} containing one entry for each requested slide_number: ${params.slides
+          .map((s) => s.slideNumber)
+          .join(", ")}.`;
+        continue;
+      }
+
+      const elapsedMs = Date.now() - startedAt;
+      for (const slide of params.slides) {
+        const hit = resultMap.has(slide.slideNumber);
+        await recordOcrTelemetry({
+          lectureId: params.lectureId,
+          slideNumber: slide.slideNumber,
+          model: providerReply.model,
+          provider: providerReply.provider,
+          retries,
+          latencyMs: elapsedMs,
+          success: hit,
+          errorCode: hit ? undefined : "BATCH_SLIDE_OMITTED",
+        });
+      }
+
+      return {
+        ok: resultMap.size > 0,
+        results: resultMap,
+        model: providerReply.model,
+        provider: providerReply.provider,
+      };
+    } catch (validationError) {
+      if (attempt === 0) {
+        retries++;
+        const hint =
+          validationError instanceof Error
+            ? validationError.message
+            : "Output did not match batch schema.";
+        promptIntro = `${baseIntro}\n\nREMEDIATION REQUIRED: Previous JSON failed validation (${hint}). Return ONLY valid JSON with {"slides": [{"slide_number", "raw_text", "equations_latex", "tables_markdown", "diagram_description", "slide_category", "is_blank"}]}.`;
+        continue;
+      }
+
+      for (const slide of params.slides) {
+        await recordOcrTelemetry({
+          lectureId: params.lectureId,
+          slideNumber: slide.slideNumber,
+          model: providerReply.model,
+          provider: providerReply.provider,
+          retries,
+          latencyMs: Date.now() - startedAt,
+          success: false,
+          errorCode: "SCHEMA_VALIDATION_FAILED",
+        });
+      }
+
+      return {
+        ok: false,
+        results: new Map(),
+        reason: "SCHEMA_VALIDATION_FAILED",
+      };
+    }
+  }
+
+  return { ok: false, results: new Map(), reason: "UNKNOWN_OCR_ERROR" };
+}
+
+/**
+ * Single-slide Vision OCR harness (`ocr_slide_v3`) with Zod validation, 1x
+ * remediation retry, Gemini model rotation + 429 backoff -> OpenCode failover,
+ * and strict single-page fault isolation.
  */
 export async function runSlideVisionOcr(params: {
   lectureId: string;
@@ -246,7 +590,7 @@ export async function runSlideVisionOcr(params: {
   const startedAt = Date.now();
   const slidePngBase64 = params.slidePngBuffer.toString("base64");
   const basePrompt = [
-    OCR_SYSTEM_INSTRUCTIONS,
+    SINGLE_OCR_SYSTEM_INSTRUCTIONS,
     "",
     `<slide_metadata>`,
     `slide_number: ${params.slideNumber} of ${params.totalSlides}`,
@@ -254,65 +598,33 @@ export async function runSlideVisionOcr(params: {
     `</slide_metadata>`,
   ].join("\n");
 
-  let activeModel = "unknown";
-  let activeProvider = "unknown";
+  let prompt = basePrompt;
   let retries = 0;
 
-  async function invokeProvider(promptText: string): Promise<string | null> {
-    if (geminiKey) {
-      for (const candidateModel of getGeminiCandidateModels()) {
-        try {
-          const result = await callGeminiVision({
-            apiKey: geminiKey,
-            model: candidateModel,
-            slidePngBase64,
-            prompt: promptText,
-          });
-          if (result.ok) {
-            activeModel = candidateModel;
-            activeProvider = "gemini";
-            return result.text;
-          }
-          // Try next Gemini model on 404/400 model mismatch; failover to OpenCode on 429/5xx
-          if (result.status === 404 || result.status === 400) {
-            continue;
-          }
-          break;
-        } catch {
-          break;
-        }
-      }
-    }
-
-    if (openCodeKey) {
-      try {
-        const fallback = await callOpenCodeVisionFallback({
-          apiKey: openCodeKey,
-          slidePngBase64,
-          prompt: promptText,
-        });
-        if (fallback.ok) {
-          activeModel = fallback.model;
-          activeProvider = "opencode";
-          return fallback.text;
-        }
-      } catch {
-        // Fall through to graceful local fallback
-      }
-    }
-
-    return null;
-  }
-
-  let prompt = basePrompt;
   for (let attempt = 0; attempt <= 1; attempt++) {
-    const rawResponse = await invokeProvider(prompt);
-    if (!rawResponse) {
+    const providerReply = await invokeVisionWithFailover({
+      geminiParts: [
+        { text: prompt },
+        {
+          inline_data: {
+            mime_type: "image/png",
+            data: slidePngBase64,
+          },
+        },
+      ],
+      openCodePrompt: prompt,
+      openCodeImages: [
+        { label: `Slide ${params.slideNumber}`, base64: slidePngBase64 },
+      ],
+      timeoutMs: 45_000,
+    });
+
+    if (!providerReply) {
       await recordOcrTelemetry({
         lectureId: params.lectureId,
         slideNumber: params.slideNumber,
-        model: activeModel,
-        provider: activeProvider,
+        model: "unknown",
+        provider: "unknown",
         retries,
         latencyMs: Date.now() - startedAt,
         success: false,
@@ -322,14 +634,14 @@ export async function runSlideVisionOcr(params: {
     }
 
     try {
-      const jsonPayload = extractJsonObject(rawResponse);
+      const jsonPayload = extractJsonObject(providerReply.text);
       const validated = ocrSlideOutputSchema.parse(jsonPayload);
 
       await recordOcrTelemetry({
         lectureId: params.lectureId,
         slideNumber: params.slideNumber,
-        model: activeModel,
-        provider: activeProvider,
+        model: providerReply.model,
+        provider: providerReply.provider,
         retries,
         latencyMs: Date.now() - startedAt,
         success: true,
@@ -338,8 +650,8 @@ export async function runSlideVisionOcr(params: {
       return {
         ok: true,
         data: validated,
-        model: activeModel,
-        provider: activeProvider,
+        model: providerReply.model,
+        provider: providerReply.provider,
       };
     } catch (validationError) {
       if (attempt === 0) {
@@ -355,8 +667,8 @@ export async function runSlideVisionOcr(params: {
       await recordOcrTelemetry({
         lectureId: params.lectureId,
         slideNumber: params.slideNumber,
-        model: activeModel,
-        provider: activeProvider,
+        model: providerReply.model,
+        provider: providerReply.provider,
         retries,
         latencyMs: Date.now() - startedAt,
         success: false,

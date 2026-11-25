@@ -3,7 +3,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { EyeOff, Sparkles } from "lucide-react";
 
-type MascotMood = "idle" | "booped" | "coffee" | "coffee-beans" | "cheering";
+export type MascotMood =
+  | "idle"
+  | "booped"
+  | "coffee"
+  | "coffee-beans"
+  | "cheering"
+  | "studying"
+  | "thinking";
 
 interface SpeechPrompt {
   id: string;
@@ -52,6 +59,9 @@ export function AlmyPixelSprite({
 }) {
   const isCheering = mood === "cheering";
   const isBooped = mood === "booped";
+  const isCoffee = mood === "coffee" || mood === "coffee-beans";
+  const isThinking = mood === "thinking";
+  const isStudying = mood === "studying";
 
   if (portraitOnly) {
     return (
@@ -83,12 +93,27 @@ export function AlmyPixelSprite({
         <rect x="10" y="7" width="2" height="1" fill="#FFFDF8" />
         <rect x="5" y="7" width="1" height="1" fill="#18181B" />
         <rect x="11" y="7" width="1" height="1" fill="#18181B" />
-        {/* Friendly smile */}
-        <rect x="6" y="10" width="4" height="1" fill="#18181B" />
+        {/* Rosy cheeks on booped/cheering */}
+        {isBooped || isCheering ? (
+          <>
+            <rect x="3" y="9" width="2" height="1" fill="#F09AA0" />
+            <rect x="11" y="9" width="2" height="1" fill="#F09AA0" />
+          </>
+        ) : null}
+        {/* Friendly smile or open cheer */}
+        {isCheering ? (
+          <rect x="6" y="9" width="4" height="2" fill="#E86F51" />
+        ) : (
+          <rect x="6" y="10" width="4" height="1" fill="#18181B" />
+        )}
         {/* Hoodie drawstrings & coral accent */}
         <rect x="5" y="13" width="1" height="2" fill="#FAF6EE" />
         <rect x="10" y="13" width="1" height="2" fill="#FAF6EE" />
         <rect x="13" y="10" width="2" height="2" fill="#E86F51" />
+        {/* Sparkle pixel when cheering or thinking */}
+        {isCheering || isThinking ? (
+          <rect x="13" y="1" width="2" height="2" fill="#F4D37B" />
+        ) : null}
       </svg>
     );
   }
@@ -104,6 +129,16 @@ export function AlmyPixelSprite({
     >
       {/* Ground shadow */}
       <rect x="5" y="22" width="14" height="2" fill="#18181B" opacity="0.22" />
+
+      {/* Thinking lightbulb / sparkle pixels above hood */}
+      {isThinking ? (
+        <>
+          <rect x="19" y="1" width="3" height="2" fill="#F4D37B" />
+          <rect x="20" y="3" width="1" height="1" fill="#E86F51" />
+          <rect x="18" y="1" width="1" height="1" fill="#18181B" />
+          <rect x="22" y="1" width="1" height="1" fill="#18181B" />
+        </>
+      ) : null}
 
       {/* Head & hoodie hood */}
       <rect x="6" y="2" width="12" height="1" fill="#18181B" />
@@ -126,9 +161,9 @@ export function AlmyPixelSprite({
       {/* Lenses */}
       <rect x="7" y="8" width="3" height="1" fill="#FFFDF8" />
       <rect x="14" y="8" width="3" height="1" fill="#FFFDF8" />
-      {/* Pupils */}
-      <rect x="8" y="8" width="1" height="1" fill="#18181B" />
-      <rect x="15" y="8" width="1" height="1" fill="#18181B" />
+      {/* Pupils (look slightly down when studying, glint when thinking) */}
+      <rect x={isStudying ? 9 : 8} y="8" width="1" height="1" fill="#18181B" />
+      <rect x={isStudying ? 16 : 15} y="8" width="1" height="1" fill="#18181B" />
 
       {/* Cheeks when booped or cheering */}
       {isBooped || isCheering ? (
@@ -141,6 +176,8 @@ export function AlmyPixelSprite({
       {/* Mouth */}
       {isCheering ? (
         <rect x="10" y="10" width="4" height="2" fill="#E86F51" />
+      ) : isThinking ? (
+        <rect x="11" y="11" width="2" height="1" fill="#18181B" />
       ) : (
         <rect x="10" y="11" width="4" height="1" fill="#18181B" />
       )}
@@ -155,11 +192,29 @@ export function AlmyPixelSprite({
       <rect x="14" y="14" width="1" height="3" fill="#FAF6EE" />
       <rect x="8" y="16" width="8" height="2" fill="#323238" />
 
-      {/* Left arm (raised if cheering) */}
+      {/* Left arm (raised if cheering, holding coffee mug if coffee, holding mini notebook if studying) */}
       {isCheering ? (
         <>
           <rect x="2" y="10" width="2" height="5" fill="#232326" />
           <rect x="2" y="9" width="2" height="1" fill="#F6D4B1" />
+        </>
+      ) : isCoffee ? (
+        <>
+          <rect x="2" y="14" width="3" height="3" fill="#232326" />
+          {/* Pixel Coffee Mug + Steam */}
+          <rect x="1" y="12" width="1" height="1" fill="#E09A52" />
+          <rect x="3" y="11" width="1" height="1" fill="#E09A52" />
+          <rect x="0" y="14" width="4" height="4" fill="#FFFDF8" />
+          <rect x="0" y="14" width="4" height="1" fill="#18181B" />
+          <rect x="1" y="15" width="2" height="2" fill="#E86F51" />
+        </>
+      ) : isStudying ? (
+        <>
+          <rect x="2" y="14" width="3" height="4" fill="#232326" />
+          {/* Tiny Open Notebook */}
+          <rect x="1" y="15" width="4" height="3" fill="#FAF6EE" />
+          <rect x="1" y="15" width="4" height="1" fill="#B8E0A8" />
+          <rect x="2" y="17" width="2" height="1" fill="#18181B" />
         </>
       ) : (
         <>

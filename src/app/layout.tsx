@@ -7,6 +7,7 @@ import {
 import type { ReactNode } from "react";
 import { AuthProvider } from "@/components/auth/AuthProvider";
 import { AlmyMascot } from "@/components/mascot/AlmyMascot";
+import "katex/dist/katex.min.css";
 import "./globals.css";
 
 const spaceGrotesk = Space_Grotesk({

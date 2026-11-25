@@ -12,10 +12,22 @@ import {
   FileText,
   Layers,
   Loader2,
+  RefreshCw,
   RotateCcw,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { BrandHeader } from "@/components/auth/BrandHeader";
+import { AlmyPixelSprite } from "@/components/mascot/AlmyMascot";
+import {
+  AlmyInteractiveStage,
+  AlmyLectureCompanion,
+  AlmySlideNoteBadge,
+} from "@/components/mascot/InteractiveAlmyCompanion";
+import {
+  MarkdownTableBlock,
+  MathBlock,
+  RichMathText,
+} from "@/components/math/MathRenderer";
 import {
   fetchLectureDetail,
   LectureApiError,
@@ -117,7 +129,7 @@ export default function LectureWorkspacePage() {
       setError(
         err instanceof LectureApiError
           ? err.message
-          : "Unable to retry right now."
+          : "Unable to re-scan right now."
       );
     } finally {
       setRetrying(false);
@@ -129,6 +141,17 @@ export default function LectureWorkspacePage() {
     if (filter === "all") return slides;
     return slides.filter((slide) => slide.slideCategory === filter);
   }, [detail, filter]);
+
+  const lectureStats = useMemo(() => {
+    const slides = detail?.slides ?? [];
+    return {
+      studySlides: slides.filter((s) => s.slideCategory === "study_content")
+        .length,
+      equations: slides.reduce((sum, s) => sum + s.equationsLatex.length, 0),
+      visuals: slides.filter((s) => Boolean(s.diagramDescription.trim()))
+        .length,
+    };
+  }, [detail]);
 
   const nextQueueLectureId = queueIds[0];
   const remainingQueue = queueIds.slice(1);
@@ -165,12 +188,18 @@ export default function LectureWorkspacePage() {
         {loading ? (
           <div className="panel-calm mt-6 p-8">
             <div className="flex items-center gap-3 font-mono text-sm text-[#57534E]">
+              <div className="animate-almy-bob flex h-10 w-10 items-center justify-center rounded-lg border-[1.5px] border-[#18181B] bg-[#F4D37B]">
+                <AlmyPixelSprite size={28} mood="studying" />
+              </div>
               <Loader2 className="h-4 w-4 animate-spin text-[#E86F51]" />
               <span>Loading lecture...</span>
             </div>
           </div>
         ) : error || !detail ? (
           <div className="panel-calm mt-6 p-8 text-center">
+            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-xl border-2 border-[#18181B] bg-[#F4D37B]">
+              <AlmyPixelSprite size={40} mood="thinking" />
+            </div>
             <p className="text-sm font-semibold text-[#B91C1C]">
               {error ?? "Lecture not found."}
             </p>
@@ -237,6 +266,22 @@ export default function LectureWorkspacePage() {
                     </a>
                   ) : null}
 
+                  {detail.lecture.processingStatus === "ready" &&
+                  detail.lecture.uploadStatus === "uploaded" ? (
+                    <button
+                      type="button"
+                      disabled={retrying}
+                      onClick={() => void handleRetry()}
+                      title="Re-scan slides for updated visual notes and formulas"
+                      className="btn-tactile rounded-lg bg-[#FAF6EE] px-3.5 py-2 text-xs font-bold text-[#18181B]"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${retrying ? "animate-spin" : ""}`}
+                      />
+                      <span>{retrying ? "Scanning..." : "Re-scan Slides"}</span>
+                    </button>
+                  ) : null}
+
                   {detail.lecture.processingStatus === "failed" ? (
                     <button
                       type="button"
@@ -256,6 +301,20 @@ export default function LectureWorkspacePage() {
                   {detail.lecture.errorMessage}
                 </div>
               ) : null}
+
+              {/* Interactive 3almny Study Companion */}
+              <AlmyLectureCompanion
+                status={
+                  isPreparing
+                    ? "preparing"
+                    : detail.lecture.processingStatus === "failed"
+                      ? "failed"
+                      : "ready"
+                }
+                studySlideCount={lectureStats.studySlides}
+                equationCount={lectureStats.equations}
+                visualCount={lectureStats.visuals}
+              />
             </section>
 
             {/* Studio Tabs Bar */}
@@ -283,17 +342,15 @@ export default function LectureWorkspacePage() {
             </nav>
 
             {activeTab !== "slides" ? (
-              <section className="panel-calm mt-5 p-8 text-center">
-                <span className="rounded-full border-[1.5px] border-[#18181B] bg-[#DDD6FE] px-3 py-1 font-mono text-[11px] font-bold text-[#18181B]">
-                  COMING SOON
-                </span>
-                <h2 className="font-display mt-4 text-xl font-bold text-[#18181B]">
-                  {STUDIO_TABS.find((t) => t.id === activeTab)?.label}
-                </h2>
-                <p className="mx-auto mt-2 max-w-md text-sm text-[#57534E]">
-                  Your {detail.slides.length} slides are ready and saved. This
-                  study mode is up next.
-                </p>
+              <section className="panel-calm mt-5 p-8">
+                <AlmyInteractiveStage
+                  badge="COMING SOON"
+                  title={
+                    STUDIO_TABS.find((t) => t.id === activeTab)?.label ??
+                    "Study Tool"
+                  }
+                  description={`Your ${detail.slides.length} slides are ready and saved. This study mode is up next.`}
+                />
               </section>
             ) : (
               <section className="mt-5">
@@ -335,10 +392,18 @@ export default function LectureWorkspacePage() {
                 </div>
 
                 {filteredSlides.length === 0 ? (
-                  <div className="panel-calm mt-4 p-8 text-center font-mono text-xs text-[#57534E]">
-                    {isPreparing
-                      ? "Preparing your slides..."
-                      : "No slides in this section."}
+                  <div className="panel-calm mt-4 p-8 text-center">
+                    <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl border-[1.5px] border-[#18181B] bg-[#F4D37B]">
+                      <AlmyPixelSprite
+                        size={34}
+                        mood={isPreparing ? "studying" : "idle"}
+                      />
+                    </div>
+                    <p className="font-mono text-xs text-[#57534E]">
+                      {isPreparing
+                        ? "3almny is reading your slides, diagrams, and equations..."
+                        : "No slides in this section."}
+                    </p>
                   </div>
                 ) : (
                   <div className="mt-4 space-y-4">
@@ -358,7 +423,10 @@ export default function LectureWorkspacePage() {
 
 function SlideInspectorCard({ slide }: { slide: SlideDetail }) {
   return (
-    <article className="panel-calm overflow-hidden p-4 sm:p-5">
+    <article
+      data-testid={`slide-card-${slide.slideNumber}`}
+      className="panel-calm overflow-hidden p-4 sm:p-5"
+    >
       <div className="grid items-start gap-5 lg:grid-cols-[300px_1fr]">
         <div className="flex items-center justify-center overflow-hidden rounded-lg border-[1.5px] border-[#18181B] bg-[#FAF6EE]">
           {slide.imageUrl ? (
@@ -394,9 +462,9 @@ function SlideInspectorCard({ slide }: { slide: SlideDetail }) {
           </div>
 
           {slide.rawText ? (
-            <pre className="mt-3 max-h-56 overflow-y-auto rounded-lg border border-[#E8E0D0] bg-[#FAF6EE] p-3 font-sans text-xs leading-relaxed whitespace-pre-wrap text-[#18181B]">
-              {slide.rawText}
-            </pre>
+            <div className="mt-3 max-h-60 overflow-y-auto rounded-lg border border-[#E8E0D0] bg-[#FAF6EE] p-3">
+              <RichMathText text={slide.rawText} />
+            </div>
           ) : (
             <p className="mt-3 font-mono text-xs text-[#57534E]">
               {slide.isBlank ? "Blank slide." : "No text found on this slide."}
@@ -404,26 +472,35 @@ function SlideInspectorCard({ slide }: { slide: SlideDetail }) {
           )}
 
           {slide.diagramDescription ? (
-            <div className="mt-3 rounded-lg border-[1.5px] border-[#18181B] bg-[#DDD6FE]/40 p-3">
-              <div className="font-mono text-[10px] font-bold tracking-wider text-[#18181B] uppercase">
-                Diagram Notes
+            <div className="mt-3 rounded-lg border-[1.5px] border-[#18181B] bg-[#DDD6FE]/35 p-3.5">
+              <AlmySlideNoteBadge />
+              <div className="mt-2">
+                <RichMathText text={slide.diagramDescription} />
               </div>
-              <p className="mt-1 text-xs leading-relaxed text-[#18181B]">
-                {slide.diagramDescription}
-              </p>
             </div>
           ) : null}
 
           {slide.equationsLatex.length > 0 ? (
-            <div className="mt-3 rounded-lg border border-[#D8CFC0] bg-[#FFFDF8] p-3">
+            <div className="mt-3 rounded-lg border-[1.5px] border-[#18181B]/20 bg-[#FFFDF8] p-3">
               <div className="font-mono text-[10px] font-bold tracking-wider text-[#57534E] uppercase">
                 Equations
               </div>
-              <ul className="mt-1.5 space-y-1 font-mono text-xs text-[#18181B]">
+              <div className="mt-2 space-y-2">
                 {slide.equationsLatex.map((eq, idx) => (
-                  <li key={idx}>{eq}</li>
+                  <MathBlock key={idx} latex={eq} />
                 ))}
-              </ul>
+              </div>
+            </div>
+          ) : null}
+
+          {slide.tablesMarkdown.length > 0 ? (
+            <div className="mt-3 space-y-2">
+              <div className="font-mono text-[10px] font-bold tracking-wider text-[#57534E] uppercase">
+                Tables
+              </div>
+              {slide.tablesMarkdown.map((table, idx) => (
+                <MarkdownTableBlock key={idx} markdown={table} />
+              ))}
             </div>
           ) : null}
         </div>

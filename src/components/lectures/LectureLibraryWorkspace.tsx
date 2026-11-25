@@ -6,7 +6,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   ArrowRight,
-  BookOpen,
   CheckCircle2,
   CheckSquare,
   FileText,
@@ -18,6 +17,8 @@ import {
 } from "lucide-react";
 import { BrandHeader } from "@/components/auth/BrandHeader";
 import { LectureUploadZone } from "@/components/lectures/LectureUploadZone";
+import { AlmyPixelSprite } from "@/components/mascot/AlmyMascot";
+import { AlmyInteractiveStage } from "@/components/mascot/InteractiveAlmyCompanion";
 import {
   deleteLecture,
   fetchLectures,
@@ -295,19 +296,12 @@ export function LectureLibraryWorkspace() {
             ) : lectures.length === 0 ? (
               <div
                 data-testid="library-empty-state"
-                className="panel-calm p-8 text-center"
+                className="panel-calm p-8"
               >
-                <div className="mx-auto max-w-lg">
-                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border-2 border-[#18181B] bg-[#FAF6EE]">
-                    <BookOpen className="h-5 w-5 text-[#E86F51]" />
-                  </div>
-                  <h3 className="font-display mt-4 text-xl font-bold text-[#18181B]">
-                    No lectures yet
-                  </h3>
-                  <p className="mt-1.5 text-xs leading-relaxed text-[#57534E] sm:text-sm">
-                    Upload your first PDF above to unlock all 5 study tools for
-                    each lecture:
-                  </p>
+                <AlmyInteractiveStage
+                  title="No lectures yet"
+                  description="Upload your first PDF above to unlock all 5 study tools for each lecture:"
+                >
                   <div className="mt-4 flex flex-wrap justify-center gap-2">
                     {STUDIO_TABS.map((tab) => (
                       <span
@@ -318,7 +312,7 @@ export function LectureLibraryWorkspace() {
                       </span>
                     ))}
                   </div>
-                </div>
+                </AlmyInteractiveStage>
               </div>
             ) : (
               <div
@@ -455,8 +449,11 @@ function LectureCard({
                 style={{ width: `${Math.max(10, progressPercent)}%` }}
               />
             </div>
-            <p className="mt-1 font-mono text-[10px] text-[#57534E]">
-              Preparing your slides...
+            <p className="mt-1.5 flex items-center gap-1.5 font-mono text-[10px] text-[#57534E]">
+              <span className="animate-almy-bob inline-flex">
+                <AlmyPixelSprite size={16} mood="studying" portraitOnly />
+              </span>
+              <span>3almny is reading your slides...</span>
             </p>
           </div>
         ) : null}

@@ -5,11 +5,14 @@ import {
   CheckCircle2,
   CloudUpload,
   FileText,
-  FileUp,
   Loader2,
   RotateCcw,
   X,
 } from "lucide-react";
+import {
+  AlmyPixelSprite,
+  type MascotMood,
+} from "@/components/mascot/AlmyMascot";
 import {
   LectureApiError,
   uploadLecturePdf,
@@ -39,6 +42,19 @@ export function LectureUploadZone({
   const [isDragging, setIsDragging] = useState(false);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [queue, setQueue] = useState<UploadQueueItem[]>([]);
+  const [buddyBoops, setBuddyBoops] = useState(0);
+  const [buddyHopping, setBuddyHopping] = useState(false);
+
+  const isUploading = queue.some((item) => item.stage === "uploading");
+  const buddyMood: MascotMood = isDragging
+    ? "cheering"
+    : isUploading
+      ? "studying"
+      : buddyBoops % 3 === 1
+        ? "booped"
+        : buddyBoops % 3 === 2
+          ? "coffee"
+          : "idle";
 
   async function startUpload(item: UploadQueueItem) {
     setQueue((prev) =>
@@ -176,13 +192,21 @@ export function LectureUploadZone({
 
       <div className="flex flex-col items-center justify-between gap-5 sm:flex-row sm:text-left">
         <div className="flex flex-col items-center gap-4 sm:flex-row">
-          <div
-            className={`pill-tactile flex h-14 w-14 shrink-0 items-center justify-center rounded-xl transition-transform ${
+          <button
+            type="button"
+            onClick={() => {
+              setBuddyBoops((prev) => prev + 1);
+              setBuddyHopping(true);
+              window.setTimeout(() => setBuddyHopping(false), 380);
+            }}
+            aria-label="Boop 3almny upload buddy"
+            title="Drop a PDF or tap 3almny!"
+            className={`pill-tactile flex h-14 w-14 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-transform hover:-translate-y-0.5 ${
               isDragging ? "scale-105 bg-[#B8E0A8]" : "bg-[#F4D37B]"
-            }`}
+            } ${buddyHopping ? "animate-pixel-hop" : ""}`}
           >
-            <FileUp className="h-6 w-6 text-[#18181B]" />
-          </div>
+            <AlmyPixelSprite size={42} mood={buddyMood} />
+          </button>
 
           <div className="text-center sm:text-left">
             <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
@@ -194,8 +218,9 @@ export function LectureUploadZone({
               </span>
             </div>
             <p className="mt-1 text-xs leading-relaxed text-[#57534E] sm:text-sm">
-              Drag and drop your lecture slides here, or choose files from your
-              device.
+              {isDragging
+                ? "Drop it right here — 3almny is ready!"
+                : "Drag and drop your lecture slides here, or choose files from your device."}
             </p>
           </div>
         </div>

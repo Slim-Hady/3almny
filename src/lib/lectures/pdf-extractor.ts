@@ -292,7 +292,9 @@ export async function extractPdfPagesLocally(
       );
     }
 
-    const rawPages: RawPageInspection[] = [];
+    const rawPages: Array<
+      RawPageInspection & { vectorDrawOps: number }
+    > = [];
     const imageFrequency = new Map<string, number>();
 
     for (let pageNumber = 1; pageNumber <= totalSlides; pageNumber++) {
@@ -306,6 +308,7 @@ export async function extractPdfPagesLocally(
         const opList = await page.getOperatorList();
         const pageImageKeys = new Set<string>();
         let hasInlineOrMaskVisual = false;
+        let vectorDrawOps = 0;
 
         for (let i = 0; i < opList.fnArray.length; i++) {
           const fnId = opList.fnArray[i];
@@ -333,6 +336,15 @@ export async function extractPdfPagesLocally(
             fnId === pdfjs.OPS.paintInlineImageXObjectGroup
           ) {
             hasInlineOrMaskVisual = true;
+          } else if (
+            fnId === pdfjs.OPS.stroke ||
+            fnId === pdfjs.OPS.closeStroke ||
+            fnId === pdfjs.OPS.fill ||
+            fnId === pdfjs.OPS.eoFill ||
+            fnId === pdfjs.OPS.fillStroke ||
+            fnId === pdfjs.OPS.eoFillStroke
+          ) {
+            vectorDrawOps++;
           }
         }
 
@@ -348,6 +360,7 @@ export async function extractPdfPagesLocally(
           rawText,
           imageFingerprints: Array.from(pageImageKeys),
           hasInlineOrMaskVisual,
+          vectorDrawOps,
         });
       } finally {
         page.cleanup();
@@ -365,6 +378,8 @@ export async function extractPdfPagesLocally(
       }
     }
 
+    const MATH_HINT_REGEX = /[Σ∑∫∂∇∈∀∃≤≥≠≈→←↔∞γπαβλθμσΔ]|(?:\b[A-Za-z]_[A-Za-z0-9]+)/;
+
     const slides: LocalExtractedSlide[] = [];
     for (let index = 0; index < rawPages.length; index++) {
       const page = rawPages[index];
@@ -373,8 +388,12 @@ export async function extractPdfPagesLocally(
       const meaningfulImages = page.imageFingerprints.filter(
         (key) => !repeatedLogoKeys.has(key)
       );
+      const hasVectorDiagram = page.vectorDrawOps >= 18;
       const hasEmbeddedVisual =
-        meaningfulImages.length > 0 || page.hasInlineOrMaskVisual;
+        meaningfulImages.length > 0 ||
+        page.hasInlineOrMaskVisual ||
+        hasVectorDiagram;
+      const hasMathSymbols = MATH_HINT_REGEX.test(page.rawText);
       const isBlank = page.rawText.length === 0 && !hasEmbeddedVisual;
       const isIncrementalReveal = prevPage
         ? detectIncrementalReveal(prevPage.rawText, page.rawText)
@@ -387,9 +406,10 @@ export async function extractPdfPagesLocally(
         hasEmbeddedVisual,
       });
 
-      // 2-signal OCR trigger: scanned/sparse text OR meaningful embedded visual
+      // Trigger Vision extraction on sparse/title-only slides, raster/vector visuals, or math slides
       const needsVisionOcr =
-        !isBlank && (page.rawText.length < 30 || hasEmbeddedVisual);
+        !isBlank &&
+        (page.rawText.length < 80 || hasEmbeddedVisual || hasMathSymbols);
 
       slides.push({
         slideNumber: page.slideNumber,

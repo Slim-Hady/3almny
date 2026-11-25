@@ -191,10 +191,44 @@ pre,
   animation: cube-drop 260ms cubic-bezier(0.2, 0.9, 0.25, 1.1) forwards;
 }
 
+@keyframes pixel-hop {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  40% {
+    transform: translateY(-5px) scale(1.04);
+  }
+  70% {
+    transform: translateY(1px) scale(0.98);
+  }
+}
+
+.animate-pixel-hop {
+  animation: pixel-hop 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Crisp KaTeX Equation Styling inside Warm Paper Cards */
+.katex-card .katex-display {
+  margin: 0.15rem 0;
+  text-align: left;
+}
+
+.katex-card .katex {
+  font-size: 1.05rem;
+  color: #18181B;
+}
+
+.katex-inline .katex {
+  font-size: 1em;
+  color: #18181B;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-almy-bob,
   .animate-bubble-pop,
-  .animate-cube-drop {
+  .animate-cube-drop,
+  .animate-pixel-hop {
     animation: none;
   }
 
