@@ -10,6 +10,7 @@ import {
 } from "@/lib/auth/jwt";
 import { googleUserInfoSchema } from "@/lib/auth/validation";
 import { prisma } from "@/lib/db";
+import { RedirectError, withErrorHandler } from "@/lib/errors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,6 +18,18 @@ export const dynamic = "force-dynamic";
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 const GOOGLE_USERINFO_ENDPOINT =
   "https://www.googleapis.com/oauth2/v3/userinfo";
+
+function oauthFailureRedirect(
+  location: string,
+  logReason?: string,
+  logDetail?: unknown
+): never {
+  throw new RedirectError(location, {
+    clearOAuthState: true,
+    logReason,
+    logDetail,
+  });
+}
 
 function redirectAndClearOAuthState(location: string): NextResponse {
   const response = new NextResponse(null, {
@@ -75,38 +88,49 @@ function summarizeGoogleErrorBody(rawText: string): string {
   }
 }
 
-export async function GET(request: NextRequest) {
-  const oauthConfig = getGoogleOAuthConfig();
-  if (!oauthConfig) {
-    return redirectAndClearOAuthState("/login?error=oauth_not_configured");
-  }
+export const GET = withErrorHandler(
+  async (request: NextRequest) => {
+    const oauthConfig = getGoogleOAuthConfig();
+    if (!oauthConfig) {
+      oauthFailureRedirect("/login?error=oauth_not_configured");
+    }
 
-  const searchParams = request.nextUrl.searchParams;
-  const oauthError = searchParams.get("error");
-  const code = searchParams.get("code");
-  const state = searchParams.get("state");
-  const storedState = request.cookies.get(OAUTH_STATE_COOKIE_NAME)?.value;
+    const searchParams = request.nextUrl.searchParams;
+    const oauthError = searchParams.get("error");
+    const code = searchParams.get("code");
+    const state = searchParams.get("state");
+    const storedState = request.cookies.get(OAUTH_STATE_COOKIE_NAME)?.value;
 
-  if (oauthError) {
-    console.error("[auth/google/callback] Google returned OAuth error:", oauthError);
-    const errorQuery =
-      oauthError === "access_denied" ? "oauth_cancelled" : "oauth_failed";
-    return redirectAndClearOAuthState(`/login?error=${errorQuery}`);
-  }
+    if (oauthError) {
+      const errorQuery =
+        oauthError === "access_denied" ? "oauth_cancelled" : "oauth_failed";
+      oauthFailureRedirect(
+        `/login?error=${errorQuery}`,
+        "Google returned OAuth error:",
+        oauthError
+      );
+    }
 
-  if (!code || !state || !storedState || !timingSafeStringEqual(state, storedState)) {
-    console.error("[auth/google/callback] Invalid callback parameters:", {
-      hasCode: Boolean(code),
-      hasState: Boolean(state),
-      hasStoredStateCookie: Boolean(storedState),
-      stateMatches:
-        Boolean(state && storedState) &&
-        timingSafeStringEqual(state!, storedState!),
-    });
-    return redirectAndClearOAuthState("/login?error=oauth_failed");
-  }
+    if (
+      !code ||
+      !state ||
+      !storedState ||
+      !timingSafeStringEqual(state, storedState)
+    ) {
+      oauthFailureRedirect(
+        "/login?error=oauth_failed",
+        "Invalid callback parameters:",
+        {
+          hasCode: Boolean(code),
+          hasState: Boolean(state),
+          hasStoredStateCookie: Boolean(storedState),
+          stateMatches:
+            Boolean(state && storedState) &&
+            timingSafeStringEqual(state!, storedState!),
+        }
+      );
+    }
 
-  try {
     const redirectUri = `${getAppOrigin(request)}/api/auth/google/callback`;
 
     const tokenBody = new URLSearchParams({
@@ -127,11 +151,11 @@ export async function GET(request: NextRequest) {
     });
 
     if (!tokenResponse.ok) {
-      console.error(
-        `[auth/google/callback] Token exchange failed (${tokenResponse.status}):`,
+      oauthFailureRedirect(
+        "/login?error=oauth_failed",
+        `Token exchange failed (${tokenResponse.status}):`,
         summarizeGoogleErrorBody(tokenResponse.text)
       );
-      return redirectAndClearOAuthState("/login?error=oauth_failed");
     }
 
     const tokenJson: unknown = tokenResponse.json();
@@ -144,8 +168,10 @@ export async function GET(request: NextRequest) {
         : null;
 
     if (!accessToken) {
-      console.error("[auth/google/callback] Token response missing access_token");
-      return redirectAndClearOAuthState("/login?error=oauth_failed");
+      oauthFailureRedirect(
+        "/login?error=oauth_failed",
+        "Token response missing access_token"
+      );
     }
 
     const userInfoResponse = await googleHttpsRequest({
@@ -157,21 +183,21 @@ export async function GET(request: NextRequest) {
     });
 
     if (!userInfoResponse.ok) {
-      console.error(
-        `[auth/google/callback] Userinfo request failed (${userInfoResponse.status}):`,
+      oauthFailureRedirect(
+        "/login?error=oauth_failed",
+        `Userinfo request failed (${userInfoResponse.status}):`,
         summarizeGoogleErrorBody(userInfoResponse.text)
       );
-      return redirectAndClearOAuthState("/login?error=oauth_failed");
     }
 
     const rawProfile: unknown = userInfoResponse.json();
     const parsedProfile = googleUserInfoSchema.safeParse(rawProfile);
     if (!parsedProfile.success) {
-      console.error(
-        "[auth/google/callback] Google profile validation failed:",
+      oauthFailureRedirect(
+        "/login?error=oauth_failed",
+        "Google profile validation failed:",
         parsedProfile.error.issues
       );
-      return redirectAndClearOAuthState("/login?error=oauth_failed");
     }
 
     const profile = parsedProfile.data;
@@ -255,8 +281,10 @@ export async function GET(request: NextRequest) {
     const response = redirectAndClearOAuthState("/library");
     setSessionCookie(response, token);
     return response;
-  } catch (error) {
-    console.error("[auth/google/callback] OAuth callback failed:", error);
-    return redirectAndClearOAuthState("/login?error=oauth_failed");
+  },
+  {
+    route: "auth/google/callback",
+    onUnexpectedError: () =>
+      redirectAndClearOAuthState("/login?error=oauth_failed"),
   }
-}
+);

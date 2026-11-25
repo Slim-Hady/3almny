@@ -1,38 +1,22 @@
 import { setSessionCookie, signSessionToken } from "@/lib/auth/jwt";
 import { verifyDummyPassword, verifyPassword } from "@/lib/auth/password";
-import {
-  formatZodFieldErrors,
-  jsonError,
-  jsonOk,
-  parseJsonBody,
-  serializeUser,
-} from "@/lib/auth/responses";
+import { jsonOk, serializeUser } from "@/lib/auth/responses";
 import type { AuthUserResponse } from "@/lib/auth/types";
 import { loginSchema } from "@/lib/auth/validation";
 import { prisma } from "@/lib/db";
+import {
+  UnauthorizedError,
+  parseValidatedBody,
+  withErrorHandler,
+} from "@/lib/errors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(request: Request) {
-  const bodyResult = await parseJsonBody(request);
-  if (!bodyResult.ok) {
-    return jsonError("VALIDATION_ERROR", "Invalid JSON request body.", 400);
-  }
+export const POST = withErrorHandler(
+  async (request: Request) => {
+    const { email, password } = await parseValidatedBody(request, loginSchema);
 
-  const parsed = loginSchema.safeParse(bodyResult.data);
-  if (!parsed.success) {
-    return jsonError(
-      "VALIDATION_ERROR",
-      "Please fix the highlighted fields.",
-      400,
-      formatZodFieldErrors(parsed.error)
-    );
-  }
-
-  const { email, password } = parsed.data;
-
-  try {
     const user = await prisma.user.findUnique({
       where: { email },
       select: {
@@ -48,12 +32,16 @@ export async function POST(request: Request) {
 
     if (!user || !user.passwordHash) {
       await verifyDummyPassword(password);
-      return jsonError("INVALID_CREDENTIALS", "Invalid email or password.", 401);
+      throw new UnauthorizedError("Invalid email or password.", {
+        code: "INVALID_CREDENTIALS",
+      });
     }
 
     const isPasswordValid = await verifyPassword(password, user.passwordHash);
     if (!isPasswordValid) {
-      return jsonError("INVALID_CREDENTIALS", "Invalid email or password.", 401);
+      throw new UnauthorizedError("Invalid email or password.", {
+        code: "INVALID_CREDENTIALS",
+      });
     }
 
     const token = await signSessionToken({
@@ -68,12 +56,10 @@ export async function POST(request: Request) {
     );
     setSessionCookie(response, token);
     return response;
-  } catch (error) {
-    console.error("[auth/login] Failed to authenticate user:", error);
-    return jsonError(
-      "INTERNAL_ERROR",
+  },
+  {
+    route: "auth/login",
+    fallbackMessage:
       "Something went wrong while signing in. Please try again.",
-      500
-    );
   }
-}
+);

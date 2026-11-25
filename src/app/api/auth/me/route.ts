@@ -1,36 +1,31 @@
 import type { NextRequest } from "next/server";
-import {
-  SESSION_COOKIE_NAME,
-  clearSessionCookie,
-  verifySessionToken,
-} from "@/lib/auth/jwt";
-import { jsonError, jsonOk, serializeUser } from "@/lib/auth/responses";
+import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth/jwt";
+import { jsonOk, serializeUser } from "@/lib/auth/responses";
 import type { AuthUserResponse } from "@/lib/auth/types";
 import { prisma } from "@/lib/db";
+import { UnauthorizedError, withErrorHandler } from "@/lib/errors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
-  const hasCookie = request.cookies.has(SESSION_COOKIE_NAME);
-  const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
+export const GET = withErrorHandler(
+  async (request: NextRequest) => {
+    const hasCookie = request.cookies.has(SESSION_COOKIE_NAME);
+    const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
 
-  if (!token) {
-    const response = jsonError("UNAUTHORIZED", "Please sign in to continue.", 401);
-    if (hasCookie) {
-      clearSessionCookie(response);
+    if (!token) {
+      throw new UnauthorizedError("Please sign in to continue.", {
+        clearSession: hasCookie,
+      });
     }
-    return response;
-  }
 
-  const payload = await verifySessionToken(token);
-  if (!payload) {
-    const response = jsonError("UNAUTHORIZED", "Please sign in to continue.", 401);
-    clearSessionCookie(response);
-    return response;
-  }
+    const payload = await verifySessionToken(token);
+    if (!payload) {
+      throw new UnauthorizedError("Please sign in to continue.", {
+        clearSession: true,
+      });
+    }
 
-  try {
     const user = await prisma.user.findUnique({
       where: { id: payload.sub },
       select: {
@@ -44,22 +39,16 @@ export async function GET(request: NextRequest) {
     });
 
     if (!user) {
-      const response = jsonError(
-        "UNAUTHORIZED",
-        "Please sign in to continue.",
-        401
-      );
-      clearSessionCookie(response);
-      return response;
+      throw new UnauthorizedError("Please sign in to continue.", {
+        clearSession: true,
+      });
     }
 
     return jsonOk<AuthUserResponse>({ user: serializeUser(user) }, 200);
-  } catch (error) {
-    console.error("[auth/me] Failed to fetch current user:", error);
-    return jsonError(
-      "INTERNAL_ERROR",
+  },
+  {
+    route: "auth/me",
+    fallbackMessage:
       "Something went wrong while loading your session. Please try again.",
-      500
-    );
   }
-}
+);
