@@ -22,7 +22,8 @@ model User {
   provider     AuthProvider @default(email)
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
-  lectures     Lecture[]
+  lectures             Lecture[]
+  visualLessonProgress VisualLessonProgress[]
 }
 
 enum UploadStatus {
@@ -44,23 +45,25 @@ enum SlideCategory {
 }
 
 model Lecture {
-  id                     String           @id @default(cuid())
+  id                     String                 @id @default(cuid())
   userId                 String
-  user                   User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                   User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   title                  String
   originalFileName       String
   fileSizeBytes          Int
-  r2PdfKey               String           @unique
-  uploadStatus           UploadStatus     @default(uploading)
-  processingStatus       ProcessingStatus @default(pending)
-  totalSlides            Int              @default(0)
-  processedSlides        Int              @default(0)
-  skippedLogisticsSlides Int              @default(0)
+  r2PdfKey               String                 @unique
+  uploadStatus           UploadStatus           @default(uploading)
+  processingStatus       ProcessingStatus       @default(pending)
+  totalSlides            Int                    @default(0)
+  processedSlides        Int                    @default(0)
+  skippedLogisticsSlides Int                    @default(0)
   errorMessage           String?
-  createdAt              DateTime         @default(now())
-  updatedAt              DateTime         @updatedAt
+  createdAt              DateTime               @default(now())
+  updatedAt              DateTime               @updatedAt
   slides                 Slide[]
   aiTelemetry            AiTelemetry[]
+  visualLesson           VisualLesson?
+  visualLessonProgress   VisualLessonProgress[]
 
   @@index([userId, createdAt(sort: Desc)])
 }
@@ -104,5 +107,44 @@ model AiTelemetry {
 
   @@index([lectureId, createdAt(sort: Desc)])
   @@index([task, createdAt(sort: Desc)])
+}
+
+model VisualLesson {
+  id                 String   @id @default(cuid())
+  lectureId          String   @unique
+  lecture            Lecture  @relation(fields: [lectureId], references: [id], onDelete: Cascade)
+  schemaVersion      String   @default("1.2")
+  promptVersion      String   @default("visual_lesson_v2")
+  modelUsed          String
+  providerUsed       String
+  hasStudyContent    Boolean  @default(true)
+  isFlatSingleModule Boolean  @default(false)
+  folderCount        Int      @default(0)
+  moduleCount        Int      @default(0)
+  totalSteps         Int      @default(0)
+  totalFlashcards    Int      @default(0)
+  blueprintJson      Json
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([lectureId])
+}
+
+model VisualLessonProgress {
+  id                  String   @id @default(cuid())
+  lectureId           String
+  lecture             Lecture  @relation(fields: [lectureId], references: [id], onDelete: Cascade)
+  userId              String
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lastModuleId        String?
+  lastStepIndex       Int      @default(0)
+  completedStepKeys   Json     @default("[]")
+  unlockedCheckpoints Json     @default("[]")
+  checkpointAttempts  Json     @default("{}")
+  flashcardStates     Json     @default("{}")
+  updatedAt           DateTime @updatedAt
+
+  @@unique([lectureId, userId])
+  @@index([userId, lectureId])
 }
 

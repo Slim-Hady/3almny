@@ -1,0 +1,101 @@
+import type { ZodType, ZodTypeDef } from "zod";
+
+export type AiTaskName = "visual_lesson" | "checkpoint_grade";
+
+export type AiProviderKind = "opencode" | "gemini";
+
+export type ModelProtocol =
+  | "opencode_google"
+  | "opencode_openai"
+  | "gemini_free";
+
+export type ModelSpec =
+  | "go:gemini-4-argon"
+  | "go:deepseek-v4.1-flash"
+  | "gemini:gemini-2.5-flash"
+  | "gemini:gemini-2.5-flash-lite";
+
+export interface ParsedModelSpec {
+  spec: ModelSpec;
+  provider: AiProviderKind;
+  model: string;
+  protocol: ModelProtocol;
+}
+
+export interface ProviderCallRequest {
+  model: string;
+  systemPrompt: string;
+  userPrompt: string;
+  temperature?: number;
+  maxOutputTokens?: number;
+  sessionId?: string;
+  timeoutMs?: number;
+}
+
+export type ProviderCallResult =
+  | {
+      ok: true;
+      text: string;
+      model: string;
+      provider: AiProviderKind;
+    }
+  | {
+      ok: false;
+      status: number;
+      retryable: boolean;
+      retryAfterMs?: number;
+      errorCode: string;
+      message: string;
+    };
+
+export type InvariantCheck<T> = (value: T) => string[];
+
+export type RemediationPromptBuilder = (
+  errors: string[],
+  previousRawOutput?: string
+) => string;
+
+export interface HarnessRunOptions<T> {
+  task: AiTaskName;
+  promptVersion: string;
+  lectureId?: string;
+  slideNumber?: number;
+  systemPrompt: string;
+  userPrompt: string;
+  schema: ZodType<T, ZodTypeDef, unknown>;
+  invariants?: InvariantCheck<T>[];
+  buildRemediationPrompt?: RemediationPromptBuilder;
+  temperature?: number;
+  maxOutputTokens?: number;
+  timeoutMs?: number;
+  /**
+   * When true and Attempt 2 succeeds Zod validation but still reports soft
+   * domain invariant violations, return the parsed value + violation list so
+   * deterministic post-retry sanitization (Phase B) can repair/isolate faults
+   * rather than aborting the entire response.
+   */
+  allowBestEffortAfterRetry?: boolean;
+}
+
+export interface HarnessResult<T> {
+  data: T;
+  model: string;
+  provider: AiProviderKind;
+  retries: number;
+  latencyMs: number;
+  invariantViolations: string[];
+}
+
+export interface AiTelemetryEntry {
+  lectureId?: string | null;
+  task: string;
+  promptVersion: string;
+  model: string;
+  provider: string;
+  slideNumber?: number | null;
+  cacheHit: boolean;
+  retries: number;
+  latencyMs: number;
+  success: boolean;
+  errorCode?: string | null;
+}

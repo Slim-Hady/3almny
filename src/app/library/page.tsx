@@ -327,13 +327,20 @@ function SampleLectureCard({
         </div>
       </div>
 
-      {/* Card Footer Stats */}
-      <div className="mt-5 flex items-center justify-between border-t border-[#E8E0D0] pt-3 font-mono text-[11px] text-[#57534E]">
+      {/* Card Footer Stats & Launch Interactive Visual Lesson */}
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[#E8E0D0] pt-3 font-mono text-[11px] text-[#57534E]">
         <span className="inline-flex items-center gap-1">
           <Layers className="h-3.5 w-3.5 text-[#E86F51]" />
-          {lecture.visualStepsCount} visual steps · {lecture.flashcardsCount} cards
+          {lecture.visualStepsCount} steps · {lecture.flashcardsCount} cards
         </span>
-        <span className="font-bold text-[#18181B]">Sample preview</span>
+        <Link
+          href={`/lectures/${encodeURIComponent(lecture.id)}`}
+          data-testid={`open-demo-lesson-${lecture.id}`}
+          className="btn-tactile rounded-lg bg-[#B8E0A8] px-3 py-1.5 font-mono text-[11px] font-bold text-[#18181B]"
+        >
+          <span>Open Visual Lesson</span>
+          <ChevronRight className="h-3.5 w-3.5" />
+        </Link>
       </div>
     </article>
   );

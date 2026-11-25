@@ -5,7 +5,10 @@ export interface Ipv4HttpsRequestOptions {
   method: "GET" | "POST" | "PUT" | "DELETE";
   headers?: Record<string, string>;
   body?: string | Buffer;
+  /** Per-chunk socket idle timeout (resets whenever data arrives). */
   timeoutMs?: number;
+  /** Hard wall-clock cap for the entire request/stream lifecycle. */
+  totalTimeoutMs?: number;
   retries?: number;
 }
 
@@ -42,6 +45,7 @@ function sendSingleRequest(
   options: Ipv4HttpsRequestOptions
 ): Promise<Ipv4HttpsResponse> {
   const timeoutMs = options.timeoutMs ?? 25_000;
+  const totalTimeoutMs = options.totalTimeoutMs;
   const parsedUrl = new URL(options.url);
 
   return new Promise((resolve, reject) => {
@@ -61,6 +65,27 @@ function sendSingleRequest(
       headers["Content-Length"] = String(bodyBuffer.byteLength);
     }
 
+    let settled = false;
+    let totalTimer: NodeJS.Timeout | undefined;
+    const cleanup = () => {
+      if (totalTimer) {
+        clearTimeout(totalTimer);
+        totalTimer = undefined;
+      }
+    };
+    const finishResolve = (res: Ipv4HttpsResponse) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(res);
+    };
+    const finishReject = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
     // Force IPv4 (`family: 4`) so networks without IPv6 routing never hit Node's
     // 250ms Happy-Eyeballs timeout / ENETUNREACH failures.
     const req = https.request(
@@ -79,26 +104,36 @@ function sendSingleRequest(
         res.on("end", () => {
           const text = Buffer.concat(chunks).toString("utf8");
           const status = res.statusCode ?? 0;
-          resolve({
+          finishResolve({
             status,
             ok: status >= 200 && status < 300,
             text,
             json: <T = unknown>() => JSON.parse(text) as T,
           });
         });
-        res.on("error", reject);
+        res.on("error", finishReject);
       }
     );
 
     req.setTimeout(timeoutMs, () => {
       const timeoutError = new Error(
-        `HTTPS request to ${parsedUrl.hostname} timed out after ${timeoutMs}ms`
+        `HTTPS request to ${parsedUrl.hostname} idled out after ${timeoutMs}ms`
       ) as Error & { code?: string };
       timeoutError.code = "ETIMEDOUT";
       req.destroy(timeoutError);
     });
 
-    req.on("error", reject);
+    if (totalTimeoutMs && totalTimeoutMs > 0) {
+      totalTimer = setTimeout(() => {
+        const timeoutError = new Error(
+          `HTTPS request to ${parsedUrl.hostname} exceeded total limit of ${totalTimeoutMs}ms`
+        ) as Error & { code?: string };
+        timeoutError.code = "ETIMEDOUT";
+        req.destroy(timeoutError);
+      }, totalTimeoutMs);
+    }
+
+    req.on("error", finishReject);
 
     if (bodyBuffer) {
       req.write(bodyBuffer);

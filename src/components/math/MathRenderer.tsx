@@ -133,13 +133,23 @@ function splitMathSegments(input: string): TextSegment[] {
 }
 
 function renderTextWithBold(value: string, keyPrefix: string) {
-  const parts = value.split(/(\*\*[^*]+\*\*)/g);
+  const parts = value.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   return parts.map((part, idx) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return (
         <strong key={`${keyPrefix}-b-${idx}`} className="font-semibold text-[#18181B]">
           {part.slice(2, -2)}
         </strong>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code
+          key={`${keyPrefix}-c-${idx}`}
+          className="rounded border border-[#18181B]/15 bg-[#FAF6EE] px-1 py-0.5 font-mono text-[0.9em] font-medium text-[#18181B]"
+        >
+          {part.slice(1, -1)}
+        </code>
       );
     }
     return <Fragment key={`${keyPrefix}-t-${idx}`}>{part}</Fragment>;

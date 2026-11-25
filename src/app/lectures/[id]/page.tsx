@@ -32,6 +32,11 @@ import {
   MathBlock,
   RichMathText,
 } from "@/components/math/MathRenderer";
+import { VisualLessonStudio } from "@/components/visual-lesson/VisualLessonStudio";
+import {
+  getDemoLectureDetail,
+  isDemoLectureId,
+} from "@/lib/demo/demo-visual-lessons";
 import {
   fetchLectureDetail,
   LectureApiError,
@@ -41,8 +46,8 @@ import type { LectureDetailResponse, SlideDetail } from "@/lib/lectures/types";
 import { formatFileSize } from "@/lib/lectures/validation";
 
 const STUDIO_TABS = [
+  { id: "visual", label: "1. Visual Lesson", ready: true },
   { id: "slides", label: "Slides", ready: true },
-  { id: "visual", label: "1. Visual Lesson", ready: false },
   { id: "excalidraw", label: "2. Excalidraw Tutor", ready: false },
   { id: "summary", label: "3. Summary", ready: false },
   { id: "cheatsheet", label: "4. Cheat Sheet", ready: false },
@@ -58,6 +63,9 @@ export default function LectureWorkspacePage() {
   const { user, status } = useAuth();
 
   const lectureId = params?.id ?? "";
+  const isDemoLecture = isDemoLectureId(lectureId);
+  const initialTab = searchParams.get("tab") === "slides" ? "slides" : "visual";
+
   const queueIds = useMemo(() => {
     const raw = searchParams.get("queue");
     if (!raw) return [];
@@ -72,19 +80,32 @@ export default function LectureWorkspacePage() {
   const [error, setError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [filter, setFilter] = useState<SlideFilter>("all");
-  const [activeTab, setActiveTab] = useState<string>("slides");
+  const [activeTab, setActiveTab] = useState<string>(initialTab);
 
   useEffect(() => {
+    if (isDemoLecture) return;
     if (status === "unauthenticated") {
       router.replace("/login");
     } else if (status === "demo") {
       router.replace("/library");
     }
-  }, [status, router]);
+  }, [status, router, isDemoLecture]);
 
   const loadDetail = useCallback(
     async (silent = false) => {
       if (!lectureId) return;
+      if (isDemoLecture) {
+        const demoDetail = getDemoLectureDetail(lectureId);
+        if (demoDetail) {
+          setDetail(demoDetail);
+          setError(null);
+        } else {
+          setError("Demo lecture not found.");
+        }
+        setLoading(false);
+        return;
+      }
+
       if (!silent) setLoading(true);
       try {
         const data = await fetchLectureDetail(lectureId);
@@ -102,18 +123,23 @@ export default function LectureWorkspacePage() {
         if (!silent) setLoading(false);
       }
     },
-    [lectureId]
+    [lectureId, isDemoLecture]
   );
 
   useEffect(() => {
+    if (isDemoLecture) {
+      void loadDetail(false);
+      return;
+    }
     if (status === "authenticated" && user && !user.isDemo) {
       void loadDetail(false);
     }
-  }, [status, user, loadDetail]);
+  }, [status, user, loadDetail, isDemoLecture]);
 
   const isPreparing =
-    detail?.lecture.processingStatus === "extracting" ||
-    detail?.lecture.processingStatus === "pending";
+    !isDemoLecture &&
+    (detail?.lecture.processingStatus === "extracting" ||
+      detail?.lecture.processingStatus === "pending");
 
   useEffect(() => {
     if (!isPreparing) return;
@@ -124,7 +150,7 @@ export default function LectureWorkspacePage() {
   }, [isPreparing, loadDetail]);
 
   async function handleRetry() {
-    if (!lectureId) return;
+    if (!lectureId || isDemoLecture) return;
     setRetrying(true);
     try {
       await retryLectureProcessing(lectureId);
@@ -164,7 +190,11 @@ export default function LectureWorkspacePage() {
     <div className="bg-iso-grid flex min-h-screen flex-col">
       <BrandHeader />
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-24 sm:px-6">
+      <main
+        className={`mx-auto w-full flex-1 px-4 pt-6 pb-24 sm:px-6 ${
+          activeTab === "visual" ? "max-w-[1360px]" : "max-w-6xl"
+        }`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link
             href="/library"
@@ -269,6 +299,15 @@ export default function LectureWorkspacePage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {isDemoLecture ? (
+                    <Link
+                      href="/signup"
+                      className="btn-tactile rounded-lg bg-[#E86F51] px-3.5 py-2 text-xs font-bold text-[#FFFDF8]"
+                    >
+                      <span>Create Free Account to Upload Your PDF</span>
+                    </Link>
+                  ) : null}
+
                   {detail.pdfUrl ? (
                     <a
                       href={detail.pdfUrl}
@@ -281,7 +320,8 @@ export default function LectureWorkspacePage() {
                     </a>
                   ) : null}
 
-                  {detail.lecture.processingStatus === "ready" &&
+                  {!isDemoLecture &&
+                  detail.lecture.processingStatus === "ready" &&
                   detail.lecture.uploadStatus === "uploaded" ? (
                     <button
                       type="button"
@@ -305,7 +345,8 @@ export default function LectureWorkspacePage() {
                     </button>
                   ) : null}
 
-                  {detail.lecture.processingStatus === "failed" ? (
+                  {!isDemoLecture &&
+                  detail.lecture.processingStatus === "failed" ? (
                     <button
                       type="button"
                       disabled={retrying}
@@ -351,6 +392,7 @@ export default function LectureWorkspacePage() {
                   <button
                     key={tab.id}
                     type="button"
+                    data-testid={`studio-tab-${tab.id}`}
                     onClick={() => setActiveTab(tab.id)}
                     className={`cursor-pointer rounded-lg border-[1.5px] px-3.5 py-2 font-mono text-xs font-bold transition-all ${
                       isActive
@@ -364,7 +406,15 @@ export default function LectureWorkspacePage() {
               })}
             </nav>
 
-            {activeTab !== "slides" ? (
+            {activeTab === "visual" ? (
+              <VisualLessonStudio
+                lectureId={lectureId}
+                lectureReady={detail.lecture.processingStatus === "ready"}
+                isPreparing={isPreparing}
+                slides={detail.slides}
+                isDemoMode={isDemoLecture}
+              />
+            ) : activeTab !== "slides" ? (
               <section className="panel-calm mt-5 p-8">
                 <AlmyInteractiveStage
                   badge="COMING SOON"
