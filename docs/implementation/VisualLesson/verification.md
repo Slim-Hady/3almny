@@ -76,7 +76,11 @@ Audited live on `http://localhost:3000` across Desktop (`1440×900`) and Mobile 
 | `/lectures/demo-cs201-pointers` & `demo-math210-gradient` | `390×844` | **PASS** | Zero horizontal overflow (`scrollWidth: 375 <= 390`, `0` overflowing children), mobile topic drawer opens/closes cleanly, KaTeX & playback bar stay within viewport. |
 | Console & DOM Hygiene | All | **PASS** | `0` JS/React runtime errors, `0` uncaught `pageerror`, `0` `unhandledrejection`, `0` `.animate-spin` elements, `0` leaked technical jargon. |
 
-### Post-QA Polish Fixes Applied
+### Post-QA Polish & 2.5D Clarity Audit
 1. **Inline Backtick Code Pills:** Updated [`MathRenderer.tsx`](../../../src/components/math/MathRenderer.tsx) (`renderTextWithBold`) to render `` `inline code` `` spans as styled monospace pills alongside KaTeX and bold text.
 2. **Neutral `click_node` Copy:** Updated [`CheckpointOverlay.tsx`](../../../src/components/visual-lesson/CheckpointOverlay.tsx) from *"Click the matching 3D block"* to *"Click the matching item directly on the stage above."* so it fits both isometric blocks and math curve milestones.
 3. **Screen-Reader Chip State:** Added `aria-pressed={isSelected}` to symbol chips in [`MathIntuitionEngine.tsx`](../../../src/components/visual-lesson/engines/MathIntuitionEngine.tsx).
+4. **Isometric 2.5D Clarity & Zero-Collision Audit (Real Lecture 4):** Verified all **19** `isometric_flow` and `isometric_compare` steps on `960×600` after upgrading block sizes, `relaxIsoPositions()`, `resolveCalloutPlacements()`, `formatIsoMathText()`, and diamond-perimeter arrow trimming:
+   - `0` node-node overlaps, `0` callout-node overlaps, `0` callout-callout overlaps, `0` out-of-bounds/clipped nodes.
+   - `npm run typecheck`: **0 errors**; `test-1-iso-math.ts`: **11/11 PASS**.
+   - Verified 1-click **`Expand Stage / Split View`** toggle in `VisualLessonStudio.tsx`.

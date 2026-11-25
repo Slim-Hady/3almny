@@ -82,6 +82,9 @@ During live testing on the real 29-slide **Lecture 4 (Adv. ML)** deck, several r
 8. **Fast Multimodal Vision OCR Failover ([ocr-slide.ts](../../../src/lib/ai/ocr-slide.ts))**
    - *Problem:* When Gemini Free daily quota returned HTTP `429`, re-scanning slides slept up to 36s per batch across 3 retry rounds and fell back to a legacy OpenCode text URL.
    - *Solution:* Upgraded `callOpenCodeVisionFallback` to canonical OpenCode Go Google v1beta multimodal SSE (`gemini-4-argon`) and reduced Gemini retry rounds to 1 fast pass whenever OpenCode fallback is configured.
+9. **Isometric 2.5D Clarity, Collision-Free Layout & Expand Stage Toggle ([iso-math.ts](../../../src/lib/visual-lesson/iso-math.ts), [IsoPrimitives.tsx](../../../src/components/visual-lesson/IsoPrimitives.tsx), [VisualLessonStudio.tsx](../../../src/components/visual-lesson/VisualLessonStudio.tsx))**
+   - *Problem:* Dense multi-node 2.5D diagrams (e.g., MDP loops with badges, callouts, and raw `S_{t+1}` subscripts) caused overlapping callouts, cramped blocks, and arrows cutting across top-face labels.
+   - *Solution:* Upgraded the stage to `960×600` with larger bold primitives (`cubeSize: 54–70px`, `15–16px` top-face text), added deterministic `relaxIsoPositions()` node repulsion, a 12-position collision-free `resolveCalloutPlacements()` solver, `formatIsoMathText()` Unicode subscript/Greek formatting (`S_{t+1}` → `Sₜ₊₁`), diamond-perimeter arrow trimming with bidirectional arc separation, adaptive sizing per engine, and a 1-click **`Expand Stage / Split View`** toggle in a wider `max-w-[1560px]` studio.
 
 ---
 

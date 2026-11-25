@@ -96,6 +96,7 @@ Use the canonical components from `src/components/mascot/AlmyPixelLoader.tsx`:
 | :--- | :--- | :--- | :--- |
 | **Page / Section / Workspace** | `AlmyPixelDeskLoader` | Interactive pixel study desk diorama + bobbing 3almny (tap to hop) + 8 cascading color pixel blocks | `title` + `sentence` (or rotating `messages`) |
 | **Pop-up / Modal Overlay** | `AlmyLoadingModal` | Translucent warm backdrop + centered `AlmyPixelDeskLoader` (`role="dialog" aria-modal="true"`) | `open`, `title`, `sentence` (or `messages`) |
+| **Confirm Pop-up** | `AlmyConfirmModal` | Warm Neo-Brutalist confirmation modal with bobbing 3almny badge, friendly copy, and tactile confirm/cancel buttons | `title`, `description`, `confirmLabel` |
 | **Slide / Media Image** | `AlmySlideImage` | Warm cream frame + scanning glow + bobbing 3almny tile + 4 cascading blocks until image loads | `loadingSentence` (default: `"Sketching Slide N..."`) |
 | **Inline Button / Status Pill** | `AlmyInlineLoader` | Bobbing mini `AlmyPixelSprite` + 3 cascading pixel dots (`size`: `"xs" \| "sm" \| "md"`) | `sentence` (e.g., `"Signing you in..."`, `"Preparing 4/20"`) |
 
@@ -103,6 +104,16 @@ Use the canonical components from `src/components/mascot/AlmyPixelLoader.tsx`:
 1. **Same icon and animation everywhere:** Reuse `AlmyPixelLoader` variants for every loading indicator across pages, pop-ups, and buttons instead of generic spinners or blank skeleton boxes.
 2. **Simple student-friendly sentences:** Keep loading copy warm and non-technical (e.g., `"Opening your lecture..."`, `"Preparing your slides..."`, `"Building your visual lesson..."` — keep infrastructure/AI internals out of UI text).
 3. **Interactive even while waiting:** Clicking/tapping 3almny inside `AlmyPixelDeskLoader`, `AlmyLoadingModal`, or `AlmySlideImage` triggers a playful hop + quip so slow connections feel alive.
+
+### 3almny Pixel Live Presenter on Excalidraw ("Video Explain" Stage)
+Because **Excalidraw Live Tutor** runs as a real-time interactive playback engine over the live `@excalidraw/excalidraw` canvas (not a static video), **3almny Pixel appears right on the whiteboard stage** so the student feels a live tutor is drawing, talking, and reacting to them even while just watching:
+
+- **Stage Presence (`AlmyLiveTutorOverlay`):** A compact Neo-Brutalist floating presenter dock (bottom-left above the YouTube `CC` bar, collapsible to a tiny corner pill) featuring the animated 8-bit **3almny** sprite holding a glowing coral chalk stylus + live status chip (`EXPLAINING · TOPIC 02`, `LISTENING`, `CHECKING SKETCH`, `EXAM READY!`).
+- **Real-Time Speech & Draw Sync (`$0` local animation):**
+  - While speaking (Web Speech TTS `onboundary` word beats) or stepping silently with `CC`, 3almny gently bobs with a tiny animated speech/chalk pulse and points toward the active diagram step.
+  - Switches smoothly across moods (`explaining` → `listening` during student mic/sketch → `thinking` while grading → `cheering` on score ≥ 70 → `hint` on gentle correction).
+- **Interactive While Watching:** Clicking/booping 3almny mid-explanation opens a friendly Neo-Brutalist speech bubble (`"Pause here? Ask me anything about Topic 02!"`) with 1-click **`Ask a Question`**, **`Replay Step`**, speed toggle (`0.75× / 1× / 1.25×`), or **`Minimize`**.
+- **Excalidraw Canvas Palette Match:** The Excalidraw canvas uses Warm Paper (`#FAF6EE`) background, Deep Charcoal (`#18181B`) strokes, `Virgil` handwriting for notes, semantic fills (`#E86F51` Coral, `#B8E0A8` Mint, `#F4D37B` Butter, `#DDD6FE` Lavender for `Q&A · Topic 0N` margin cards, `#232326` dark code/formula blocks), and `<30%` boxed text so every whiteboard reads like a clean visual argument.
 
 ---
 
@@ -112,6 +123,8 @@ The Visual Lesson is **never a static picture**. Every visualizable concept must
 
 - **Progressive Build Across Steps (One Scene, Morphing State):**
   - Moving from Step 1 → Step 2 → Step 3 **animates the same isometric scene forward** instead of swapping unrelated flat images (e.g., Step 1 empty memory strip → Step 2 cube `42` drops smoothly into slot `102` and pill `x` pops in → Step 3 cube `102` drops into slot `105` → Step 4 pointer arrow draws itself from `p` to `x` and `value at p → 42` springs up).
+- **Spacious, Zero-Overlap 2.5D Clarity:**
+  - Render on a `960×600` stage with large bold primitives (`cubeSize: 54–70px`), deterministic node repulsion (`relaxIsoPositions`), a 12-position collision-free callout solver (`resolveCalloutPlacements`), diamond-perimeter trimmed arrows, Unicode math formatting (`Sₜ₊₁`, `γ`, `→`), and a 1-click **`Expand Stage / Split View`** button.
 - **Continuous Micro-Motion Inside Every Step:**
   - **Packets & Hops:** Request/response/handshake dots visibly travel along isometric paths (`stroke-dashoffset` / path motion) with live metric counters updating as each hop lands.
   - **Block Drops & Lifts:** New 3D cubes drop into slots with spring easing; active theory layers smoothly slide out/lift up while inactive layers dim.
