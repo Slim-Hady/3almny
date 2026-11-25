@@ -9,12 +9,10 @@ import {
   BookOpen,
   CheckCircle2,
   CheckSquare,
-  Cloud,
   FileText,
   Layers,
   Loader2,
   RotateCcw,
-  Sparkles,
   Square,
   Trash2,
 } from "lucide-react";
@@ -26,7 +24,7 @@ import {
   LectureApiError,
   retryLectureProcessing,
 } from "@/lib/lectures/client";
-import type { LectureSummary, R2StorageStatus } from "@/lib/lectures/types";
+import type { LectureSummary } from "@/lib/lectures/types";
 import { formatFileSize } from "@/lib/lectures/validation";
 
 const STUDIO_TABS = [
@@ -53,7 +51,6 @@ function formatRelativeDate(isoDate: string): string {
 export function LectureLibraryWorkspace() {
   const router = useRouter();
   const [lectures, setLectures] = useState<LectureSummary[]>([]);
-  const [storage, setStorage] = useState<R2StorageStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -70,7 +67,6 @@ export function LectureLibraryWorkspace() {
     try {
       const response = await fetchLectures();
       setLectures(response.lectures);
-      setStorage(response.storage);
       setLoadError(null);
     } catch (error) {
       if (!silent) {
@@ -101,7 +97,6 @@ export function LectureLibraryWorkspace() {
     [lectures]
   );
 
-  // Poll every 2 seconds while any lecture is still extracting slides
   useEffect(() => {
     if (!hasActiveProcessing) return;
     const timer = window.setInterval(() => {
@@ -195,43 +190,23 @@ export function LectureLibraryWorkspace() {
                 Your Lecture Library
               </h1>
               <p className="mt-1 text-sm text-[#57534E]">
-                Upload PDF slide decks to Cloudflare R2 — each file becomes an
-                isolated 5-tab visual study workspace.
+                Upload your lecture slides and turn them into interactive study
+                sessions.
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {storage ? (
-                <span
-                  data-testid="r2-status-pill"
-                  className={`inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-[#18181B] px-3 py-1 font-mono text-xs font-bold text-[#18181B] ${
-                    storage.configured ? "bg-[#B8E0A8]" : "bg-[#F4D37B]"
-                  }`}
-                >
-                  <Cloud className="h-3.5 w-3.5" />
-                  <span>
-                    R2 · {storage.bucket}
-                    {storage.configured ? "" : " (Keys Needed)"}
-                  </span>
-                </span>
-              ) : null}
-
-              <span
-                data-testid="lecture-count-pill"
-                className="rounded-full border-[1.5px] border-[#18181B] bg-[#FFFDF8] px-3 py-1 font-mono text-xs font-bold text-[#18181B]"
-              >
-                {lectures.length}{" "}
-                {lectures.length === 1 ? "lecture" : "lectures"}
-              </span>
-            </div>
+            <span
+              data-testid="lecture-count-pill"
+              className="rounded-full border-[1.5px] border-[#18181B] bg-[#FFFDF8] px-3 py-1 font-mono text-xs font-bold text-[#18181B]"
+            >
+              {lectures.length}{" "}
+              {lectures.length === 1 ? "lecture" : "lectures"}
+            </span>
           </div>
 
           {/* Interactive PDF Upload Drop-Zone */}
           <div className="mt-5">
-            <LectureUploadZone
-              storage={storage}
-              onLectureUploaded={handleLectureUploaded}
-            />
+            <LectureUploadZone onLectureUploaded={handleLectureUploaded} />
           </div>
 
           {/* Global Action Error Banner */}
@@ -254,7 +229,7 @@ export function LectureLibraryWorkspace() {
             </div>
           ) : null}
 
-          {/* Multi-Select Sequential Queue Bar */}
+          {/* Multi-Select Study Queue Bar */}
           {selectedLectures.length > 0 ? (
             <div
               data-testid="multi-select-bar"
@@ -265,9 +240,9 @@ export function LectureLibraryWorkspace() {
                   {selectedLectures.length} SELECTED
                 </span>
                 <span className="font-mono text-[#18181B]/85">
-                  Sequential Queue:{" "}
+                  Study Order:{" "}
                   {selectedLectures
-                    .map((lec, i) => `PDF ${i + 1}: ${lec.title}`)
+                    .map((lec, i) => `${i + 1}. ${lec.title}`)
                     .join(" → ")}
                 </span>
               </div>
@@ -285,7 +260,7 @@ export function LectureLibraryWorkspace() {
                   onClick={handleStartSequentialStudy}
                   className="btn-tactile rounded-lg bg-[#E86F51] px-4 py-1.5 text-xs font-bold text-[#FFFDF8]"
                 >
-                  <span>Open Sequential Study</span>
+                  <span>Start Studying</span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -305,7 +280,9 @@ export function LectureLibraryWorkspace() {
               </div>
             ) : loadError ? (
               <div className="panel-calm p-8 text-center">
-                <p className="text-sm font-medium text-[#B91C1C]">{loadError}</p>
+                <p className="text-sm font-medium text-[#B91C1C]">
+                  {loadError}
+                </p>
                 <button
                   type="button"
                   onClick={() => void loadLibrary(false)}
@@ -325,11 +302,11 @@ export function LectureLibraryWorkspace() {
                     <BookOpen className="h-5 w-5 text-[#E86F51]" />
                   </div>
                   <h3 className="font-display mt-4 text-xl font-bold text-[#18181B]">
-                    No lecture PDFs uploaded yet
+                    No lectures yet
                   </h3>
                   <p className="mt-1.5 text-xs leading-relaxed text-[#57534E] sm:text-sm">
-                    Drop your first university deck above. Every uploaded PDF
-                    stays neatly isolated in your library with all 5 study tools:
+                    Upload your first PDF above to unlock all 5 study tools for
+                    each lecture:
                   </p>
                   <div className="mt-4 flex flex-wrap justify-center gap-2">
                     {STUDIO_TABS.map((tab) => (
@@ -392,14 +369,14 @@ function LectureCard({
   onCancelDelete: () => void;
   onConfirmDelete: () => void;
 }) {
-  const isExtracting =
+  const isPreparing =
     lecture.processingStatus === "extracting" ||
     lecture.processingStatus === "pending";
   const isReady = lecture.processingStatus === "ready";
   const isFailed =
     lecture.processingStatus === "failed" || lecture.uploadStatus === "failed";
 
-  const extractionPercent =
+  const progressPercent =
     lecture.totalSlides > 0
       ? Math.min(
           100,
@@ -411,11 +388,13 @@ function LectureCard({
     <article
       data-testid={`lecture-card-${lecture.id}`}
       className={`card-brutal flex flex-col justify-between rounded-xl p-5 transition-colors ${
-        selected ? "ring-2 ring-[#18181B] ring-offset-2 ring-offset-[#FAF6EE]" : ""
+        selected
+          ? "ring-2 ring-[#18181B] ring-offset-2 ring-offset-[#FAF6EE]"
+          : ""
       }`}
     >
       <div>
-        {/* Top Row: Select Checkbox + Two-Stage Status Pills */}
+        {/* Top Row: Select Checkbox + Status Pills */}
         <div className="flex items-start justify-between gap-2">
           <button
             type="button"
@@ -433,39 +412,21 @@ function LectureCard({
             ) : (
               <Square className="h-3.5 w-3.5" />
             )}
-            <span>Queue</span>
+            <span>Select</span>
           </button>
 
           <div className="flex flex-wrap items-center justify-end gap-1.5">
-            {/* Stage 1 Badge */}
-            <span
-              className={`rounded-full border border-[#18181B] px-2 py-0.5 font-mono text-[10px] font-bold ${
-                lecture.uploadStatus === "uploaded"
-                  ? "bg-[#FAF6EE] text-[#18181B]"
-                  : lecture.uploadStatus === "failed"
-                    ? "bg-[#E86F51] text-[#FFFDF8]"
-                    : "bg-[#F4D37B] text-[#18181B]"
-              }`}
-            >
-              {lecture.uploadStatus === "uploaded"
-                ? "R2 Uploaded"
-                : lecture.uploadStatus === "failed"
-                  ? "Upload Failed"
-                  : "Uploading"}
-            </span>
-
-            {/* Stage 2 Badge */}
             {isReady ? (
               <span className="inline-flex items-center gap-1 rounded-full border border-[#18181B] bg-[#B8E0A8] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#18181B]">
                 <CheckCircle2 className="h-3 w-3" />
                 Ready
               </span>
-            ) : isExtracting ? (
+            ) : isPreparing ? (
               <span className="inline-flex items-center gap-1 rounded-full border border-[#18181B] bg-[#F4D37B] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#18181B]">
                 <Loader2 className="h-3 w-3 animate-spin" />
                 {lecture.totalSlides > 0
-                  ? `Extracting ${lecture.processedSlides}/${lecture.totalSlides}`
-                  : "Extracting Slides"}
+                  ? `Preparing ${lecture.processedSlides}/${lecture.totalSlides}`
+                  : "Preparing"}
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 rounded-full border border-[#18181B] bg-[#E86F51] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#FFFDF8]">
@@ -485,17 +446,17 @@ function LectureCard({
           <span className="truncate">{lecture.originalFileName}</span>
         </p>
 
-        {/* Live Slide Extraction Progress Bar */}
-        {isExtracting ? (
+        {/* Live Progress Bar */}
+        {isPreparing ? (
           <div className="mt-3.5">
             <div className="h-2 w-full overflow-hidden rounded-full border border-[#18181B] bg-[#FAF6EE]">
               <div
                 className="h-full bg-[#F4D37B] transition-all duration-300"
-                style={{ width: `${Math.max(10, extractionPercent)}%` }}
+                style={{ width: `${Math.max(10, progressPercent)}%` }}
               />
             </div>
             <p className="mt-1 font-mono text-[10px] text-[#57534E]">
-              Parsing slides locally &amp; running Vision OCR on diagrams...
+              Preparing your slides...
             </p>
           </div>
         ) : null}
@@ -506,13 +467,6 @@ function LectureCard({
             <Layers className="h-3 w-3 text-[#E86F51]" />
             {lecture.totalSlides > 0 ? `${lecture.totalSlides} slides` : "Pending"}
           </span>
-
-          {lecture.skippedLogisticsSlides > 0 ? (
-            <span className="inline-flex items-center gap-1 rounded-md border border-[#D8CFC0] bg-[#B8E0A8]/45 px-2 py-0.5 font-bold text-[#18181B]">
-              <Sparkles className="h-3 w-3" />
-              {lecture.skippedLogisticsSlides} logistics skipped
-            </span>
-          ) : null}
 
           <span className="rounded-md border border-[#D8CFC0] bg-[#FAF6EE] px-2 py-0.5 text-[#57534E]">
             {formatFileSize(lecture.fileSizeBytes)}
@@ -532,7 +486,7 @@ function LectureCard({
         {confirmingDelete ? (
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono text-[11px] font-bold text-[#B91C1C]">
-              Delete PDF &amp; slides?
+              Delete this lecture?
             </span>
             <div className="flex items-center gap-1.5">
               <button

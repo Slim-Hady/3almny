@@ -99,6 +99,6 @@ export const POST = withErrorHandler(
   },
   {
     route: "lectures/upload",
-    fallbackMessage: "Unable to upload this PDF to Cloudflare R2 right now.",
+    fallbackMessage: "Unable to upload this PDF right now. Please try again.",
   }
 );

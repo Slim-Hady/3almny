@@ -80,8 +80,11 @@ export function getR2ConfigStatus(): R2ConfigStatus {
 function resolveRequiredR2Config(): ResolvedR2Config {
   const status = getR2ConfigStatus();
   if (!status.configured) {
+    console.error(
+      `[r2] Storage unavailable. Missing env vars: ${status.missingKeys.join(", ")}`
+    );
     throw new ServiceUnavailableError(
-      `Cloudflare R2 storage is missing ${status.missingKeys.join(" and ")} in .env. Create an R2 API token (Object Read & Write) in Cloudflare Dashboard -> R2 -> Manage R2 API Tokens, add them to .env, and restart the server.`,
+      "File uploads are temporarily unavailable. Please try again shortly.",
       "R2_NOT_CONFIGURED"
     );
   }

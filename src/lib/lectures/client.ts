@@ -52,7 +52,7 @@ export async function validateClientPdfFile(
   if (!file.name.toLowerCase().endsWith(".pdf")) {
     return {
       valid: false,
-      reason: `"${file.name}" is not a .pdf file. Only PDF lecture decks are supported.`,
+      reason: `"${file.name}" is not a PDF file. Please choose a PDF file.`,
     };
   }
 
@@ -60,21 +60,21 @@ export async function validateClientPdfFile(
   if (!ALLOWED_PDF_MIME_TYPES.has(normalizedMime)) {
     return {
       valid: false,
-      reason: `"${file.name}" has unsupported file type (${file.type}).`,
+      reason: `"${file.name}" is not a supported PDF file.`,
     };
   }
 
   if (file.size <= 0) {
     return {
       valid: false,
-      reason: `"${file.name}" is empty (0 bytes).`,
+      reason: `"${file.name}" is empty.`,
     };
   }
 
   if (file.size > MAX_PDF_SIZE_BYTES) {
     return {
       valid: false,
-      reason: `"${file.name}" is ${formatFileSize(file.size)}, which exceeds the ${MAX_PDF_SIZE_MB} MB limit.`,
+      reason: `"${file.name}" is ${formatFileSize(file.size)}, which is larger than the ${MAX_PDF_SIZE_MB} MB limit.`,
     };
   }
 
@@ -82,7 +82,7 @@ export async function validateClientPdfFile(
   if (!hasPdfMagicBytes(new Uint8Array(headerSlice))) {
     return {
       valid: false,
-      reason: `"${file.name}" is not a valid PDF document (missing %PDF- signature).`,
+      reason: `"${file.name}" doesn't look like a valid PDF file.`,
     };
   }
 
