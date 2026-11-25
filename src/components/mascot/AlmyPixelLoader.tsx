@@ -235,6 +235,191 @@ export function AlmyLoadingModal({
 }
 
 /**
+ * Reusable 3almny Pixel Confirmation Pop-Up Modal.
+ * Matches the unified 3almny retro pixel studio frame (`card-brutal`, warm cream,
+ * ink border, interactive boop-able 3almny pixel mascot) for confirming visual
+ * lesson generation, rebuilds, and slide re-scans.
+ */
+export function AlmyConfirmModal({
+  open,
+  badge = "READY TO BUILD",
+  title,
+  description,
+  highlights,
+  reassurance,
+  confirmLabel = "Confirm",
+  cancelLabel = "Cancel",
+  confirmTone = "coral",
+  mood = "studying",
+  onConfirm,
+  onCancel,
+}: {
+  open: boolean;
+  badge?: string;
+  title: string;
+  description: string;
+  highlights?: readonly string[];
+  reassurance?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  confirmTone?: "coral" | "butter";
+  mood?: MascotMood;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const [boopCount, setBoopCount] = useState(0);
+  const [hopping, setHopping] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        onCancel();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onCancel]);
+
+  if (!open) return null;
+
+  const moods: MascotMood[] = [mood, "cheering", "coffee", "thinking"];
+  const activeMood = boopCount > 0 ? moods[boopCount % moods.length] : mood;
+  const confirmBtnCls =
+    confirmTone === "coral"
+      ? "bg-[#E86F51] text-[#FFFDF8]"
+      : "bg-[#F4D37B] text-[#18181B]";
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="almy-confirm-title"
+      data-testid="almy-confirm-modal"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onCancel();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#18181B]/45 p-4 backdrop-blur-[2px]"
+    >
+      <div className="card-brutal animate-bubble-pop w-full max-w-lg overflow-hidden rounded-xl bg-[#FFFDF8] p-5 sm:p-6">
+        {/* Retro Pixel Studio Header Bar */}
+        <div className="flex items-center justify-between gap-2 border-b-[1.5px] border-[#E8E0D0] pb-2.5">
+          <div className="flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-[2px] border border-[#18181B] bg-[#E86F51]" />
+            <span className="h-2.5 w-2.5 rounded-[2px] border border-[#18181B] bg-[#F4D37B]" />
+            <span className="h-2.5 w-2.5 rounded-[2px] border border-[#18181B] bg-[#B8E0A8]" />
+            <span className="ml-1.5 font-mono text-[11px] font-bold text-[#57534E]">
+              3almny_confirm.px
+            </span>
+          </div>
+          <span className="inline-flex items-center gap-1 rounded-[4px] border border-[#18181B] bg-[#F4D37B] px-2 py-0.5 font-mono text-[10px] font-bold text-[#18181B]">
+            <Sparkles className="h-2.5 w-2.5" />
+            {badge}
+          </span>
+        </div>
+
+        {/* Main Pixel Scene + Message */}
+        <div className="mt-4 flex flex-col items-center gap-4 sm:flex-row sm:items-start">
+          <button
+            type="button"
+            onClick={() => {
+              setBoopCount((c) => c + 1);
+              setHopping(true);
+              window.setTimeout(() => setHopping(false), 380);
+            }}
+            aria-label="Tap 3almny mascot"
+            title="Boop 3almny!"
+            className="group relative flex h-24 w-28 shrink-0 cursor-pointer flex-col items-center justify-end overflow-hidden rounded-xl border-2 border-[#18181B] bg-[#FAF6EE] p-2 shadow-[3px_3px_0px_#18181B] transition-transform hover:-translate-y-0.5 active:translate-y-0.5"
+          >
+            <svg
+              viewBox="0 0 64 44"
+              shapeRendering="crispEdges"
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 h-full w-full"
+            >
+              <rect x="6" y="4" width="22" height="22" fill="#F4D37B" opacity="0.22" />
+              <rect x="34" y="4" width="24" height="14" fill="#18181B" />
+              <rect x="35" y="5" width="22" height="12" fill="#232326" />
+              <rect x="37" y="8" width="12" height="1" fill="#F4D37B" />
+              <rect x="37" y="11" width="15" height="1" fill="#B8E0A8" />
+              <rect x="37" y="14" width="9" height="1" fill="#E86F51" />
+              <rect x="0" y="38" width="64" height="6" fill="#E09A52" />
+              <rect x="0" y="37" width="64" height="1" fill="#18181B" />
+            </svg>
+            <div
+              className={`relative z-10 mb-0.5 ${
+                hopping ? "animate-pixel-hop" : "animate-almy-bob"
+              }`}
+            >
+              <AlmyPixelSprite size={50} mood={activeMood} />
+            </div>
+          </button>
+
+          <div className="min-w-0 flex-1 text-center sm:text-left">
+            <h2
+              id="almy-confirm-title"
+              className="font-display text-lg font-bold tracking-tight text-[#18181B]"
+            >
+              {title}
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-[#57534E]">
+              {description}
+            </p>
+
+            {highlights && highlights.length > 0 ? (
+              <ul className="mt-3 space-y-1.5 text-left">
+                {highlights.map((item, idx) => (
+                  <li
+                    key={idx}
+                    className="flex items-start gap-2 text-xs text-[#18181B]"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="mt-1.5 h-2 w-2 shrink-0 rounded-[2px] border border-[#18181B]"
+                      style={{
+                        backgroundColor:
+                          PIXEL_BLOCK_COLORS[idx % PIXEL_BLOCK_COLORS.length],
+                      }}
+                    />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+
+            {reassurance ? (
+              <p className="mt-3 rounded-lg border border-[#18181B]/20 bg-[#B8E0A8]/35 px-3 py-2 font-mono text-[11px] font-medium text-[#18181B]">
+                {reassurance}
+              </p>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Action Buttons */}
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-2.5 border-t-[1.5px] border-[#E8E0D0] pt-4">
+          <button
+            type="button"
+            data-testid="almy-confirm-cancel"
+            onClick={onCancel}
+            className="btn-tactile rounded-lg bg-[#FAF6EE] px-4 py-2 font-mono text-xs font-bold text-[#18181B]"
+          >
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            data-testid="almy-confirm-accept"
+            onClick={onConfirm}
+            className={`btn-tactile rounded-lg px-4 py-2 font-mono text-xs font-bold ${confirmBtnCls}`}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
  * Compact inline 3almny pixel loader for buttons, status pills, and small
  * panels. Keeps the exact same animated 3almny pixel sprite and cascading
  * pixel blocks — only `sentence` changes.

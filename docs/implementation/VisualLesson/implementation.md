@@ -76,6 +76,12 @@ During live testing on the real 29-slide **Lecture 4 (Adv. ML)** deck, several r
    - *Solution:* Replaced with `try { savedLesson = await generationPromise; } finally { ... }` so errors propagate cleanly to the HTTP handler with zero unhandled rejections.
 6. **Frontend Inline Code Pill Support & A11y Polish**
    - Upgraded [`RichMathText`](../../../src/components/math/MathRenderer.tsx) to render inline `` `code` `` spans as styled monospace pills alongside KaTeX math and bold emphasis, neutralized `click_node` helper copy for both blocks and curve milestones, and added `aria-pressed` to interactive math symbol chips.
+7. **Slides-First Flow, React 19 Strict Mode Fix & Non-Blocking Session ([page.tsx](../../../src/app/lectures/[id]/page.tsx), [VisualLessonStudio.tsx](../../../src/components/visual-lesson/VisualLessonStudio.tsx), [AlmyPixelLoader.tsx](../../../src/components/mascot/AlmyPixelLoader.tsx))**
+   - *Problem:* React 19 Strict Mode double-invoked `useEffect` in `VisualLessonStudio` while an `initStartedRef` guard skipped mount #2 after cleanup cancelled mount #1, leaving `"Opening your visual lesson..."` stuck indefinitely. Opening a real lecture also jumped directly into Visual Lesson without user opt-in.
+   - *Solution:* Defaulted real lectures to the **Slides** tab first, lifted the Strict-Mode-safe Visual Lesson session check & generation promise to `LectureWorkspacePage`, added the reusable 3almny pixel confirmation modal (`AlmyConfirmModal`) before generating/rebuilding a Visual Lesson or re-scanning slides, kept generation non-blocking across tab switches with live `Building...` / `Ready` tab badges, and preserved studio state when switching back and forth between Slides and Visual Lesson.
+8. **Fast Multimodal Vision OCR Failover ([ocr-slide.ts](../../../src/lib/ai/ocr-slide.ts))**
+   - *Problem:* When Gemini Free daily quota returned HTTP `429`, re-scanning slides slept up to 36s per batch across 3 retry rounds and fell back to a legacy OpenCode text URL.
+   - *Solution:* Upgraded `callOpenCodeVisionFallback` to canonical OpenCode Go Google v1beta multimodal SSE (`gemini-4-argon`) and reduced Gemini retry rounds to 1 fast pass whenever OpenCode fallback is configured.
 
 ---
 

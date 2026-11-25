@@ -210,56 +210,100 @@ async function callGeminiVisionParts(params: {
   return { ok: true, text };
 }
 
+function parseGoogleVisionSseOrJson(bodyText: string): string {
+  const trimmed = bodyText.trim();
+  if (!trimmed) return "";
+
+  if (trimmed.startsWith("data:") || trimmed.includes("\ndata:")) {
+    const parts: string[] = [];
+    for (const rawLine of trimmed.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      try {
+        const parsed = JSON.parse(payload) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+          }>;
+        };
+        for (const part of parsed.candidates?.[0]?.content?.parts ?? []) {
+          if (part.thought) continue;
+          if (typeof part.text === "string") parts.push(part.text);
+        }
+      } catch {
+        // Ignore non-JSON keepalive frames
+      }
+    }
+    return parts.join("").trim();
+  }
+
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+      }>;
+    };
+    return (
+      parsed.candidates?.[0]?.content?.parts
+        ?.filter((p) => !p.thought)
+        .map((p) => p.text ?? "")
+        .join("")
+        .trim() ?? ""
+    );
+  } catch {
+    return "";
+  }
+}
+
+// In-memory cooldown when Gemini Free daily/minute quota is exhausted so
+// subsequent OCR batches fail over to OpenCode Go in 0ms instead of burning
+// extra round-trips on every 4-slide chunk.
+let geminiQuotaCooldownUntil = 0;
+const GEMINI_QUOTA_COOLDOWN_MS = 5 * 60_000;
+
 async function callOpenCodeVisionFallback(params: {
   apiKey: string;
-  images: Array<{ label: string; base64: string }>;
-  prompt: string;
+  geminiParts: GeminiPart[];
+  timeoutMs?: number;
 }): Promise<
   { ok: true; text: string; model: string } | { ok: false; error: string }
 > {
-  const baseUrl = (
-    process.env.OPENCODE_BASE_URL ?? "https://api.opencode.ai/v1"
-  ).replace(/\/+$/, "");
   const model = (
-    process.env.OPENCODE_OCR_MODEL ?? "deepseek-v4.1-flash"
+    process.env.OPENCODE_OCR_MODEL ?? "gemini-4-argon"
   ).trim();
-
-  const content: Array<
-    | { type: "text"; text: string }
-    | { type: "image_url"; image_url: { url: string } }
-  > = [{ type: "text", text: params.prompt }];
-
-  for (const image of params.images) {
-    content.push({ type: "text", text: image.label });
-    content.push({
-      type: "image_url",
-      image_url: {
-        url: `data:image/png;base64,${image.base64}`,
-      },
-    });
-  }
+  const url = `https://opencode.ai/inference/go/google/v1beta/models/${encodeURIComponent(
+    model
+  )}:streamGenerateContent?alt=sse`;
 
   const payload = {
-    model,
-    temperature: 0.15,
-    response_format: { type: "json_object" },
-    messages: [
+    contents: [
       {
         role: "user",
-        content,
+        parts: params.geminiParts,
       },
     ],
+    generationConfig: {
+      temperature: 0.15,
+      responseMimeType: "application/json",
+      thinkingConfig: { thinkingLevel: "LOW" },
+    },
   };
 
+  const totalTimeoutMs = params.timeoutMs ?? 90_000;
   const response = await ipv4HttpsRequest({
-    url: `${baseUrl}/chat/completions`,
+    url,
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      Accept: "text/event-stream",
       Authorization: `Bearer ${params.apiKey}`,
+      "x-opencode-session": "3almny_ocr_vision",
+      "User-Agent": "3almny/1.0",
     },
     body: JSON.stringify(payload),
-    timeoutMs: 45_000,
+    timeoutMs: Math.min(60_000, totalTimeoutMs),
+    totalTimeoutMs,
     retries: 0,
   });
 
@@ -267,11 +311,7 @@ async function callOpenCodeVisionFallback(params: {
     return { ok: false, error: `OpenCode HTTP ${response.status}` };
   }
 
-  const parsed = response.json<{
-    choices?: Array<{ message?: { content?: string } }>;
-  }>();
-
-  const text = parsed.choices?.[0]?.message?.content?.trim() ?? "";
+  const text = parseGoogleVisionSseOrJson(response.text);
   if (!text) {
     return { ok: false, error: "OpenCode returned empty content." };
   }
@@ -289,10 +329,18 @@ async function invokeVisionWithFailover(params: {
   const openCodeKey = (process.env.OPENCODE_API_KEY ?? "").trim();
   const candidateModels = getGeminiCandidateModels();
 
-  if (geminiKey && candidateModels.length > 0) {
-    // Up to 3 rounds with backoff if every model hits HTTP 429 / 503
-    for (let round = 0; round < 3; round++) {
+  const skipGeminiForCooldown =
+    Boolean(openCodeKey) && Date.now() < geminiQuotaCooldownUntil;
+
+  if (geminiKey && candidateModels.length > 0 && !skipGeminiForCooldown) {
+    // When OpenCode Go Vision is available, try Gemini Free once ($0) and fail over
+    // immediately on 429/503 instead of burning 36s sleeping on exhausted free quota.
+    const maxRounds = openCodeKey ? 1 : 3;
+    let allModelsRateLimited = false;
+
+    for (let round = 0; round < maxRounds; round++) {
       let sawRateLimitOrBusy = false;
+      let rateLimitedCount = 0;
       let suggestedDelayMs = 4_500 * (round + 1);
 
       for (const candidateModel of candidateModels) {
@@ -314,6 +362,9 @@ async function invokeVisionWithFailover(params: {
 
           if (result.status === 429 || result.status === 503) {
             sawRateLimitOrBusy = true;
+            if (result.status === 429) {
+              rateLimitedCount++;
+            }
             if (result.retryAfterMs) {
               suggestedDelayMs = Math.max(suggestedDelayMs, result.retryAfterMs);
             }
@@ -329,11 +380,19 @@ async function invokeVisionWithFailover(params: {
         }
       }
 
-      if (!sawRateLimitOrBusy || round === 2) {
+      if (rateLimitedCount === candidateModels.length) {
+        allModelsRateLimited = true;
+      }
+
+      if (!sawRateLimitOrBusy || round === maxRounds - 1) {
         break;
       }
 
       await sleep(Math.min(18_000, suggestedDelayMs));
+    }
+
+    if (allModelsRateLimited && openCodeKey) {
+      geminiQuotaCooldownUntil = Date.now() + GEMINI_QUOTA_COOLDOWN_MS;
     }
   }
 
@@ -341,8 +400,8 @@ async function invokeVisionWithFailover(params: {
     try {
       const fallback = await callOpenCodeVisionFallback({
         apiKey: openCodeKey,
-        images: params.openCodeImages,
-        prompt: params.openCodePrompt,
+        geminiParts: params.geminiParts,
+        timeoutMs: params.timeoutMs,
       });
       if (fallback.ok) {
         return {
@@ -461,7 +520,7 @@ export async function runSlideBatchVisionOcr(params: {
         label: `=== SLIDE ${s.slideNumber} ===\nlocal_hint: ${s.localRawText.slice(0, 800) || "(none)"}`,
         base64: s.base64,
       })),
-      timeoutMs: 75_000,
+      timeoutMs: 120_000,
     });
 
     if (!providerReply) {

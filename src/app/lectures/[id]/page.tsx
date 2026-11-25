@@ -18,6 +18,7 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { BrandHeader } from "@/components/auth/BrandHeader";
 import { AlmyPixelSprite } from "@/components/mascot/AlmyMascot";
 import {
+  AlmyConfirmModal,
   AlmyInlineLoader,
   AlmyPixelDeskLoader,
   AlmySlideImage,
@@ -32,9 +33,13 @@ import {
   MathBlock,
   RichMathText,
 } from "@/components/math/MathRenderer";
-import { VisualLessonStudio } from "@/components/visual-lesson/VisualLessonStudio";
+import {
+  VisualLessonStudio,
+  type VisualLessonSessionPhase,
+} from "@/components/visual-lesson/VisualLessonStudio";
 import {
   getDemoLectureDetail,
+  getDemoVisualLessonResponse,
   isDemoLectureId,
 } from "@/lib/demo/demo-visual-lessons";
 import {
@@ -44,10 +49,16 @@ import {
 } from "@/lib/lectures/client";
 import type { LectureDetailResponse, SlideDetail } from "@/lib/lectures/types";
 import { formatFileSize } from "@/lib/lectures/validation";
+import {
+  fetchVisualLesson,
+  generateVisualLesson,
+  VisualLessonApiError,
+} from "@/lib/visual-lesson/client";
+import type { VisualLessonReadyResponse } from "@/lib/visual-lesson/types";
 
 const STUDIO_TABS = [
-  { id: "visual", label: "1. Visual Lesson", ready: true },
   { id: "slides", label: "Slides", ready: true },
+  { id: "visual", label: "1. Visual Lesson", ready: true },
   { id: "excalidraw", label: "2. Excalidraw Tutor", ready: false },
   { id: "summary", label: "3. Summary", ready: false },
   { id: "cheatsheet", label: "4. Cheat Sheet", ready: false },
@@ -55,6 +66,11 @@ const STUDIO_TABS = [
 ] as const;
 
 type SlideFilter = "all" | "study_content" | "logistics";
+type ConfirmAction =
+  | null
+  | "generate_visual"
+  | "rebuild_visual"
+  | "rescan_slides";
 
 export default function LectureWorkspacePage() {
   const router = useRouter();
@@ -64,7 +80,15 @@ export default function LectureWorkspacePage() {
 
   const lectureId = params?.id ?? "";
   const isDemoLecture = isDemoLectureId(lectureId);
-  const initialTab = searchParams.get("tab") === "slides" ? "slides" : "visual";
+  const tabParam = searchParams.get("tab");
+  const initialTab =
+    tabParam === "visual"
+      ? "visual"
+      : tabParam === "slides"
+        ? "slides"
+        : isDemoLecture
+          ? "visual"
+          : "slides";
 
   const queueIds = useMemo(() => {
     const raw = searchParams.get("queue");
@@ -81,6 +105,18 @@ export default function LectureWorkspacePage() {
   const [retrying, setRetrying] = useState(false);
   const [filter, setFilter] = useState<SlideFilter>("all");
   const [activeTab, setActiveTab] = useState<string>(initialTab);
+
+  // Page-level non-blocking Visual Lesson session (survives tab switches!)
+  const [visualPhase, setVisualPhase] =
+    useState<VisualLessonSessionPhase>("idle");
+  const [visualData, setVisualData] =
+    useState<VisualLessonReadyResponse | null>(null);
+  const [visualError, setVisualError] = useState<string | null>(null);
+  const [visualRegenerating, setVisualRegenerating] = useState(false);
+  const [showReadyToast, setShowReadyToast] = useState(false);
+
+  // Unified 3almny Pixel Confirmation Pop-Up state
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
 
   useEffect(() => {
     if (isDemoLecture) return;
@@ -141,6 +177,60 @@ export default function LectureWorkspacePage() {
     (detail?.lecture.processingStatus === "extracting" ||
       detail?.lecture.processingStatus === "pending");
 
+  const lectureReady =
+    isDemoLecture || detail?.lecture.processingStatus === "ready";
+
+  // Strict-Mode-safe $0 check for an existing cached Visual Lesson (never auto-generates)
+  useEffect(() => {
+    if (!lectureId) return;
+
+    if (isDemoLecture) {
+      const demo = getDemoVisualLessonResponse(lectureId);
+      if (demo) {
+        setVisualData(demo);
+        setVisualPhase("ready");
+        setVisualError(null);
+      } else {
+        setVisualData(null);
+        setVisualPhase("error");
+        setVisualError("Demo visual lesson not found.");
+      }
+      return;
+    }
+
+    if (!lectureReady) {
+      return;
+    }
+
+    let active = true;
+    setVisualPhase("checking");
+    setVisualError(null);
+
+    fetchVisualLesson(lectureId)
+      .then((res) => {
+        if (!active) return;
+        if (res.status === "ready") {
+          setVisualData(res);
+          setVisualPhase("ready");
+        } else {
+          setVisualData(null);
+          setVisualPhase("not_generated");
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setVisualData(null);
+        setVisualPhase("not_generated");
+        setVisualError(
+          err instanceof VisualLessonApiError ? err.message : null
+        );
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [lectureId, isDemoLecture, lectureReady]);
+
   useEffect(() => {
     if (!isPreparing) return;
     const timer = window.setInterval(() => {
@@ -148,6 +238,76 @@ export default function LectureWorkspacePage() {
     }, 2000);
     return () => window.clearInterval(timer);
   }, [isPreparing, loadDetail]);
+
+  const runVisualGeneration = useCallback(
+    async (force: boolean) => {
+      if (!lectureId || isDemoLecture) return;
+      if (force) {
+        setVisualRegenerating(true);
+      } else {
+        setVisualPhase("generating");
+      }
+      setVisualError(null);
+      setShowReadyToast(false);
+
+      try {
+        const res = await generateVisualLesson(lectureId, { force });
+        setVisualData(res);
+        setVisualPhase("ready");
+        setShowReadyToast(true);
+      } catch (err) {
+        const msg =
+          err instanceof VisualLessonApiError
+            ? err.message
+            : "3almny couldn't build this visual lesson right now. Please try again.";
+        setVisualError(msg);
+        if (!force) {
+          setVisualPhase("error");
+        }
+      } finally {
+        setVisualRegenerating(false);
+      }
+    },
+    [lectureId, isDemoLecture]
+  );
+
+  async function handleTabSelect(tabId: string) {
+    if (tabId !== "visual") {
+      setActiveTab(tabId);
+      return;
+    }
+
+    setShowReadyToast(false);
+
+    if (
+      isDemoLecture ||
+      isPreparing ||
+      !lectureReady ||
+      visualPhase === "ready" ||
+      visualPhase === "generating"
+    ) {
+      setActiveTab("visual");
+      return;
+    }
+
+    if (visualPhase === "checking") {
+      try {
+        const res = await fetchVisualLesson(lectureId);
+        if (res.status === "ready") {
+          setVisualData(res);
+          setVisualPhase("ready");
+          setActiveTab("visual");
+          return;
+        }
+        setVisualPhase("not_generated");
+      } catch {
+        setVisualPhase("not_generated");
+      }
+    }
+
+    // Not generated yet — show 3almny Pixel confirmation pop-up before starting!
+    setConfirmAction("generate_visual");
+  }
 
   async function handleRetry() {
     if (!lectureId || isDemoLecture) return;
@@ -163,6 +323,21 @@ export default function LectureWorkspacePage() {
       );
     } finally {
       setRetrying(false);
+    }
+  }
+
+  function handleConfirmModalAccept() {
+    const action = confirmAction;
+    setConfirmAction(null);
+    if (action === "generate_visual") {
+      setActiveTab("visual");
+      void runVisualGeneration(false);
+    } else if (action === "rebuild_visual") {
+      setActiveTab("visual");
+      void runVisualGeneration(true);
+    } else if (action === "rescan_slides") {
+      setActiveTab("slides");
+      void handleRetry();
     }
   }
 
@@ -326,7 +501,7 @@ export default function LectureWorkspacePage() {
                     <button
                       type="button"
                       disabled={retrying}
-                      onClick={() => void handleRetry()}
+                      onClick={() => setConfirmAction("rescan_slides")}
                       title="Re-scan slides for updated visual notes and formulas"
                       className="btn-tactile rounded-lg bg-[#FAF6EE] px-3.5 py-2 text-xs font-bold text-[#18181B]"
                     >
@@ -381,6 +556,50 @@ export default function LectureWorkspacePage() {
               />
             </section>
 
+            {/* Non-blocking Ready Banner when Visual Lesson finishes while browsing another tab */}
+            {showReadyToast &&
+            activeTab !== "visual" &&
+            visualPhase === "ready" ? (
+              <div
+                data-testid="visual-lesson-ready-banner"
+                className="card-brutal animate-bubble-pop mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#B8E0A8]/45 px-4 py-3"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-[#18181B] bg-[#F4D37B]">
+                    <AlmyPixelSprite size={28} mood="cheering" />
+                  </span>
+                  <div>
+                    <p className="font-display text-sm font-bold text-[#18181B]">
+                      Your 2.5D Visual Lesson is ready!
+                    </p>
+                    <p className="font-mono text-[11px] text-[#57534E]">
+                      3almny finished building your interactive diagrams and
+                      checkpoints.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowReadyToast(false)}
+                    className="cursor-pointer rounded-md px-2.5 py-1.5 font-mono text-[11px] font-bold text-[#57534E] hover:text-[#18181B]"
+                  >
+                    Later
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowReadyToast(false);
+                      setActiveTab("visual");
+                    }}
+                    className="btn-tactile rounded-lg bg-[#E86F51] px-3.5 py-1.5 font-mono text-xs font-bold text-[#FFFDF8]"
+                  >
+                    Open Visual Lesson
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
             {/* Studio Tabs Bar */}
             <nav
               aria-label="Lecture Study Tools"
@@ -388,33 +607,76 @@ export default function LectureWorkspacePage() {
             >
               {STUDIO_TABS.map((tab) => {
                 const isActive = activeTab === tab.id;
+                const isVisualTab = tab.id === "visual";
+                const isVisualBuilding =
+                  isVisualTab &&
+                  (visualPhase === "generating" || visualRegenerating);
+                const isVisualReady =
+                  isVisualTab &&
+                  !isDemoLecture &&
+                  !isVisualBuilding &&
+                  visualPhase === "ready";
+
                 return (
                   <button
                     key={tab.id}
                     type="button"
                     data-testid={`studio-tab-${tab.id}`}
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`cursor-pointer rounded-lg border-[1.5px] px-3.5 py-2 font-mono text-xs font-bold transition-all ${
+                    onClick={() => void handleTabSelect(tab.id)}
+                    className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border-[1.5px] px-3.5 py-2 font-mono text-xs font-bold transition-all ${
                       isActive
                         ? "border-[#18181B] bg-[#F4D37B] text-[#18181B] shadow-[3px_3px_0px_#18181B]"
                         : "border-[#D8CFC0] bg-[#FFFDF8] text-[#57534E] hover:border-[#18181B] hover:text-[#18181B]"
                     }`}
                   >
-                    {tab.label}
+                    <span>{tab.label}</span>
+                    {isVisualBuilding ? (
+                      <span
+                        data-testid="visual-tab-building-badge"
+                        className="inline-flex items-center gap-1 rounded-full border border-[#18181B] bg-[#FAF6EE] px-2 py-0.5 text-[10px] font-bold text-[#18181B]"
+                      >
+                        <span className="animate-almy-bob inline-flex">
+                          <AlmyPixelSprite size={13} mood="studying" />
+                        </span>
+                        <span>Building...</span>
+                      </span>
+                    ) : isVisualReady ? (
+                      <span
+                        data-testid="visual-tab-ready-badge"
+                        className="rounded-full border border-[#18181B] bg-[#B8E0A8] px-1.5 py-0.5 text-[9.5px] font-bold text-[#18181B]"
+                      >
+                        Ready
+                      </span>
+                    ) : null}
                   </button>
                 );
               })}
             </nav>
 
-            {activeTab === "visual" ? (
-              <VisualLessonStudio
-                lectureId={lectureId}
-                lectureReady={detail.lecture.processingStatus === "ready"}
-                isPreparing={isPreparing}
-                slides={detail.slides}
-                isDemoMode={isDemoLecture}
-              />
-            ) : activeTab !== "slides" ? (
+            {/* Persistent Visual Lesson Session — stays mounted once ready or building so switching tabs is instant */}
+            {activeTab === "visual" ||
+            visualPhase === "ready" ||
+            visualPhase === "generating" ? (
+              <div className={activeTab === "visual" ? "block" : "hidden"}>
+                <VisualLessonStudio
+                  lectureId={lectureId}
+                  lectureReady={lectureReady}
+                  isPreparing={isPreparing}
+                  slides={detail.slides}
+                  isDemoMode={isDemoLecture}
+                  isVisible={activeTab === "visual"}
+                  sessionPhase={visualPhase}
+                  sessionData={visualData}
+                  sessionError={visualError}
+                  regenerating={visualRegenerating}
+                  onRequestBuild={() => setConfirmAction("generate_visual")}
+                  onRequestRebuild={() => setConfirmAction("rebuild_visual")}
+                  onSwitchToSlides={() => setActiveTab("slides")}
+                />
+              </div>
+            ) : null}
+
+            {activeTab !== "visual" && activeTab !== "slides" ? (
               <section className="panel-calm mt-5 p-8">
                 <AlmyInteractiveStage
                   badge="COMING SOON"
@@ -425,7 +687,9 @@ export default function LectureWorkspacePage() {
                   description={`Your ${detail.slides.length} slides are ready and saved. This study mode is up next.`}
                 />
               </section>
-            ) : (
+            ) : null}
+
+            {activeTab === "slides" ? (
               <section className="mt-5">
                 <div className="flex flex-wrap gap-2">
                   {(
@@ -486,10 +750,58 @@ export default function LectureWorkspacePage() {
                   </div>
                 )}
               </section>
-            )}
+            ) : null}
           </>
         )}
       </main>
+
+      {/* Unified 3almny Pixel Confirmation Modal */}
+      <AlmyConfirmModal
+        open={confirmAction === "generate_visual"}
+        badge="2.5D VISUAL STUDIO"
+        title="Build Your 2.5D Visual Lesson?"
+        description="3almny will turn your study slides into animated 2.5D diagrams, equation breakdowns, flashcards, and quick checkpoints."
+        highlights={[
+          "Skips intro & schedule slides automatically",
+          "Saved permanently so future opens are instant",
+          "Takes about 1–2 minutes for a full lecture deck",
+        ]}
+        reassurance="You can switch back to Slides or any other tab while 3almny builds this in the background!"
+        confirmLabel="Start Visualizing"
+        cancelLabel="Stay on Slides"
+        confirmTone="coral"
+        mood="studying"
+        onConfirm={handleConfirmModalAccept}
+        onCancel={() => setConfirmAction(null)}
+      />
+
+      <AlmyConfirmModal
+        open={confirmAction === "rebuild_visual"}
+        badge="FRESH REBUILD"
+        title="Rebuild This Visual Lesson?"
+        description="3almny will generate a brand-new set of 2.5D visual scenes and checkpoints from your slides, replacing the saved version."
+        reassurance="You can keep reading Slides while the fresh visual lesson builds."
+        confirmLabel="Rebuild Lesson"
+        cancelLabel="Keep Current"
+        confirmTone="butter"
+        mood="thinking"
+        onConfirm={handleConfirmModalAccept}
+        onCancel={() => setConfirmAction(null)}
+      />
+
+      <AlmyConfirmModal
+        open={confirmAction === "rescan_slides"}
+        badge="SLIDE RE-SCAN"
+        title="Re-scan All Lecture Slides?"
+        description="3almny will re-read your PDF from scratch to refresh slide images, extracted equations, and diagram study notes."
+        reassurance="Only needed if you want to refresh extracted slide notes — your PDF stays safely saved."
+        confirmLabel="Re-scan Slides"
+        cancelLabel="Cancel"
+        confirmTone="butter"
+        mood="coffee"
+        onConfirm={handleConfirmModalAccept}
+        onCancel={() => setConfirmAction(null)}
+      />
     </div>
   );
 }

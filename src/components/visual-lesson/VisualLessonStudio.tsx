@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RefreshCw, Sparkles } from "lucide-react";
+import { ArrowLeft, RefreshCw, Sparkles } from "lucide-react";
 import {
   AlmyPixelSprite,
   type MascotMood,
@@ -28,14 +28,9 @@ import type {
   PlaybackSpeed,
   VisualEngineProps,
 } from "@/components/visual-lesson/engines/types";
-import {
-  getDemoVisualLessonResponse,
-  gradeDemoCheckpoint,
-} from "@/lib/demo/demo-visual-lessons";
+import { gradeDemoCheckpoint } from "@/lib/demo/demo-visual-lessons";
 import type { SlideDetail } from "@/lib/lectures/types";
 import {
-  fetchVisualLesson,
-  generateVisualLesson,
   submitVisualCheckpoint,
   updateVisualLessonProgress,
   VisualLessonApiError,
@@ -50,6 +45,7 @@ import {
   type VisualLessonBlueprint,
   type VisualLessonMeta,
   type VisualLessonProgressState,
+  type VisualLessonReadyResponse,
   type VisualModule,
 } from "@/lib/visual-lesson/types";
 
@@ -68,12 +64,28 @@ const METRIC_TONE_CLASSES: Record<MetricTone, string> = {
   dark: "bg-[#232326] text-[#FAF6EE]",
 };
 
+export type VisualLessonSessionPhase =
+  | "idle"
+  | "checking"
+  | "not_generated"
+  | "generating"
+  | "ready"
+  | "error";
+
 interface VisualLessonStudioProps {
   lectureId: string;
   lectureReady: boolean;
   isPreparing: boolean;
   slides: SlideDetail[];
   isDemoMode?: boolean;
+  isVisible?: boolean;
+  sessionPhase: VisualLessonSessionPhase;
+  sessionData: VisualLessonReadyResponse | null;
+  sessionError: string | null;
+  regenerating: boolean;
+  onRequestBuild: () => void;
+  onRequestRebuild: () => void;
+  onSwitchToSlides: () => void;
 }
 
 export function VisualLessonStudio({
@@ -82,17 +94,24 @@ export function VisualLessonStudio({
   isPreparing,
   slides,
   isDemoMode = false,
+  isVisible = true,
+  sessionPhase,
+  sessionData,
+  sessionError,
+  regenerating,
+  onRequestBuild,
+  onRequestRebuild,
+  onSwitchToSlides,
 }: VisualLessonStudioProps) {
-  const [blueprint, setBlueprint] = useState<VisualLessonBlueprint | null>(null);
-  const [progress, setProgress] = useState<VisualLessonProgressState>(
-    createEmptyVisualLessonProgress
+  const [blueprint, setBlueprint] = useState<VisualLessonBlueprint | null>(
+    sessionData?.blueprint ?? null
   );
-  const [meta, setMeta] = useState<VisualLessonMeta | null>(null);
-  const [phase, setPhase] = useState<
-    "loading" | "generating" | "ready" | "error"
-  >("loading");
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [regenerating, setRegenerating] = useState(false);
+  const [progress, setProgress] = useState<VisualLessonProgressState>(
+    sessionData?.progress ?? createEmptyVisualLessonProgress()
+  );
+  const [meta, setMeta] = useState<VisualLessonMeta | null>(
+    sessionData?.meta ?? null
+  );
 
   const [activeModuleId, setActiveModuleId] = useState<string>("");
   const [stepIndex, setStepIndex] = useState<number>(0);
@@ -117,7 +136,7 @@ export function VisualLessonStudio({
   );
   const [companionHop, setCompanionHop] = useState(false);
 
-  const initStartedRef = useRef<string | null>(null);
+  const hydratedSignatureRef = useRef<string | null>(null);
 
   const triggerCompanion = useCallback((mood: MascotMood, text: string) => {
     setCompanionMood(mood);
@@ -139,141 +158,45 @@ export function VisualLessonStudio({
     [blueprint]
   );
 
-  const hydrateReadyData = useCallback(
-    (
-      nextBlueprint: VisualLessonBlueprint,
-      nextProgress: VisualLessonProgressState,
-      nextMeta: VisualLessonMeta
-    ) => {
-      setBlueprint(nextBlueprint);
-      setProgress(nextProgress);
-      setMeta(nextMeta);
-
-      const modules = nextBlueprint.folders.flatMap((f) => f.modules);
-      const savedMod = modules.find(
-        (m) => m.moduleId === nextProgress.lastModuleId
-      );
-      const initialMod = savedMod ?? modules[0];
-      if (initialMod) {
-        setActiveModuleId(initialMod.moduleId);
-        const maxStep = Math.max(0, initialMod.steps.length - 1);
-        const restoredStep =
-          savedMod && nextProgress.lastStepIndex <= maxStep
-            ? nextProgress.lastStepIndex
-            : 0;
-        setStepIndex(restoredStep);
-      } else {
-        setActiveModuleId("");
-        setStepIndex(0);
-      }
-
-      setPhase("ready");
-      setErrorMsg(null);
-    },
-    []
-  );
-
-  const runGeneration = useCallback(
-    async (force: boolean) => {
-      if (isDemoMode) return;
-      if (force) {
-        setRegenerating(true);
-      } else {
-        setPhase("generating");
-      }
-      setErrorMsg(null);
-
-      try {
-        const res = await generateVisualLesson(lectureId, { force });
-        hydrateReadyData(res.blueprint, res.progress, res.meta);
-        triggerCompanion(
-          "cheering",
-          "Fresh visual lesson ready! Jump in and explore each step."
-        );
-      } catch (err) {
-        const msg =
-          err instanceof VisualLessonApiError
-            ? err.message
-            : "3almny couldn't build this visual lesson right now. Please try again.";
-        setErrorMsg(msg);
-        if (!force) {
-          setPhase("error");
-        }
-      } finally {
-        setRegenerating(false);
-      }
-    },
-    [lectureId, isDemoMode, hydrateReadyData, triggerCompanion]
-  );
-
-  // Initial load effect
+  // Hydrate cleanly whenever a new blueprint/rebuild arrives from the page session
   useEffect(() => {
-    if (!lectureId) return;
+    if (!sessionData) return;
+    const signature = `${lectureId}::${sessionData.meta.updatedAt}::${sessionData.blueprint.folders.length}`;
+    if (hydratedSignatureRef.current === signature) return;
+    hydratedSignatureRef.current = signature;
 
-    if (isDemoMode) {
-      const demo = getDemoVisualLessonResponse(lectureId);
-      if (demo) {
-        hydrateReadyData(demo.blueprint, demo.progress, demo.meta);
-      } else {
-        setErrorMsg("Demo visual lesson not found.");
-        setPhase("error");
-      }
-      return;
+    setBlueprint(sessionData.blueprint);
+    setProgress(sessionData.progress);
+    setMeta(sessionData.meta);
+
+    const modules = sessionData.blueprint.folders.flatMap((f) => f.modules);
+    const savedMod = modules.find(
+      (m) => m.moduleId === sessionData.progress.lastModuleId
+    );
+    const initialMod = savedMod ?? modules[0];
+    if (initialMod) {
+      setActiveModuleId(initialMod.moduleId);
+      const maxStep = Math.max(0, initialMod.steps.length - 1);
+      const restoredStep =
+        savedMod && sessionData.progress.lastStepIndex <= maxStep
+          ? sessionData.progress.lastStepIndex
+          : 0;
+      setStepIndex(restoredStep);
+    } else {
+      setActiveModuleId("");
+      setStepIndex(0);
     }
 
-    if (!lectureReady) {
-      return;
+    if (!isDemoMode && !sessionData.meta.cached) {
+      triggerCompanion(
+        "cheering",
+        "Your interactive 2.5D visual lesson is ready!"
+      );
     }
+  }, [lectureId, sessionData, isDemoMode, triggerCompanion]);
 
-    if (initStartedRef.current === lectureId) {
-      return;
-    }
-    initStartedRef.current = lectureId;
-
-    let cancelled = false;
-
-    async function loadOrGenerate() {
-      setPhase("loading");
-      setErrorMsg(null);
-      try {
-        const res = await fetchVisualLesson(lectureId);
-        if (cancelled) return;
-        if (res.status === "ready") {
-          hydrateReadyData(res.blueprint, res.progress, res.meta);
-          return;
-        }
-        // Not yet generated — generate automatically
-        setPhase("generating");
-        const generated = await generateVisualLesson(lectureId, {
-          force: false,
-        });
-        if (cancelled) return;
-        hydrateReadyData(
-          generated.blueprint,
-          generated.progress,
-          generated.meta
-        );
-        triggerCompanion(
-          "cheering",
-          "Your interactive 2.5D visual lesson is ready!"
-        );
-      } catch (err) {
-        if (cancelled) return;
-        const msg =
-          err instanceof VisualLessonApiError
-            ? err.message
-            : "Could not open this visual lesson right now.";
-        setErrorMsg(msg);
-        setPhase("error");
-      }
-    }
-
-    void loadOrGenerate();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [lectureId, lectureReady, isDemoMode, hydrateReadyData, triggerCompanion]);
+  const phase = sessionPhase;
+  const errorMsg = sessionError;
 
   const activeModuleIdx = Math.max(
     0,
@@ -436,9 +359,9 @@ export function VisualLessonStudio({
     setIsPlaying(true);
   }, []);
 
-  // Desktop keyboard shortcuts (←, →, Space, R) — ignored inside inputs & flashcard deck
+  // Desktop keyboard shortcuts (←, →, Space, R) — ignored when tab is hidden, inside inputs, or flashcard deck
   useEffect(() => {
-    if (phase !== "ready" || isFlashcardModule) return;
+    if (!isVisible || phase !== "ready" || isFlashcardModule) return;
 
     function onKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
@@ -469,7 +392,7 @@ export function VisualLessonStudio({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [phase, isFlashcardModule, handleNext, handlePrev, handleReplay]);
+  }, [isVisible, phase, isFlashcardModule, handleNext, handlePrev, handleReplay]);
 
   const submitCheckpointPayload = useCallback(
     async (req: SubmitCheckpointRequest) => {
@@ -577,37 +500,104 @@ export function VisualLessonStudio({
   // Preparing state (PDF slides still extracting)
   if (!isDemoMode && (isPreparing || !lectureReady)) {
     return (
-      <section className="mt-5">
+      <section className="mt-5 space-y-3">
         <AlmyPixelDeskLoader
           title="Finishing your slide scan first..."
           messages={[
             "Reading your slides, diagrams, and formulas...",
-            "Your interactive 2.5D visual lesson will build automatically right after!",
+            "Once your slides are ready, you can build your 2.5D visual lesson anytime!",
           ]}
         />
+        <div className="flex justify-center">
+          <button
+            type="button"
+            onClick={onSwitchToSlides}
+            className="btn-tactile rounded-lg bg-[#FFFDF8] px-4 py-2 font-mono text-xs font-bold text-[#18181B]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back to Slides</span>
+          </button>
+        </div>
       </section>
     );
   }
 
-  // Loading / Generating state (Unified 3almny Pixel Loader)
-  if (phase === "loading" || phase === "generating") {
+  // Checking / Generating state (Unified 3almny Pixel Loader — non-blocking!)
+  if (phase === "checking" || phase === "generating") {
     return (
-      <section className="mt-5" data-testid="visual-lesson-loading">
+      <section className="mt-5 space-y-3" data-testid="visual-lesson-loading">
         <AlmyPixelDeskLoader
           title={
             phase === "generating"
               ? "Building your 2.5D visual lesson"
-              : "Opening your visual lesson..."
+              : "Checking for saved visual lesson..."
           }
           messages={
             phase === "generating"
               ? GENERATION_MESSAGES
               : [
-                  "Opening your saved visual scenes...",
+                  "Checking your saved visual scenes...",
                   "Loading your progress and checkpoints...",
                 ]
           }
         />
+        {phase === "generating" ? (
+          <div className="panel-calm flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <p className="font-mono text-xs text-[#57534E]">
+              Building in the background — feel free to keep browsing Slides or
+              other study modes!
+            </p>
+            <button
+              type="button"
+              data-testid="browse-slides-while-building"
+              onClick={onSwitchToSlides}
+              className="btn-tactile shrink-0 rounded-lg bg-[#F4D37B] px-3.5 py-1.5 font-mono text-xs font-bold text-[#18181B]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Browse Slides While Building</span>
+            </button>
+          </div>
+        ) : null}
+      </section>
+    );
+  }
+
+  // Not yet generated (opt-in CTA — never auto-runs without user confirmation)
+  if (phase === "not_generated" || phase === "idle") {
+    return (
+      <section
+        className="panel-calm mt-5 p-8 text-center"
+        data-testid="visual-lesson-not-generated"
+      >
+        <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-xl border-2 border-[#18181B] bg-[#F4D37B] shadow-[3px_3px_0px_#18181B]">
+          <AlmyPixelSprite size={44} mood="studying" />
+        </div>
+        <h3 className="font-display text-lg font-bold text-[#18181B]">
+          Ready to visualize this lecture in 2.5D?
+        </h3>
+        <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-[#57534E]">
+          3almny will transform your study slides into step-by-step animated
+          2.5D diagrams, math breakdowns, flashcards, and quick checkpoints.
+        </p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          <button
+            type="button"
+            onClick={onSwitchToSlides}
+            className="btn-tactile rounded-lg bg-[#FAF6EE] px-4 py-2 font-mono text-xs font-bold text-[#18181B]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back to Slides</span>
+          </button>
+          <button
+            type="button"
+            data-testid="visual-lesson-build-cta"
+            onClick={onRequestBuild}
+            className="btn-tactile rounded-lg bg-[#E86F51] px-4 py-2 font-mono text-xs font-bold text-[#FFFDF8]"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Build Visual Lesson</span>
+          </button>
+        </div>
       </section>
     );
   }
@@ -625,17 +615,24 @@ export function VisualLessonStudio({
         <p className="mx-auto mt-1.5 max-w-md text-xs text-[#57534E]">
           {errorMsg ?? "We couldn't build this visual lesson yet."}
         </p>
-        <button
-          type="button"
-          onClick={() => {
-            initStartedRef.current = null;
-            void runGeneration(false);
-          }}
-          className="btn-tactile mt-4 rounded-lg bg-[#F4D37B] px-4 py-2 font-mono text-xs font-bold text-[#18181B]"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          <span>Build Visual Lesson</span>
-        </button>
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+          <button
+            type="button"
+            onClick={onSwitchToSlides}
+            className="btn-tactile rounded-lg bg-[#FAF6EE] px-4 py-2 font-mono text-xs font-bold text-[#18181B]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back to Slides</span>
+          </button>
+          <button
+            type="button"
+            onClick={onRequestBuild}
+            className="btn-tactile rounded-lg bg-[#F4D37B] px-4 py-2 font-mono text-xs font-bold text-[#18181B]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Build Visual Lesson</span>
+          </button>
+        </div>
       </section>
     );
   }
@@ -663,7 +660,7 @@ export function VisualLessonStudio({
     module: activeModule,
     step: activeStep,
     stepIndex,
-    isPlaying,
+    isPlaying: isPlaying && isVisible,
     playbackSpeed,
     replayNonce,
     activeCheckpoint,
@@ -741,7 +738,7 @@ export function VisualLessonStudio({
           <button
             type="button"
             disabled={regenerating}
-            onClick={() => void runGeneration(true)}
+            onClick={onRequestRebuild}
             title="Rebuild this visual lesson freshly from your slides"
             className="btn-tactile shrink-0 rounded-lg bg-[#FAF6EE] px-3 py-1.5 font-mono text-[11px] font-bold text-[#18181B]"
           >
