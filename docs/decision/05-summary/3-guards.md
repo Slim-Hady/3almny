@@ -1,11 +1,19 @@
-# FR-5: Summary (Detailed & Fast) — Guards
+# FR-5: Summary (Detailed & Fast) — Guards & Edge Cases
 
-## Input Guards
-- **Per-PDF Isolation:** Only slides from one `pdfId` are passed per call.
-- **Anti-Injection:** Lecture text is isolated inside `<lecture_slides>` tags.
+## 1. Input Guards
+- **Per-PDF Isolation:** Strictly one `pdfId` per generation call. Multi-PDF requests execute sequentially (`1 → 2 → 3`).
+- **Context Hygiene:** Strips blank pages and repeated footers before building prompt payload.
 
-## Output Guards
-- **Valid `slideNumber` Guard:** Software checks every returned `slideNumbers` entry is between `1` and `pdf.totalSlides` before fetching its R2 PNG URL (prevents broken images!).
-- **DeepSeek Whitespace Guard:** Rejects empty/whitespace-only responses and triggers automatic retry/fallback.
-- **Zod Schema Guard:** Validates `DetailedSummarySchema` or `FastSummarySchema` with 1x auto-retry on mismatch.
-- **KaTeX Safety Guard:** Malformed LaTeX strings fall back cleanly to monospace text instead of crashing PDF generation.
+## 2. Output & PDF Export Guards
+- **Valid `slideNumbers` & `primaryImageSlide` Guard:** Software validates every slide index is within `1..totalSlides` before signing R2 PNG URLs (prevents broken images in HTML & exported PDF!).
+- **DeepSeek Whitespace Guard + Zod Self-Healing Retry:** Rejects empty `"   "` replies, validates full schema via Zod, retries once with exact error, falls back to `gemini-3.5-flash-lite`.
+- **KaTeX Safety Guard:** Invalid LaTeX equations gracefully render in a styled monospace box instead of crashing PDF export.
+
+## 3. Edge Cases Handled
+| Edge Case | Guard Behavior |
+| :--- | :--- |
+| **Huge 100-Slide Lecture** | Splits into topic chunks of ~35 slides, merges `sections[]` in order, and guarantees PDF pagination breaks cleanly *between* cards (`break-inside: avoid`) so slide images never slice in half! |
+| **Incremental Reveal Slides (Slides 10, 11, 12)** | Merges them into one section and embeds `primaryImageSlide: 12` (the complete version) instead of printing 3 nearly identical images. |
+| **All-Logistics / Syllabus PDF** | Renders `logisticsNote` cleanly without crashing on empty `sections[]`. |
+| **Broken / Missing R2 Slide Image** | Falls back to a clean bordered placeholder badge (`Slide X`) instead of failing PDF generation. |
+| **PDF Download Timeout on Slow Network** | Caches rendered summary JSON in DB so clicking **Download PDF** again regenerates the print file locally in `< 2s` with `$0` AI calls. |

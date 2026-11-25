@@ -6,8 +6,9 @@ All AI calls in 3almny go through **one shared backend AI Harness**. No feature 
 
 1. [1-providers-and-models.md](file:///home/mohamedhady/coding/AI_eduaction/docs/ai/1-providers-and-models.md) — Exact models we have (**OpenCode Go** + **Gemini Free** + **Browser Voice**), URLs, headers, and limits.
 2. [2-harness-architecture.md](file:///home/mohamedhady/coding/AI_eduaction/docs/ai/2-harness-architecture.md) — How the central software `AIHarness` routes requests, retries, and falls back.
-3. [3-guards-and-safety.md](file:///home/mohamedhady/coding/AI_eduaction/docs/ai/3-guards-and-safety.md) — Input & output guards (grounding, anti-injection, Zod schema check, DeepSeek quirk guard).
+3. [3-guards-and-safety.md](file:///home/mohamedhady/coding/AI_eduaction/docs/ai/3-guards-and-safety.md) — Input, output, and edge-case guards (grounding, anti-injection, anti-sycophancy, Zod check, DeepSeek quirk guard).
 4. [4-caching-and-quotas.md](file:///home/mohamedhady/coding/AI_eduaction/docs/ai/4-caching-and-quotas.md) — How we stay fast, `$0` on repeat opens, and safe inside OpenCode Go & Gemini Free quotas.
+5. [5-prompt-engineering-standards.md](file:///home/mohamedhady/coding/AI_eduaction/docs/ai/5-prompt-engineering-standards.md) — Andrew Ng's 7 professional prompting principles applied across all 3almny prompts.
 
 ## Big Picture
 
