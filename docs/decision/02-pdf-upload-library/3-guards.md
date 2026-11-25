@@ -6,6 +6,6 @@
 - **Page Cap Protection:** Warn if a PDF exceeds 120 pages (still allowed, processed in safe slide batches).
 - **Ownership Guard:** Only the owning `userId` can view, process, or delete a `pdfId`.
 
-## OCR AI Guards (Scanned Slides Only)
-- **Trigger Threshold:** Only call OCR if local text extraction yields `< 30 chars` (prevents wasting Vision tokens on normal text slides).
-- **Zod Output Guard:** Validates `{ slideText, equationsLatex, diagramDescription }` and falls back to empty text + `slideImageUrl` if OCR fails so upload never hangs.
+## OCR AI Guards (Scanned & Diagram Slides)
+- **2-Signal Trigger (100% Content Coverage):** Call Vision OCR if `rawText.length < 30` **OR** `hasEmbeddedVisual === true` (ignoring small images repeated across >50% of slides, like university logos/footers).
+- **Zod Output Guard:** Validates `{ slideText, equationsLatex, diagramDescription }` and falls back to local text + `slideImageUrl` if OCR fails so upload never hangs.

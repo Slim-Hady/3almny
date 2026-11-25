@@ -4,7 +4,9 @@
 ```text
 System:
 Organize this lecture into numbered Topics (01, 02, 03...) for an Excalidraw tutor board.
-For each topic, output ordered sub-steps (1.1, 1.2...) containing:
+Rule: Do NOT create a full topic frame for course overview, syllabus, or grading slides —
+mention any logistics briefly in 2–3 lines at the start, then focus only on real study material.
+For each study topic, output ordered sub-steps (1.1, 1.2...) containing:
 - spokenScript (2-3 simple English sentences for TTS + CC captions)
 - boardNodes (short handwritten labels/boxes/arrows inside this topic frame)
 - isRelatedToPrevious (boolean + arrowLabel if related)

@@ -100,6 +100,12 @@ The Visual Lesson is **never a static picture**. Every visualizable concept must
   - **Block Drops & Lifts:** New 3D cubes drop into slots with spring easing; active theory layers smoothly slide out/lift up while inactive layers dim.
   - **Callout & Code Sync:** As each animation beat plays, the matching line in the right-hand pseudocode / state table highlights in sync.
 - **Full Playback Controls:** Every visual lesson includes working **`Play` / `Pause`**, **`Replay` (`R`)**, and a bottom horizontal **`IN THIS LESSON` step timeline** (`←` / `→` keyboard navigation).
+- **Left Collapsible Topic Folder Sidebar *(Algo Lab / System Design Style)*:**
+  - When a lecture contains multiple topics, a clean left sidebar renders collapsible **Topic Folders** (`📁 01 · Topic Name`) containing nested sub-topics/steps (`↳ 1.1`, `↳ 1.2`) in `JetBrains Mono` / `Plus Jakarta Sans` so students see the full lecture map at a glance.
+  - When a lecture is short (1 topic or 1 slide), the sidebar gracefully simplifies to a single flat lesson item instead of forcing empty folders.
+- **Visualize First, Interactive Flashcards Second, Zero Logistics:**
+  - **Never include course overview, grading policy, office hours, or "Thank You" slides** inside the Visual Lesson.
+  - Visualize as many study concepts as possible with the 5 animated 2.5D engines. For genuinely plain verbal definitions/facts that do not need a diagram, render a tactile **Interactive Flip Flashcard Deck** (Warm Cream & Butter Yellow Neo-Brutalist cards, click/`Space` to flip Front Question → Back Simple-English Answer + `Got It` / `Review Again`) so even text-only concepts stay active recall.
 - **Real Engine Requirements (No Fake Substitutes in Production):**
   - **PDF Ingestion:** Real PDF upload + actual slide rendering/cropping so Summary injects genuine professor slide images.
   - **Excalidraw:** Real embedded **Excalidraw** component/API (not a rough custom canvas).
@@ -108,10 +114,10 @@ The Visual Lesson is **never a static picture**. Every visualizable concept must
 
 ## 7. UI/UX Principles
 
-1. **One Clean Workspace, 4 Tabs:** Top navigation switches smoothly between `1. Visual Lesson`, `2. Excalidraw Tutor` (`2.1 Live Tutor` / `2.2 Guided Check` / `2.3 Teach It Back`), `3. Summary`, and `4. Slide Chatbot`.
-2. **Never Crowd the Canvas:** Isometric scenes display **3–6 clean 3D elements** with short 1–3 word pill labels; explanations live in the right-hand micro-step card.
+1. **One Clean Workspace, 5 Tabs:** Top navigation switches smoothly between `1. Visual Lesson`, `2. Excalidraw Tutor` (`2.1 Live Tutor` / `2.2 Guided Check` / `2.3 Teach It Back`), `3. Summary`, `4. Cheat Sheet`, and `5. Slide Chatbot`.
+2. **Never Crowd the Canvas:** Isometric scenes display **3–6 clean 3D elements** with short 1–3 word pill labels; explanations live in the right-hand micro-step card, while topic navigation lives in the collapsible left folder sidebar.
 3. **Zero-Friction Active Recall:** Mic button (`Hold to Speak`) drops spoken words directly onto Excalidraw as clean notes so students don't fight formatting while thinking.
-4. **Keyboard-Friendly Flow:** `Left` / `Right` navigate steps, `Space` plays/pauses, `R` replays animations, `S` toggles the Split-Screen Slide Chatbot.
+4. **Keyboard-Friendly Flow:** `Left` / `Right` navigate steps, `Space` plays/pauses (or flips flashcards), `R` replays animations, `S` toggles the Split-Screen Slide Chatbot.
 5. **Playful, Never Annoying:** Every buddy pop-up auto-dismisses softly and includes a quiet mute/hide toggle in the corner.
 
 ---

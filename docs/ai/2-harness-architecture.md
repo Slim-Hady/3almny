@@ -56,4 +56,6 @@ export const TASK_ROUTES = {
 };
 ```
 
-> **1-Model Mode:** Need to test with just 1 model? Point every entry in `TASK_ROUTES` to `go:gemini-4-argon` or `go:deepseek-v4.1-flash`. Zero feature code changes!
+> **1-Model / Dev Free Mode:**
+> - Set `DEV_FREE_MODELS=true` in `.env` while coding/testing to route all tasks to `gemini:gemini-3.5-flash-lite` (500 RPD free) so you burn **`$0`** of OpenCode Go tokens during development.
+> - Set `DEV_FREE_MODELS=false` for demo day & production so hard tasks automatically use `go:gemini-4-argon` and high-volume tasks use `go:deepseek-v4.1-flash`. Zero feature code changes!

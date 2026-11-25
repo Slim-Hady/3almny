@@ -1,8 +1,10 @@
 # FR-2: PDF Upload & Library — Prompts
 
-Most PDFs have digital text and need **zero AI prompts** (fast local text extraction).
+Pure digital-text slides need **zero AI prompts** (100% local `pdf.js` extraction).
 
-AI is called **only on scanned/image-only slides** (where local digital text is `< 30 characters`, e.g., empty or just a page number/footer).
+AI Vision OCR is called on any slide where **either**:
+- Local digital text is **`< 30 characters`** (scanned/photo slide), **OR**
+- An **embedded chart/diagram image** is detected on the slide (ignoring tiny repeated headers/logos).
 
 ## Scanned Slide OCR Prompt (`ocr_slide_v1`)
 ```text

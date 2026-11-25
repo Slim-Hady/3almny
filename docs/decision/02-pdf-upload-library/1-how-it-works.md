@@ -9,16 +9,20 @@ flowchart LR
     S1 --> R2["Upload to Cloudflare R2\n(Presigned URL)"]
     R2 --> S2["Status: Uploaded -> Extracting Slides"]
     S2 --> P["Parse Each Page (pdf.js / mupdf)\nExtract Text + Render Slide PNG"]
-    P --> C{"Digital text < 30 chars?\n(Scanned / Image-Only Slide)"}
+    P --> C{"Text < 30 chars\nOR Embedded Diagram?"}
     C -->|Yes| OCR["Run Free Vision OCR\n(gemini-3.5-flash-lite)"]
-    C -->|No| DB["Save Slides in DB\n+ PNGs in R2"]
+    C -->|No (Pure Digital Text)| DB["Save Slides in DB\n+ PNGs in R2"]
     OCR --> DB
     DB --> Ready["Status: Ready\n(Opens Isolated Lecture Workspace)"]
 ```
 
 ## Why It Works Like This
 - **Split statuses (`Uploading` vs `Extracting Slides`):** Students immediately see whether a failure happened on their internet upload or during slide parsing, and can click **Retry**.
-- **Why `< 30 characters` triggers OCR:** Normal PowerPoint/LaTeX PDFs contain digital text that `pdf.js` reads locally for `$0`. Scanned or photo-only slides have either `0` characters or just a tiny footer/page number (e.g., `"Slide 14"` = 8 chars). Checking `< 30 chars` catches scanned slides automatically without wasting AI calls on normal slides.
-- **Parse once, reuse across all 5 features:** Every slide's text and PNG image (`slideImageUrl` in R2) is saved once—so Visual Lesson, Excalidraw, Detailed Summary, Cheat Sheet, and Slide Chatbot all read the exact same clean data for `$0` re-parsing.
+- **How we guarantee 100% of PDF content is captured:** Checking `< 30 chars` alone would miss a slide that has a digital title (60 chars) **plus a pasted diagram image**. So `pdf.js` checks **two signals** locally for `$0`:
+  1. `text.length < 30` (scanned/photo slide or empty slide with just a page footer), **OR**
+  2. `hasEmbeddedVisual` (slide contains a real image/chart/figure larger than a small repeated university logo).
+  - If **either** is true → send that slide's PNG to Free Vision OCR (`gemini-3.5-flash-lite`) to extract text + **fully describe** every diagram.
+  - If **neither** is true → pure digital text slide; local parsing already captured 100% of its content for `$0`.
+- **Parse once, reuse across all 5 features:** Every slide's text, full diagram description, and PNG image (`slideImageUrl` in R2) is saved once—so all 5 features reuse it for `$0` re-parsing.
 - **Per-PDF isolation:** Each PDF gets its own `pdfId`. Multi-PDF actions queue strictly `PDF 1 → PDF 2 → PDF 3` (never merged).
 - **Delete PDF:** Removes the PDF, its slide PNGs from R2, and all linked DB sessions cleanly.

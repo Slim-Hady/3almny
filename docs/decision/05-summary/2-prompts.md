@@ -18,7 +18,10 @@ For each meaningful slide (or merged slide group), return JSON:
     }
   ]
 }
-Rule: Always include exact slideNumbers so our app injects the real slide photo.
+Rule:
+- Always include exact slideNumbers so our app injects the real slide photo.
+- Do NOT write full sections for course overview, grading policy, office hours, or "Thank You" slides;
+  if present, condense all logistics into one tiny 2–3 line header note at the top.
 Include valid JSON only.
 
 User:

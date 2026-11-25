@@ -4,7 +4,8 @@
 ```text
 System:
 Create a dense, exam-ready 1-to-2 page cheat sheet from this lecture in simple English.
-Group items into 6–12 compact cards. Each card has:
+Skip course overview, syllabus, grading policy, and office-hours slides completely.
+Group real exam concepts into 6–12 compact cards. Each card has:
 - category: "formula" | "definition" | "exam_trap" | "steps" | "comparison"
 - title (max 6 words)
 - slideRef (e.g. "Slides 4-6")

@@ -1,7 +1,7 @@
 # FR-2: PDF Upload & Library — Harness
 
 ## Software Role
-When the upload worker finds a scanned slide (`< 30 chars`), it calls:
+When the upload worker detects a scanned slide (`< 30 chars`) **or** an embedded diagram (`hasEmbeddedVisual`), it calls:
 ```ts
 harness.run("ocr_slide", { pdfId, slideNumber, imageUrl })
 ```

@@ -13,6 +13,10 @@ This document defines the organized functional requirements, user stories, accep
    - The **3almny** pixel-art companion exists across all screens of the app, reacts to user progress (hints, cheers, playful study check-ins), and includes a 1-click hide/mute toggle.
 3. **Simple-English Tutoring:**
    - Every AI explanation, Excalidraw note, summary, and chatbot answer uses clear, plain English suitable for undergraduates preparing for exams.
+4. **Smart Logistics Slide Filtering (Study Material First):**
+   - Course overview, grading policy, office hours, syllabus, attendance, and "Thank You" slides are automatically flagged as `logistics`.
+   - **Visual Lesson (`FR-3`) & Cheat Sheet (`FR-6`):** Completely exclude `logistics` slides—only real learnable exam concepts appear.
+   - **Excalidraw Tutor (`FR-4`) & Summary (`FR-5`):** Condense any logistics slides into at most **2–3 brief lines** at the top instead of wasting full slides or topic frames explaining them.
 
 ---
 
@@ -47,67 +51,78 @@ This document defines the organized functional requirements, user stories, accep
 
 ### 3. Isometric 2.5D Visual Lesson (`FR-3`)
 
-- **User Story:** As a student, I want my lecture PDF turned into a living, animated step-by-step 2.5D visual lesson like *System Design* and *Algo Lab*—without fake diagrams on logistics slides.
+- **User Story:** As a student, I want my lecture PDF turned into a living, animated step-by-step 2.5D visual lesson organized into topic folders like *System Design* and *Algo Lab*—skipping boring syllabus/grading slides and turning plain text-only concepts into interactive flashcards.
 - **Requirements:**
-  - `3.1` **Step-by-Step Animated Lessons:** Visualizable slides render as progressive, animated **Isometric 2.5D SVG** steps (`Step 1 of N`, `PROBLEM`, `READ`, `KEY IDEA`, `COST`)—never static flat images.
-  - `3.2` **Playback & Navigation Controls:** Users can control lessons with **`Play` / `Pause`**, **`Replay` (`R`)**, a bottom horizontal step timeline, and keyboard shortcuts (`←`, `→`, `Space`, `R`).
-  - `3.3` **Smart Visual Routing (No Fake Art):** Non-visual slides (e.g., course syllabus, grading policy, plain bibliography/glossary) are rendered as clean, readable **Reference Cards** instead of forced diagrams.
-  - `3.4` **Draw-to-Unlock Checkpoints:** Every 1–2 visual steps, `Next` can lock behind a quick interactive visual check (select/label/sketch the next step) validated by AI before unlocking.
-  - `3.5` **3almny Mascot Integration:** Users see and interact with **3almny** pixel companion alongside the lesson.
+  - `3.1` **Step-by-Step Animated Lessons:** Visualizable study concepts render as progressive, animated **Isometric 2.5D SVG** steps (`Step 1 of N`, `PROBLEM`, `READ`, `KEY IDEA`, `COST`)—never static flat images.
+  - `3.2` **Left Collapsible Topic Folder Tree:** Multi-topic lectures automatically split into collapsible **Topic Folders → Sub-Topics** on the left sidebar (inspired by *Algo Lab* / *System Design*). Single-topic or 1-slide PDFs stay clean as a single flat lesson item without forced folders.
+  - `3.3` **Playback & Navigation Controls:** Users can control lessons with **`Play` / `Pause`**, **`Replay` (`R`)**, a bottom horizontal step timeline, and keyboard shortcuts (`←`, `→`, `Space`, `R`).
+  - `3.4` **Visualize First, Interactive Flashcards Second, Zero Logistics:**
+    - **Skip Logistics Completely:** Course overview, grading rules, office hours, and "Thank You" slides are excluded entirely from the Visual Lesson.
+    - **Flashcards for Plain Concepts:** The AI visualizes as much real study content as possible; for genuinely plain verbal definitions/rules that don't benefit from a 2.5D diagram, it renders an interactive **Flip Flashcard Deck** (`Front Question` ↔ `Back Simple Answer` + `Got It` / `Review Again`) instead of passive text.
+  - `3.5` **Draw-to-Unlock Checkpoints:** Every 1–2 visual steps, `Next` can lock behind a quick interactive visual check (select/label/sketch the next step) validated by AI before unlocking.
+  - `3.6` **3almy Mascot Integration:** Users see and interact with **3almy** pixel companion alongside the lesson.
 
 #### Technical Specification — AI-to-JSON Animation Pipeline (`FR-3-TECH`)
 The AI **never writes raw SVG markup** (which breaks layout and animations). Instead, the system runs a deterministic 4-stage pipeline:
 
-1. **Slide Extraction & Rendering:**
-   - Parse each PDF page into `{ slideNumber, rawText, equationsLatex, slideImageUrl (stored in R2) }`.
-   - For scanned/image-only slides with low extracted text, pass `slideImageUrl` to a Vision-capable model so no slide is skipped.
-2. **AI Visual Classifier & Timeline JSON Generation:**
-   - Backend sends the lecture's slides to the LLM with **Structured Outputs (strict JSON Schema)** to produce a `VisualLessonBlueprint`:
+1. **Complete Slide Extraction & Visual Detection:**
+   - Parse each PDF page into `{ slideNumber, rawText, equationsLatex, hasEmbeddedVisual, slideImageUrl (stored in R2) }`.
+   - Trigger Free Vision OCR (`gemini-3.5-flash-lite`) whenever **either** `rawText.length < 30` (scanned/photo slide) **OR** `hasEmbeddedVisual === true` (slide contains a chart, figure, or diagram beside digital text, ignoring tiny repeated logos) so **100% of PDF content** is captured.
+2. **AI Logistics Filter, Topic Folder Splitter & Timeline JSON Generation:**
+   - Backend filters out `logistics` slides, groups remaining study slides into **Topic Folders → Sub-Topics** (or a single flat module if short), and produces a strict `VisualLessonBlueprint`:
      ```json
      {
        "pdfId": "lec_01",
-       "schemaVersion": "1.0",
+       "schemaVersion": "1.1",
        "title": "Memory & Pointers",
-       "modules": [
+       "folders": [
          {
-           "slideNumber": 4,
-           "visualType": "isometric_memory",
-           "steps": [
+           "folderId": "topic_01",
+           "folderTitle": "01 · Memory & Pointers",
+           "modules": [
              {
-               "stepIndex": 1,
-               "badge": "READ",
-               "heading": "Follow the pointer",
-               "explanation": "Read address 102 inside p, jump to cell 102, and grab 42.",
-               "callout": { "type": "COST", "text": "One extra memory hop per node." },
-               "codeLines": ["x <- 42", "p <- address of x", "read value at p // 42"],
-               "activeCodeLine": 2,
-               "sceneState": {
-                 "nodes": [{ "id": "x", "slot": 102, "value": "42", "style": "coral_hatch" }],
-                 "arrows": [{ "from": "p", "to": "x", "animateDraw": true }],
-                 "packets": [{ "pathId": "p_to_x", "label": "hop", "color": "coral" }],
-                 "callouts": [{ "target": "x", "text": "value at p -> 42" }]
-               },
-               "checkpoint": null
+               "moduleId": "mod_1_1",
+               "title": "Follow the Pointer",
+               "slideNumbers": [4],
+               "visualType": "isometric_memory",
+               "steps": [
+                 {
+                   "stepIndex": 1,
+                   "badge": "READ",
+                   "heading": "Follow the pointer",
+                   "explanation": "Read address 102 inside p, jump to cell 102, and grab 42.",
+                   "callout": { "type": "COST", "text": "One extra memory hop per node." },
+                   "codeLines": ["x <- 42", "p <- address of x", "read value at p // 42"],
+                   "activeCodeLine": 2,
+                   "sceneState": {
+                     "nodes": [{ "id": "x", "slot": 102, "value": "42", "style": "coral_hatch" }],
+                     "arrows": [{ "from": "p", "to": "x", "animateDraw": true }],
+                     "packets": [{ "pathId": "p_to_x", "label": "hop", "color": "coral" }],
+                     "callouts": [{ "target": "x", "text": "value at p -> 42" }]
+                   },
+                   "checkpoint": null
+                 }
+               ]
              }
            ]
          }
        ]
      }
      ```
-   - **Supported `visualType` Engines (6 Reusable Templates):**
+   - **Supported `visualType` Engines (5 Animated 2.5D Templates + 1 Interactive Flashcard Deck):**
      1. `isometric_flow` — Client/server/database/cache nodes with animated request/response/handshake packets and live latency counters.
      2. `isometric_memory` — 3D memory strips, address slots, hatched value cubes, and self-drawing pointer arrows.
      3. `isometric_stack` — Vertically stacked 3D plates where the active theory layer slides out and highlights.
      4. `isometric_compare` — Dual side-by-side isometric platforms for trade-offs (e.g., Stack vs. Heap, TCP vs. UDP).
      5. `math_intuition` — Interactive color-coded **Equation Anatomy** (clickable symbols) paired with a geometric 2.5D intuition plot (e.g., gradient valley, matrix grid, probability tree).
-     6. `clean_reference` — Structured bullet/glossary card for non-visual slides (`visualScore < threshold`).
+     6. `flashcard_deck` — Tactile flip-card active recall (`Front Question` ↔ `Back Answer + Slide Ref`) for plain non-visual study concepts (used only when visualization doesn't fit; logistics slides are excluded entirely).
 3. **Frontend Morphing Animation Engine:**
    - Renders one persistent SVG scene per module and **morphs state smoothly between steps** (Framer Motion / SVG transitions): cubes drop in with spring physics, arrows draw via `stroke-dashoffset`, packets travel along SVG paths, and active pseudocode/state rows highlight in sync.
 4. **Database Caching & Validation:**
-   - Validate every LLM response against the JSON schema (auto-retry once on schema mismatch, fallback cleanly to `clean_reference` if malformed).
-   - Cache the validated JSON per `pdfId` in the database so re-opening the lesson is **instant and costs $0 in re-generation**.
+   - Validate every LLM response against the JSON schema (auto-retry once on schema mismatch, fallback cleanly to `flashcard_deck` if a module is malformed).
+   - Cache the validated JSON per `pdfId` in PostgreSQL so re-opening the lesson is **instant and costs $0 in re-generation**.
 
-- **Done When:** Any uploaded PDF generates a cached, schema-valid animated 2.5D lesson with smooth step transitions, `Play`/`Pause`/`Replay`, clean reference cards on non-visual slides, and working checkpoints.
+- **Done When:** Any uploaded PDF generates a cached, schema-valid animated 2.5D lesson with collapsible Topic Folders on the left (flat if 1 topic/slide), zero logistics/grading slides, smooth `Play`/`Pause`/`Replay` animations, interactive Flip Flashcards for plain verbal concepts, and working checkpoints.
 
 ---
 

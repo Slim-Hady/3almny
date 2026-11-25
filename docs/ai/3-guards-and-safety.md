@@ -24,6 +24,6 @@ Every call through `AIHarness` passes through **Input Guards** (before calling t
 3. **1-Shot Self-Healing Retry:**
    - If Zod fails, the Harness retries **once** appending: *"Your previous JSON failed validation: `<zodError>`. Return ONLY corrected JSON."*
 4. **Graceful Degrade (Never Blank Screen):**
-   - If both primary + fallback fail validation, return a safe fallback card (e.g., `clean_reference` in Visual Lesson or plain text reply in Chat) and log the error.
+   - If both primary + fallback fail validation, return a safe fallback card (e.g., `flashcard_deck` in Visual Lesson or plain text reply in Chat) and log the error.
 5. **Simple-English Tone Check:**
    - Prompts enforce short sentences, undergraduate clarity, and zero raw HTML/script tags (sanitized before rendering).

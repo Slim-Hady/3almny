@@ -32,8 +32,8 @@ flowchart LR
 ## Core Features
 
 ### 1. Isometric 2.5D Visual Lesson
-- Turns your lecture into **animated, step-by-step** 2.5D lessons (`STEP 1 / N`, `PROBLEM`, `KEY IDEA`, `COST`) with `Play`, `Pause`, `Replay`, and a bottom timeline—inspired by **System Design** and **Algo Lab**.
-- **Smart Visual Routing:** Picks the right animated 2.5D layout for systems, theory stacks, comparisons, and math formulas—and shows clean reference cards on non-visual slides (like grading policies) instead of fake diagrams.
+- Turns your lecture into **animated, step-by-step** 2.5D lessons (`STEP 1 / N`, `PROBLEM`, `KEY IDEA`, `COST`) with `Play`, `Pause`, `Replay`, a bottom timeline, and a **collapsible left Topic Folder sidebar** (splitting multi-topic lectures cleanly into folders & sub-topics, or keeping 1-slide decks simple)—inspired by **System Design** and **Algo Lab**.
+- **Visualize First, Flashcards Second, Zero Fluff:** Automatically skips course overview & grading slides, visualizes every diagrammable concept in 2.5D, and turns plain text-only concepts into **interactive Flip Flashcards** instead of boring text.
 - **Draw-to-Unlock:** Every 1–2 steps, the student completes a quick visual check before unlocking the next step.
 
 ### 2. Excalidraw Whiteboard Tutor
@@ -45,7 +45,7 @@ Feels like a private teacher explaining with pen and paper in **simple English**
 
 ### 3. Summary
 - Generates a professional lecture summary in **2 modes**, downloadable as a **PDF**:
-  - **Detailed Mode:** Slide-by-slide explanation in simple English with the **professor's real lecture slides injected inline**.
+  - **Detailed Mode:** Slide-by-slide explanation in simple English with the **professor's real lecture slides injected inline** (and course logistics condensed into just 2–3 quick lines).
   - **Fast Mode:** Headlines, core takeaways, and key equations only for rapid review.
 
 ### 4. Cheat Sheet
@@ -65,8 +65,8 @@ Feels like a private teacher explaining with pen and paper in **simple English**
    - Supports Email/Password + Google login (plus quick frontend Demo access), PDF upload up to 20 MB to Cloudflare R2 with split upload/extraction statuses, delete, and isolated per-PDF sessions (multi-PDF actions run `1 → 2 → 3` separately).
    - *Done when:* Users can sign in, upload a PDF with live status feedback, and resume or delete any lecture independently.
 2. **Isometric 2.5D Visual Lesson**
-   - Generates cached, animated step-by-step 2.5D lessons (with clean reference cards for non-visual slides), playback controls, Draw-to-Unlock checks, and the interactive **3almy** 8-bit mascot.
-   - *Done when:* Students can play, replay, and step through smooth 2.5D animations from any uploaded PDF.
+   - Generates cached, animated step-by-step 2.5D lessons organized into collapsible Topic Folders on the left, skips syllabus/grading slides, turns plain verbal concepts into interactive Flip Flashcards, and includes playback controls, Draw-to-Unlock checks, and the **3almy** 8-bit mascot.
+   - *Done when:* Students can navigate folders, flip flashcards, and play/replay smooth 2.5D animations from any uploaded PDF.
 3. **Excalidraw Whiteboard Tutor (2.1 / 2.2 / 2.3)**
    - Runs **Live Tutor** (pause + labeled Q&A on same board), **Guided Check** (voice/text + sketch checks mid-lesson), and **Teach It Back** (full student explanation graded against slides) with auto-save, mute/type fallback, and `.excalidraw` download.
    - *Done when:* All 3 modes work smoothly on real Excalidraw, voice/drawings are validated accurately, and downloaded boards open intact.
