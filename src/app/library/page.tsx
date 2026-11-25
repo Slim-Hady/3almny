@@ -14,8 +14,6 @@ import {
   Layers,
   Lock,
   LogOut,
-  Mail,
-  ShieldCheck,
   Sparkles,
   UserPlus,
 } from "lucide-react";
@@ -26,7 +24,6 @@ import {
   SAMPLE_LECTURES,
   type SampleLecture,
 } from "@/lib/demo/sample-lectures";
-import type { AuthUser } from "@/lib/auth/types";
 
 const STUDIO_TABS = [
   "1. Visual Lesson",
@@ -38,11 +35,10 @@ const STUDIO_TABS = [
 
 export default function LibraryPage() {
   const router = useRouter();
-  const { user, status, logout, exitDemoMode } = useAuth();
-  const [loggingOut, setLoggingOut] = useState(false);
+  const { user, status, exitDemoMode } = useAuth();
   // Prevents the unauthenticated auth-guard effect from overriding an explicit
-  // Exit Demo (-> "/") or Log Out (-> "/login") navigation.
-  const intentionalExitRef = useRef<"home" | "login" | null>(null);
+  // Exit Demo (-> "/") navigation.
+  const intentionalExitRef = useRef<"home" | null>(null);
 
   // Route Protection Matrix: Unauthenticated visitors redirect immediately to /login
   useEffect(() => {
@@ -50,18 +46,6 @@ export default function LibraryPage() {
       router.replace("/login");
     }
   }, [status, router]);
-
-  async function handleLogout() {
-    intentionalExitRef.current = "login";
-    setLoggingOut(true);
-    try {
-      await logout();
-      router.replace("/login");
-      router.refresh();
-    } finally {
-      setLoggingOut(false);
-    }
-  }
 
   function handleExitDemo() {
     intentionalExitRef.current = "home";
@@ -88,13 +72,7 @@ export default function LibraryPage() {
     return <LibraryLoadingSkeleton redirecting={false} />;
   }
 
-  return (
-    <AuthenticatedLibraryView
-      user={user}
-      loggingOut={loggingOut}
-      onLogout={handleLogout}
-    />
-  );
+  return <AuthenticatedLibraryView />;
 }
 
 function LibraryLoadingSkeleton({ redirecting }: { redirecting: boolean }) {
@@ -133,81 +111,22 @@ function LibraryLoadingSkeleton({ redirecting }: { redirecting: boolean }) {
   );
 }
 
-function AuthenticatedLibraryView({
-  user,
-  loggingOut,
-  onLogout,
-}: {
-  user: AuthUser;
-  loggingOut: boolean;
-  onLogout: () => void;
-}) {
-  const providerLabel =
-    user.provider === "google" ? "Google Account" : "Email Account";
-
+function AuthenticatedLibraryView() {
   return (
     <div className="bg-iso-grid flex min-h-screen flex-col">
       <BrandHeader />
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-8 pb-24 sm:px-6">
-        {/* Account & Session Strip */}
-        <section
-          aria-label="Account summary"
-          data-testid="authenticated-account-card"
-          className="card-brutal flex flex-col justify-between gap-4 rounded-xl p-5 sm:flex-row sm:items-center sm:p-6"
-        >
-          <div className="flex items-center gap-4">
-            <div className="pill-tactile flex h-13 w-13 shrink-0 items-center justify-center rounded-lg bg-[#B8E0A8] font-display text-xl font-bold text-[#18181B]">
-              {user.username.slice(0, 1).toUpperCase()}
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1
-                  data-testid="library-username"
-                  className="font-display text-2xl font-bold tracking-tight text-[#18181B]"
-                >
-                  {user.username}
-                </h1>
-                <span
-                  data-testid="library-provider-badge"
-                  className="inline-flex items-center gap-1 rounded-full border-[1.5px] border-[#18181B] bg-[#DDD6FE] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#18181B]"
-                >
-                  <ShieldCheck className="h-3 w-3" />
-                  <span>{providerLabel}</span>
-                </span>
-              </div>
-              <p
-                data-testid="library-email"
-                className="mt-0.5 flex items-center gap-1.5 font-mono text-xs text-[#57534E]"
-              >
-                <Mail className="h-3.5 w-3.5 text-[#E86F51]" />
-                <span className="truncate">{user.email}</span>
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={onLogout}
-            disabled={loggingOut}
-            data-testid="logout-button"
-            className="btn-tactile self-start rounded-lg bg-[#FFFDF8] px-4 py-2 text-sm font-bold text-[#18181B] hover:bg-[#F09AA0]/40 sm:self-center"
-          >
-            <LogOut className="h-4 w-4" />
-            <span>{loggingOut ? "Logging out..." : "Log Out"}</span>
-          </button>
-        </section>
-
-        {/* Lecture Library Empty State (Ready for FR-2 PDF Uploads) */}
-        <section aria-labelledby="library-heading" className="mt-8">
+        {/* Lecture Library & Upload Workspace (FR-2) */}
+        <section aria-labelledby="library-heading">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <h2
+              <h1
                 id="library-heading"
-                className="font-display text-2xl font-bold tracking-tight text-[#18181B]"
+                className="font-display text-3xl font-bold tracking-tight text-[#18181B]"
               >
                 Your Lecture Library
-              </h2>
+              </h1>
               <p className="mt-1 text-sm text-[#57534E]">
                 Every PDF you upload becomes a 5-tab visual study workspace saved to your account.
               </p>

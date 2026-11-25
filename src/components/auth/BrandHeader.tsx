@@ -1,13 +1,213 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { BookOpen, LogIn, Sparkles, UserCheck } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import {
+  BookOpen,
+  Calendar,
+  ChevronDown,
+  Lock,
+  LogIn,
+  LogOut,
+  Mail,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AlmyPixelSprite } from "@/components/mascot/AlmyMascot";
+import type { AuthUser } from "@/lib/auth/types";
 
 interface BrandHeaderProps {
   compact?: boolean;
+}
+
+function formatMemberSince(isoDate: string): string {
+  const parsed = new Date(isoDate);
+  if (Number.isNaN(parsed.getTime())) return "Recently joined";
+  return parsed.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function UserAvatar({
+  user,
+  size,
+}: {
+  user: AuthUser;
+  size: "sm" | "md";
+}) {
+  const [imageBroken, setImageBroken] = useState(false);
+  const sizeClass =
+    size === "sm"
+      ? "h-7 w-7 text-xs rounded-[5px]"
+      : "h-11 w-11 text-base rounded-lg";
+
+  if (user.avatarUrl && !imageBroken) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={user.avatarUrl}
+        alt=""
+        referrerPolicy="no-referrer"
+        onError={() => setImageBroken(true)}
+        className={`${sizeClass} shrink-0 border-[1.5px] border-[#18181B] object-cover`}
+      />
+    );
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      className={`${sizeClass} font-display inline-flex shrink-0 items-center justify-center border-[1.5px] border-[#18181B] bg-[#B8E0A8] font-bold text-[#18181B]`}
+    >
+      {user.username.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
+function NavbarProfileMenu({ user }: { user: AuthUser }) {
+  const router = useRouter();
+  const { logout } = useAuth();
+  const [open, setOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const providerLabel =
+    user.provider === "google" ? "Google Account" : "Email Account";
+
+  useEffect(() => {
+    if (!open) return;
+
+    function handleOutsideClick(event: MouseEvent) {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(event.target as Node)
+      ) {
+        setOpen(false);
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpen(false);
+      }
+    }
+
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open]);
+
+  async function handleLogout() {
+    setLoggingOut(true);
+    try {
+      await logout();
+      setOpen(false);
+      router.replace("/login");
+      router.refresh();
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label="Open account profile"
+        data-testid="header-user-badge"
+        className="btn-tactile rounded-lg bg-[#FFFDF8] px-2.5 py-1.5 text-sm font-bold text-[#18181B] hover:bg-[#FAF6EE]"
+      >
+        <UserAvatar user={user} size="sm" />
+        <span className="hidden max-w-[130px] truncate font-mono text-xs sm:inline">
+          {user.username}
+        </span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 text-[#57534E] transition-transform duration-150 ${
+            open ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+
+      {open ? (
+        <div
+          role="dialog"
+          aria-label="Account profile details"
+          data-testid="header-user-profile-popover"
+          className="card-brutal absolute right-0 z-50 mt-2.5 w-80 max-w-[calc(100vw-2rem)] rounded-xl p-4"
+        >
+          {/* User Identity Row (Read-Only) */}
+          <div className="flex items-start gap-3">
+            <UserAvatar user={user} size="md" />
+            <div className="min-w-0 flex-1">
+              <p
+                data-testid="profile-username"
+                className="font-display truncate text-base font-bold text-[#18181B]"
+              >
+                {user.username}
+              </p>
+              <p
+                data-testid="profile-email"
+                className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-[#57534E]"
+              >
+                <Mail className="h-3 w-3 shrink-0 text-[#E86F51]" />
+                <span className="truncate">{user.email}</span>
+              </p>
+            </div>
+          </div>
+
+          {/* Account Metadata Badges */}
+          <div className="mt-3.5 space-y-2 border-t border-[#E8E0D0] pt-3">
+            <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+              <span className="text-[#57534E]">Sign-in method</span>
+              <span
+                data-testid="profile-provider-badge"
+                className="inline-flex items-center gap-1 rounded-full border-[1.5px] border-[#18181B] bg-[#DDD6FE] px-2 py-0.5 text-[10px] font-bold text-[#18181B]"
+              >
+                <ShieldCheck className="h-3 w-3" />
+                <span>{providerLabel}</span>
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+              <span className="text-[#57534E]">Joined</span>
+              <span className="inline-flex items-center gap-1 font-medium text-[#18181B]">
+                <Calendar className="h-3 w-3 text-[#E86F51]" />
+                <span>{formatMemberSince(user.createdAt)}</span>
+              </span>
+            </div>
+          </div>
+
+          {/* Read-Only Notice */}
+          <div className="mt-3 flex items-center gap-1.5 rounded-lg border border-[#D8CFC0] bg-[#FAF6EE] px-2.5 py-2 font-mono text-[10px] text-[#57534E]">
+            <Lock className="h-3 w-3 shrink-0 text-[#E86F51]" />
+            <span>View-only profile · Editing name &amp; photo coming soon</span>
+          </div>
+
+          {/* Sign Out Action */}
+          <button
+            type="button"
+            onClick={handleLogout}
+            disabled={loggingOut}
+            data-testid="logout-button"
+            className="btn-tactile mt-3.5 w-full rounded-lg bg-[#FFFDF8] px-3.5 py-2 text-xs font-bold text-[#18181B] hover:bg-[#F09AA0]/45"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>{loggingOut ? "Logging out..." : "Log Out"}</span>
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 export function BrandHeader({ compact = false }: BrandHeaderProps) {
@@ -16,7 +216,7 @@ export function BrandHeader({ compact = false }: BrandHeaderProps) {
   const isOnLibrary = pathname === "/library";
 
   return (
-    <header className="w-full border-b-2 border-[#18181B] bg-[#FAF6EE]/95 backdrop-blur-xs">
+    <header className="sticky top-0 z-30 w-full border-b-2 border-[#18181B] bg-[#FAF6EE]/95 backdrop-blur-xs">
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
         <Link
           href="/"
@@ -43,7 +243,10 @@ export function BrandHeader({ compact = false }: BrandHeaderProps) {
             Back to home
           </Link>
         ) : (
-          <nav aria-label="Primary navigation" className="flex items-center gap-2.5 sm:gap-3">
+          <nav
+            aria-label="Primary navigation"
+            className="flex items-center gap-2.5 sm:gap-3"
+          >
             {status === "loading" ? (
               <div
                 aria-hidden="true"
@@ -51,15 +254,8 @@ export function BrandHeader({ compact = false }: BrandHeaderProps) {
               />
             ) : null}
 
-            {status === "authenticated" && user ? (
+            {status === "authenticated" && user && !user.isDemo ? (
               <>
-                <span
-                  data-testid="header-user-badge"
-                  className="hidden items-center gap-1.5 rounded-full border-2 border-[#18181B] bg-[#FFFDF8] px-3 py-1 font-mono text-xs font-bold text-[#18181B] sm:inline-flex"
-                >
-                  <UserCheck className="h-3.5 w-3.5 text-[#E86F51]" />
-                  <span className="max-w-[140px] truncate">{user.username}</span>
-                </span>
                 {!isOnLibrary ? (
                   <Link
                     href="/library"
@@ -70,6 +266,7 @@ export function BrandHeader({ compact = false }: BrandHeaderProps) {
                     <span>Open Library</span>
                   </Link>
                 ) : null}
+                <NavbarProfileMenu user={user} />
               </>
             ) : null}
 
