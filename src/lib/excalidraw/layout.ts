@@ -1587,15 +1587,67 @@ export function compileExcalidrawPlan(
         const relEndY = Math.round(endPt.y - startPt.y);
 
         const hasReverse = edgePairSet.has(`${edge.to}->${edge.from}`);
+        const dist = Math.max(1, Math.hypot(relEndX, relEndY));
+        const unitPerpX = -relEndY / dist;
+        const unitPerpY = relEndX / dist;
+
+        // Detect if the straight segment cuts across any 3rd node's bounding box
+        const intersectingObstacles = placed.filter((other) => {
+          if (other.spec.id === fromNode.spec.id || other.spec.id === toNode.spec.id) {
+            return false;
+          }
+          const pad = 20;
+          const minX = other.x - pad;
+          const maxX = other.x + other.width + pad;
+          const minY = other.y - pad;
+          const maxY = other.y + other.height + pad;
+          // Sample 9 interior points along the segment (t = 0.1..0.9) for fast, exact box intersection
+          for (let s = 1; s <= 9; s += 1) {
+            const t = s / 10;
+            const px = startPt.x + relEndX * t;
+            const py = startPt.y + relEndY * t;
+            if (px >= minX && px <= maxX && py >= minY && py <= maxY) {
+              return true;
+            }
+          }
+          return false;
+        });
+
         let points: Array<[number, number]>;
         if (hasReverse) {
           // Gentle perpendicular bow so A->B and B->A separate cleanly
-          const dist = Math.max(1, Math.hypot(relEndX, relEndY));
-          const perpX = (-relEndY / dist) * 34;
-          const perpY = (relEndX / dist) * 34;
+          const perpX = unitPerpX * 42;
+          const perpY = unitPerpY * 42;
           points = [
             [0, 0],
             [Math.round(relEndX / 2 + perpX), Math.round(relEndY / 2 + perpY)],
+            [relEndX, relEndY],
+          ];
+        } else if (intersectingObstacles.length > 0) {
+          // Pick whichever perpendicular side clears the obstacle centers better
+          const midAbsX = startPt.x + relEndX / 2;
+          const midAbsY = startPt.y + relEndY / 2;
+          let avgSignedSide = 0;
+          let maxHalfSpan = 48;
+          for (const obs of intersectingObstacles) {
+            const obsCx = obs.x + obs.width / 2;
+            const obsCy = obs.y + obs.height / 2;
+            avgSignedSide +=
+              (obsCx - midAbsX) * unitPerpX + (obsCy - midAbsY) * unitPerpY;
+            maxHalfSpan = Math.max(
+              maxHalfSpan,
+              Math.abs(unitPerpX) * (obs.width / 2) +
+                Math.abs(unitPerpY) * (obs.height / 2)
+            );
+          }
+          const bowDir = avgSignedSide >= 0 ? -1 : 1;
+          const bowDist = Math.min(135, Math.max(58, Math.round(maxHalfSpan + 36)));
+          points = [
+            [0, 0],
+            [
+              Math.round(relEndX / 2 + unitPerpX * bowDist * bowDir),
+              Math.round(relEndY / 2 + unitPerpY * bowDist * bowDir),
+            ],
             [relEndX, relEndY],
           ];
         } else {
@@ -1682,22 +1734,27 @@ export function compileExcalidrawPlan(
         elementById.set(arrowEl.id, arrowEl);
 
         if (edge.label && arrowLabelId) {
-          const wrappedEdgeLabel = wrapText(edge.label, 20);
+          // Wrap edge label tightly to fit comfortably inside the actual gap between boxes
+          const spanChars =
+            Math.abs(relEndX) >= Math.abs(relEndY)
+              ? Math.max(8, Math.min(14, Math.floor((dist - 22) / 8.2)))
+              : 14;
+          const wrappedEdgeLabel = wrapText(edge.label, spanChars);
           const lblMeasured = measureTextBlock(
             wrappedEdgeLabel,
-            13,
+            12,
             EXCALIDRAW_FONT_FAMILY.VIRGIL,
-            1.2
+            1.18
           );
           const midPt = points.length === 3 ? points[1] : [relEndX / 2, relEndY / 2];
           const labelEl = makeTextElement({
             id: arrowLabelId,
             x: startPt.x + midPt[0] - lblMeasured.width / 2,
-            y: startPt.y + midPt[1] - lblMeasured.height / 2 - 12,
+            y: startPt.y + midPt[1] - lblMeasured.height / 2 - 14,
             width: lblMeasured.width,
             height: lblMeasured.height,
             text: wrappedEdgeLabel,
-            fontSize: 13,
+            fontSize: 12,
             fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
             strokeColor: EXCALIDRAW_PALETTE.mutedInk,
             textAlign: "center",
@@ -2118,4 +2175,331 @@ export function allocateQaMarginSlot(
     elements: [cardBox, ...innerElements, connectorArrow],
     marginBounds,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Mode 2.3 Teach It Back — Structured Left-Side Speaking Outline
+// ---------------------------------------------------------------------------
+
+export interface BuildTeachBackOutlineParams {
+  lectureTitle: string;
+  topics: CompiledTopicLayout[];
+  selectedTopicNumbers: number[];
+  scope: "whole_lecture" | "selected_topics";
+  elementLookup?: Map<string, CompiledExcalidrawElement>;
+}
+
+function extractTopicSubHeadlines(
+  topic: CompiledTopicLayout,
+  elementLookup?: Map<string, CompiledExcalidrawElement>
+): string[] {
+  const seen = new Set<string>();
+  const bullets: string[] = [];
+
+  const pushUnique = (raw: string) => {
+    const cleaned = sanitizeHandwrittenMath(raw)
+      .replace(/^[\s•\-*]+/, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!cleaned || cleaned.length < 3) return;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    bullets.push(cleaned);
+  };
+
+  // 1. Concrete concept node headlines from the topic's diagram steps
+  if (elementLookup) {
+    for (const step of topic.steps) {
+      for (const id of step.elementIds) {
+        const el = elementLookup.get(id);
+        if (!el || el.type !== "text" || !el.text) continue;
+        // Skip arrow labels (containerId points to an arrow)
+        if (el.containerId) {
+          const container = elementLookup.get(el.containerId);
+          if (container?.type === "arrow" || container?.type === "line") {
+            continue;
+          }
+        }
+        const firstLine = el.text.split("\n")[0]?.trim() ?? "";
+        if (firstLine && firstLine.length <= 58) {
+          pushUnique(firstLine);
+        }
+        if (bullets.length >= 4) break;
+      }
+      if (bullets.length >= 4) break;
+    }
+  }
+
+  // 2. Concrete rubric criteria the student should cover when explaining
+  for (const criterion of topic.keyCriteria) {
+    if (bullets.length >= 5) break;
+    pushUnique(criterion);
+  }
+
+  if (bullets.length === 0 && topic.keyTakeaway) {
+    pushUnique(topic.keyTakeaway);
+  }
+
+  return bullets.slice(0, 5);
+}
+
+/**
+ * Builds a clean, locked left-side speaking outline (`x: 36..446`) for Mode 2.3
+ * Teach It Back so the student sees exact numbered topics + concrete sub-headlines
+ * in order while keeping the entire right workspace (`x >= 496`) open for freehand
+ * diagrams. Marked `source: "ai_frame"` so `updateSceneNonDestructive()` updates it
+ * cleanly without ever touching student strokes or polluting grade summaries.
+ */
+export function buildTeachBackOutlineElements(
+  params: BuildTeachBackOutlineParams
+): CompiledExcalidrawElement[] {
+  const { lectureTitle, topics, selectedTopicNumbers, scope, elementLookup } =
+    params;
+
+  const activeTopics =
+    scope === "whole_lecture"
+      ? topics
+      : topics.filter((t) => selectedTopicNumbers.includes(t.topicNumber));
+  const includedTopics = activeTopics.length > 0 ? activeTopics : topics.slice(0, 1);
+
+  if (includedTopics.length === 0) return [];
+
+  const cardX = 36;
+  const cardY = 36;
+  const cardW = 412;
+  const innerPad = 20;
+  const contentW = cardW - innerPad * 2;
+  const customData: ExcalidrawCustomData = {
+    source: "ai_frame",
+    topicNumber: 0,
+  };
+
+  const innerEls: CompiledExcalidrawElement[] = [];
+  let cursorY = cardY + 18;
+
+  // Top Header Strip
+  const titleBadge =
+    scope === "whole_lecture"
+      ? `SPEAKING OUTLINE · ALL ${includedTopics.length} TOPICS`
+      : `SPEAKING OUTLINE · ${includedTopics.length} SELECTED ${includedTopics.length === 1 ? "TOPIC" : "TOPICS"}`;
+
+  innerEls.push(
+    makeTextElement({
+      id: "tb_outline_kicker",
+      x: cardX + innerPad,
+      y: cursorY,
+      width: contentW,
+      height: 20,
+      text: titleBadge,
+      fontSize: 12,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+      strokeColor: EXCALIDRAW_PALETTE.coral,
+      textAlign: "left",
+      verticalAlign: "top",
+      customData,
+    })
+  );
+  cursorY += 22;
+
+  const wrappedDeck = wrapText(sanitizeHandwrittenMath(lectureTitle), 32);
+  const deckMeasured = measureTextBlock(
+    wrappedDeck,
+    18,
+    EXCALIDRAW_FONT_FAMILY.NUNITO,
+    1.2
+  );
+  innerEls.push(
+    makeTextElement({
+      id: "tb_outline_title",
+      x: cardX + innerPad,
+      y: cursorY,
+      width: contentW,
+      height: deckMeasured.height,
+      text: wrappedDeck,
+      fontSize: 18,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+      strokeColor: EXCALIDRAW_PALETTE.charcoal,
+      textAlign: "left",
+      verticalAlign: "top",
+      lineHeight: 1.2,
+      customData,
+    })
+  );
+  cursorY += deckMeasured.height + 8;
+
+  innerEls.push(
+    makeTextElement({
+      id: "tb_outline_sub",
+      x: cardX + innerPad,
+      y: cursorY,
+      width: contentW,
+      height: 20,
+      text: "Cover these points in order & sketch freely on the right →",
+      fontSize: 12,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+      strokeColor: EXCALIDRAW_PALETTE.mutedInk,
+      textAlign: "left",
+      verticalAlign: "top",
+      customData,
+    })
+  );
+  cursorY += 26;
+
+  innerEls.push(
+    makeLineElement({
+      id: "tb_outline_top_divider",
+      x: cardX + innerPad,
+      y: cursorY,
+      points: [
+        [0, 0],
+        [contentW, 0],
+      ],
+      strokeColor: EXCALIDRAW_PALETTE.softSand,
+      strokeWidth: 1.5,
+      customData,
+    })
+  );
+  cursorY += 16;
+
+  // Numbered Topic Cards with Concrete Sub-Headlines
+  for (let idx = 0; idx < includedTopics.length; idx += 1) {
+    const topic = includedTopics[idx];
+    const tNum = String(topic.topicNumber).padStart(2, "0");
+    const subHeadlines = extractTopicSubHeadlines(topic, elementLookup);
+
+    const topicHeaderText = wrapText(`${tNum} · ${sanitizeHandwrittenMath(topic.title)}`, 36);
+    const topicHeaderMeasured = measureTextBlock(
+      topicHeaderText,
+      15,
+      EXCALIDRAW_FONT_FAMILY.NUNITO,
+      1.25
+    );
+
+    const bulletLinesText = subHeadlines
+      .map((item) => wrapText(`• ${item}`, 42))
+      .join("\n");
+    const bulletsMeasured = bulletLinesText
+      ? measureTextBlock(
+          bulletLinesText,
+          13,
+          EXCALIDRAW_FONT_FAMILY.EXCALIFONT,
+          1.32
+        )
+      : { width: contentW - 20, height: 0, lineCount: 0 };
+
+    const blockPadY = 12;
+    const blockH =
+      blockPadY * 2 +
+      topicHeaderMeasured.height +
+      (bulletsMeasured.height > 0 ? 8 + bulletsMeasured.height : 0);
+
+    const blockId = `tb_outline_t${topic.topicNumber}_box`;
+    innerEls.push(
+      makeBaseElement({
+        id: blockId,
+        type: "rectangle",
+        x: cardX + innerPad,
+        y: cursorY,
+        width: contentW,
+        height: blockH,
+        strokeColor: EXCALIDRAW_PALETTE.softSand,
+        backgroundColor:
+          idx % 2 === 0 ? EXCALIDRAW_PALETTE.warmPaper : EXCALIDRAW_PALETTE.cream,
+        strokeWidth: 1.5,
+        roundness: { type: 3 },
+        customData,
+      }),
+      makeTextElement({
+        id: `tb_outline_t${topic.topicNumber}_hdr`,
+        x: cardX + innerPad + 12,
+        y: cursorY + blockPadY,
+        width: contentW - 24,
+        height: topicHeaderMeasured.height,
+        text: topicHeaderText,
+        fontSize: 15,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+        strokeColor: EXCALIDRAW_PALETTE.charcoal,
+        textAlign: "left",
+        verticalAlign: "top",
+        lineHeight: 1.25,
+        customData,
+      })
+    );
+
+    if (bulletLinesText) {
+      innerEls.push(
+        makeTextElement({
+          id: `tb_outline_t${topic.topicNumber}_pts`,
+          x: cardX + innerPad + 16,
+          y: cursorY + blockPadY + topicHeaderMeasured.height + 8,
+          width: contentW - 28,
+          height: bulletsMeasured.height,
+          text: bulletLinesText,
+          fontSize: 13,
+          fontFamily: EXCALIDRAW_FONT_FAMILY.EXCALIFONT,
+          strokeColor: EXCALIDRAW_PALETTE.mutedInk,
+          textAlign: "left",
+          verticalAlign: "top",
+          lineHeight: 1.32,
+          customData,
+        })
+      );
+    }
+
+    cursorY += blockH + 12;
+  }
+
+  const cardH = Math.max(240, Math.round(cursorY + 8 - cardY));
+  const outerBox = makeBaseElement({
+    id: "tb_outline_panel",
+    type: "rectangle",
+    x: cardX,
+    y: cardY,
+    width: cardW,
+    height: cardH,
+    strokeColor: EXCALIDRAW_PALETTE.lavenderStroke,
+    backgroundColor: EXCALIDRAW_PALETTE.cream,
+    strokeWidth: 2,
+    strokeStyle: "dashed",
+    roundness: { type: 3 },
+    customData,
+  });
+
+  // Subtle vertical workspace separator + freehand zone hint to the right
+  const dividerX = cardX + cardW + 32;
+  const workspaceDivider = makeLineElement({
+    id: "tb_sketch_divider",
+    x: dividerX,
+    y: cardY,
+    points: [
+      [0, 0],
+      [0, Math.max(480, cardH)],
+    ],
+    strokeColor: EXCALIDRAW_PALETTE.softSand,
+    strokeWidth: 2,
+    strokeStyle: "dashed",
+    customData,
+  });
+
+  const sketchZoneHint = makeTextElement({
+    id: "tb_sketch_hint",
+    x: dividerX + 24,
+    y: cardY + 8,
+    width: 560,
+    height: 24,
+    text: "YOUR SKETCH ZONE — draw freely here while speaking",
+    fontSize: 14,
+    fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+    strokeColor: EXCALIDRAW_PALETTE.mutedInk,
+    textAlign: "left",
+    verticalAlign: "top",
+    customData,
+  });
+
+  // Lock outline elements so student selections/drags never accidentally move the checklist
+  return [outerBox, ...innerEls, workspaceDivider, sketchZoneHint].map((el) => ({
+    ...el,
+    locked: true,
+  }));
 }

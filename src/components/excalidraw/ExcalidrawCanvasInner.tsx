@@ -3,7 +3,13 @@
 import "@excalidraw/excalidraw/index.css";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Excalidraw, exportToBlob } from "@excalidraw/excalidraw";
+import {
+  Excalidraw,
+  exportToBlob,
+  getCommonBounds,
+  sceneCoordsToViewportCoords,
+  zoomToFitBounds,
+} from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import {
   EXCALIDRAW_FONT_FAMILY,
@@ -26,13 +32,25 @@ export interface StageAnchorPoint {
   side: "left" | "right";
 }
 
+export interface ScrollCameraOptions {
+  minZoom?: number;
+  maxZoom?: number;
+  viewportZoomFactor?: number;
+  padding?: number;
+  duration?: number;
+}
+
 export interface ExcalidrawCanvasHandle {
   updateSceneNonDestructive: (aiElements: CompiledExcalidrawElement[]) => void;
   replaceSceneElements: (
     elements: CompiledExcalidrawElement[],
     appState?: SerializedExcalidrawAppState
   ) => void;
-  scrollToElements: (ids: string[], animate?: boolean) => void;
+  scrollToElements: (
+    ids: string[],
+    animate?: boolean,
+    options?: ScrollCameraOptions
+  ) => void;
   scrollToOverview: (animate?: boolean) => void;
   getElementsStageAnchor: (ids: string[]) => StageAnchorPoint | null;
   dropVoiceStickyNote: (
@@ -122,6 +140,7 @@ export default function ExcalidrawCanvasInner({
   const lastFingerprintRef = useRef<string>("");
   const lastViewportKeyRef = useRef<string>("");
   const viewportRafRef = useRef<number | null>(null);
+  const cameraRafRef = useRef<number | null>(null);
   const stickyCountRef = useRef(0);
   const onSceneChangeRef = useRef(onSceneChange);
   const onApiReadyRef = useRef(onApiReady);
@@ -139,13 +158,34 @@ export default function ExcalidrawCanvasInner({
     onViewportChangeRef.current = onViewportChange;
   }, [onViewportChange]);
 
+  const cancelCameraAnimation = useCallback(() => {
+    if (cameraRafRef.current !== null) {
+      window.cancelAnimationFrame(cameraRafRef.current);
+      cameraRafRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
       if (viewportRafRef.current !== null) {
         window.cancelAnimationFrame(viewportRafRef.current);
       }
+      cancelCameraAnimation();
     };
-  }, []);
+  }, [cancelCameraAnimation]);
+
+  // Cancel any smooth camera glide immediately if the student manually grabs/zooms the canvas
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const stopCam = () => cancelCameraAnimation();
+    host.addEventListener("pointerdown", stopCam, { passive: true });
+    host.addEventListener("wheel", stopCam, { passive: true });
+    return () => {
+      host.removeEventListener("pointerdown", stopCam);
+      host.removeEventListener("wheel", stopCam);
+    };
+  }, [cancelCameraAnimation]);
 
   const handleApiMount = useCallback((api: ExcalidrawImperativeAPI) => {
     apiRef.current = api;
@@ -157,6 +197,85 @@ export default function ExcalidrawCanvasInner({
       handleRef.current = null;
       return;
     }
+
+    const animateCameraTo = (
+      targetScrollX: number,
+      targetScrollY: number,
+      targetZoom: number,
+      animate: boolean,
+      durationMs: number
+    ) => {
+      const api = apiRef.current;
+      if (!api) return;
+      cancelCameraAnimation();
+
+      const appState = api.getAppState();
+      const startScrollX =
+        typeof appState.scrollX === "number" ? appState.scrollX : 0;
+      const startScrollY =
+        typeof appState.scrollY === "number" ? appState.scrollY : 0;
+      const startZoom =
+        typeof appState.zoom?.value === "number" ? appState.zoom.value : 1;
+
+      const reduced =
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+      if (
+        !animate ||
+        reduced ||
+        durationMs <= 0 ||
+        (Math.abs(targetScrollX - startScrollX) < 1 &&
+          Math.abs(targetScrollY - startScrollY) < 1 &&
+          Math.abs(targetZoom - startZoom) < 0.005)
+      ) {
+        api.updateScene({
+          appState: {
+            scrollX: targetScrollX,
+            scrollY: targetScrollY,
+            zoom: { value: targetZoom },
+          } as unknown as Parameters<
+            ExcalidrawImperativeAPI["updateScene"]
+          >[0]["appState"],
+        });
+        onViewportChangeRef.current?.();
+        return;
+      }
+
+      const startTime = performance.now();
+      const step = (now: number) => {
+        const liveApi = apiRef.current;
+        if (!liveApi) {
+          cameraRafRef.current = null;
+          return;
+        }
+        const rawT = Math.min(1, (now - startTime) / durationMs);
+        // Smooth easeOutCubic movie-camera glide
+        const ease = 1 - Math.pow(1 - rawT, 3);
+        const curScrollX = startScrollX + (targetScrollX - startScrollX) * ease;
+        const curScrollY = startScrollY + (targetScrollY - startScrollY) * ease;
+        const curZoom = startZoom + (targetZoom - startZoom) * ease;
+
+        liveApi.updateScene({
+          appState: {
+            scrollX: curScrollX,
+            scrollY: curScrollY,
+            zoom: { value: curZoom },
+          } as unknown as Parameters<
+            ExcalidrawImperativeAPI["updateScene"]
+          >[0]["appState"],
+        });
+        onViewportChangeRef.current?.();
+
+        if (rawT < 1) {
+          cameraRafRef.current = window.requestAnimationFrame(step);
+        } else {
+          cameraRafRef.current = null;
+        }
+      };
+
+      cameraRafRef.current = window.requestAnimationFrame(step);
+    };
 
     const handle: ExcalidrawCanvasHandle = {
       updateSceneNonDestructive: (aiElements) => {
@@ -182,6 +301,7 @@ export default function ExcalidrawCanvasInner({
       replaceSceneElements: (elements, appState) => {
         const api = apiRef.current;
         if (!api) return;
+        cancelCameraAnimation();
         isProgrammaticRef.current = true;
         lastFingerprintRef.current = computeElementsFingerprint(elements);
         api.updateScene({
@@ -207,7 +327,7 @@ export default function ExcalidrawCanvasInner({
         }, 140);
       },
 
-      scrollToElements: (ids, animate = true) => {
+      scrollToElements: (ids, animate = true, options) => {
         const api = apiRef.current;
         if (!api || ids.length === 0) return;
         const idSet = new Set(ids);
@@ -216,30 +336,67 @@ export default function ExcalidrawCanvasInner({
           (el) => !el.isDeleted && idSet.has(el.id)
         );
         if (targets.length === 0) return;
+
         try {
-          api.scrollToContent(targets, {
+          const appState = api.getAppState();
+          const [minX, minY, maxX, maxY] = getCommonBounds(targets);
+          const pad = options?.padding ?? 88;
+          const fitted = zoomToFitBounds({
+            bounds: [minX - pad, minY - pad, maxX + pad, maxY + pad],
+            appState,
             fitToViewport: true,
-            viewportZoomFactor: 0.78,
-            animate,
-            duration: animate ? 420 : 0,
+            viewportZoomFactor: options?.viewportZoomFactor ?? 0.84,
+            minZoom: options?.minZoom ?? 0.78,
+            maxZoom: options?.maxZoom ?? 1.15,
+            canvasOffsets: { top: 56, bottom: 24, left: 24, right: 24 },
           });
+          const nextState = fitted.appState as {
+            scrollX: number;
+            scrollY: number;
+            zoom: { value: number };
+          };
+          animateCameraTo(
+            nextState.scrollX,
+            nextState.scrollY,
+            nextState.zoom.value,
+            animate,
+            options?.duration ?? 480
+          );
         } catch {
-          api.scrollToContent(targets, { fitToViewport: true, animate });
+          api.scrollToContent(targets, { fitToViewport: false, animate });
         }
       },
 
       scrollToOverview: (animate = true) => {
         const api = apiRef.current;
         if (!api) return;
+        cancelCameraAnimation();
         const scene = api.getSceneElements().filter((el) => !el.isDeleted);
         if (scene.length === 0) return;
         try {
-          api.scrollToContent(scene, {
+          const appState = api.getAppState();
+          const [minX, minY, maxX, maxY] = getCommonBounds(scene);
+          const fitted = zoomToFitBounds({
+            bounds: [minX - 60, minY - 60, maxX + 60, maxY + 60],
+            appState,
             fitToViewport: true,
-            viewportZoomFactor: 0.86,
-            animate,
-            duration: animate ? 480 : 0,
+            viewportZoomFactor: 0.88,
+            minZoom: 0.25,
+            maxZoom: 1.0,
+            canvasOffsets: { top: 56, bottom: 24, left: 24, right: 24 },
           });
+          const nextState = fitted.appState as {
+            scrollX: number;
+            scrollY: number;
+            zoom: { value: number };
+          };
+          animateCameraTo(
+            nextState.scrollX,
+            nextState.scrollY,
+            nextState.zoom.value,
+            animate,
+            520
+          );
         } catch {
           api.scrollToContent(scene, { fitToViewport: true, animate });
         }
@@ -251,67 +408,59 @@ export default function ExcalidrawCanvasInner({
         if (!api || !host || ids.length === 0) return null;
 
         const rect = host.getBoundingClientRect();
-        if (rect.width < 320 || rect.height < 260) return null;
+        if (rect.width < 520 || rect.height < 260) return null;
 
         const idSet = new Set(ids);
-        const scene = api.getSceneElements().filter((el) => !el.isDeleted && idSet.has(el.id));
+        const scene = api
+          .getSceneElements()
+          .filter((el) => !el.isDeleted && idSet.has(el.id));
         if (scene.length === 0) return null;
 
-        // Prefer primary diagram nodes/boxes over connector arrows so 3almny stands beside the concept!
+        // Prefer primary diagram nodes/boxes over connector arrows so pure 3almny Pixel stands beside the concept!
         const nonArrowTargets = scene.filter(
           (el) => el.type !== "arrow" && el.type !== "line"
         );
         const targets = nonArrowTargets.length > 0 ? nonArrowTargets : scene;
+        const [minX, minY, maxX, maxY] = getCommonBounds(targets);
 
-        let minX = Infinity;
-        let minY = Infinity;
-        let maxX = -Infinity;
-        let maxY = -Infinity;
-        for (const el of targets) {
-          minX = Math.min(minX, el.x);
-          minY = Math.min(minY, el.y);
-          maxX = Math.max(maxX, el.x + Math.max(20, el.width));
-          maxY = Math.max(maxY, el.y + Math.max(20, el.height));
-        }
+        const appState = api.getAppState();
+        const leftPt = sceneCoordsToViewportCoords(
+          { sceneX: minX, sceneY: (minY + maxY) / 2 },
+          appState
+        );
+        const rightPt = sceneCoordsToViewportCoords(
+          { sceneX: maxX, sceneY: (minY + maxY) / 2 },
+          appState
+        );
 
-        const appState = api.getAppState() as unknown as {
-          scrollX?: number;
-          scrollY?: number;
-          zoom?: { value?: number };
-        };
-        const scrollX = typeof appState.scrollX === "number" ? appState.scrollX : 0;
-        const scrollY = typeof appState.scrollY === "number" ? appState.scrollY : 0;
-        const zoom = typeof appState.zoom?.value === "number" ? appState.zoom.value : 1;
+        const screenMinX = leftPt.x - appState.offsetLeft;
+        const screenMaxX = rightPt.x - appState.offsetLeft;
+        const screenMidY = leftPt.y - appState.offsetTop;
 
-        const screenMinX = (minX + scrollX) * zoom;
-        const screenMaxX = (maxX + scrollX) * zoom;
-        const screenMidY = ((minY + maxY) / 2 + scrollY) * zoom;
+        // Compact pure 3almny Pixel sprite (54x54, zero box/border!)
+        const spriteW = 54;
+        const spriteH = 54;
+        const padX = 18;
+        const topSafe = 68;
+        const bottomSafe = rect.height - spriteH - 18;
 
-        // On narrow mobile screens (<640px), let 3almny park neatly in the corner so small diagrams stay unobstructed
-        if (rect.width < 640) return null;
-
-        const badgeW = 196;
-        const badgeH = 98;
-        const padX = 16;
-        const topSafe = 74;
-        const bottomSafe = rect.height - badgeH - 18;
-
-        // Place beside the active node: prefer right side pointing left; else left side pointing right
         let x: number;
         let side: "left" | "right";
-        if (screenMaxX + 18 + badgeW <= rect.width - padX) {
-          x = Math.max(padX, screenMaxX + 16);
+        if (screenMaxX + 14 + spriteW <= rect.width - padX) {
+          x = Math.max(padX, screenMaxX + 12);
           side = "right";
-        } else if (screenMinX - 18 - badgeW >= padX) {
-          x = Math.min(rect.width - badgeW - padX, screenMinX - badgeW - 16);
+        } else if (screenMinX - 14 - spriteW >= padX) {
+          x = Math.min(rect.width - spriteW - padX, screenMinX - spriteW - 12);
           side = "left";
         } else {
-          // Safe edge anchor near node's vertical level without covering the center
-          x = rect.width - badgeW - padX;
+          x = rect.width - spriteW - padX;
           side = "right";
         }
 
-        const y = Math.max(topSafe, Math.min(bottomSafe, screenMidY - badgeH / 2));
+        const y = Math.max(
+          topSafe,
+          Math.min(bottomSafe, screenMidY - spriteH / 2)
+        );
 
         return {
           x: Math.round(x),
@@ -587,9 +736,10 @@ export default function ExcalidrawCanvasInner({
     onApiReadyRef.current?.();
 
     return () => {
+      cancelCameraAnimation();
       handleRef.current = null;
     };
-  }, [excalidrawAPI, handleRef]);
+  }, [cancelCameraAnimation, excalidrawAPI, handleRef]);
 
   return (
     <div

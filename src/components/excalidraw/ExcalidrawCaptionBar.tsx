@@ -13,6 +13,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import type { TutorVoiceStatus } from "@/components/excalidraw/AlmyLiveTutorOverlay";
 import {
   TUTOR_VOICES,
   type SpeechPlaybackRate,
@@ -27,6 +28,7 @@ export interface ExcalidrawCaptionBarProps {
   stepIndex: number;
   totalStepsInTopic: number;
   isPlaying: boolean;
+  voiceStatus?: TutorVoiceStatus;
   isMuted: boolean;
   showCaptions: boolean;
   rate: SpeechPlaybackRate;
@@ -53,6 +55,7 @@ export function ExcalidrawCaptionBar({
   stepIndex,
   totalStepsInTopic,
   isPlaying,
+  voiceStatus = "idle",
   isMuted,
   showCaptions,
   rate,
@@ -96,6 +99,23 @@ export function ExcalidrawCaptionBar({
               <span className="mr-2 inline-block rounded-[3px] bg-[#F4D37B] px-1.5 py-0.5 align-middle font-mono text-[9.5px] font-bold text-[#18181B]">
                 CC
               </span>
+              {voiceStatus === "preparing" ? (
+                <span
+                  data-testid="excalidraw-voice-status"
+                  className="mr-2 inline-flex items-center gap-1 rounded-[3px] bg-[#E86F51] px-1.5 py-0.5 align-middle font-mono text-[9.5px] font-bold text-[#FFFDF8]"
+                >
+                  <span className="inline-block h-1.5 w-1.5 animate-ping rounded-full bg-[#F4D37B]" />
+                  PREPARING VOICE...
+                </span>
+              ) : voiceStatus === "speaking" ? (
+                <span
+                  data-testid="excalidraw-voice-status"
+                  className="mr-2 inline-flex items-center gap-1 rounded-[3px] bg-[#B8E0A8] px-1.5 py-0.5 align-middle font-mono text-[9.5px] font-bold text-[#18181B]"
+                >
+                  <Volume2 className="h-2.5 w-2.5" />
+                  SPEAKING
+                </span>
+              ) : null}
               {captionText}
             </p>
           </motion.div>

@@ -631,6 +631,22 @@ export async function generateExcalidrawPlanForUser(
     }
   }
 
+  if (forceRegenerate) {
+    await prisma.excalidrawSession.updateMany({
+      where: {
+        lectureId,
+        userId,
+        mode: { in: ["LIVE_TUTOR", "GUIDED_CHECK"] },
+      },
+      data: {
+        lastTopicIndex: 0,
+        lastStepIndex: 0,
+        qaBoxesJson: [],
+        elementsJson: [],
+      },
+    });
+  }
+
   const sessions = await loadUserSessionsMap(lectureId, userId);
   const latencyMs = Date.now() - startedAt;
 

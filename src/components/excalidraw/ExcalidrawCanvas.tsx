@@ -6,12 +6,14 @@ import type {
   ExcalidrawCanvasHandle,
   ExcalidrawCanvasInnerProps,
   ExcalidrawSceneSnapshot,
+  ScrollCameraOptions,
   StageAnchorPoint,
 } from "@/components/excalidraw/ExcalidrawCanvasInner";
 
 export type {
   ExcalidrawCanvasHandle,
   ExcalidrawSceneSnapshot,
+  ScrollCameraOptions,
   StageAnchorPoint,
 };
 

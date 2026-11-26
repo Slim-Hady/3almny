@@ -49,6 +49,7 @@ export interface SpeakOptions {
   rate?: SpeechPlaybackRate;
   muted?: boolean;
   voice?: TutorVoiceId;
+  onLoadingStart?: () => void;
   onStart?: () => void;
   onWordBoundary?: (wordIndex: number, charIndex: number) => void;
   onEnd?: () => void;
@@ -123,6 +124,8 @@ const MAX_CLIENT_AUDIO_CACHE = 40;
 const clientAudioCache = new Map<string, string>();
 const inFlightAudioFetches = new Map<string, Promise<string | null>>();
 let activeAudioEl: HTMLAudioElement | null = null;
+let activeAbortController: AbortController | null = null;
+let activeSpeechGeneration = 0;
 
 function buildAudioCacheKey(voice: TutorVoiceId, text: string): string {
   return `${voice}::${text.trim()}`;
@@ -225,10 +228,22 @@ function pickNaturalEnglishVoice(): SpeechSynthesisVoice | null {
 }
 
 export function cancelTutorSpeech(): void {
+  activeSpeechGeneration += 1;
+  if (activeAbortController) {
+    try {
+      activeAbortController.abort();
+    } catch {
+      // Ignore abort errors
+    }
+    activeAbortController = null;
+  }
   if (activeAudioEl) {
     try {
+      activeAudioEl.onplay = null;
+      activeAudioEl.onended = null;
+      activeAudioEl.onerror = null;
       activeAudioEl.pause();
-      activeAudioEl.src = "";
+      activeAudioEl.removeAttribute("src");
       activeAudioEl.load();
     } catch {
       // Ignore audio element cleanup errors
@@ -246,8 +261,7 @@ export function cancelTutorSpeech(): void {
 
 /**
  * Speaks a tutor line using our studio-quality Neural TTS endpoint (`/api/v1/tts`)
- * with instant Blob caching + live playbackRate control, gracefully falling back
- * to browser Web Speech TTS or silent CC reading pace when muted or offline.
+ * with strict single-voice serialization (never overlaps two voices!) + live playbackRate.
  */
 export function speakTutorLine(options: SpeakOptions): SpeechController {
   const {
@@ -255,6 +269,7 @@ export function speakTutorLine(options: SpeakOptions): SpeechController {
     rate = 1,
     muted = false,
     voice = getSavedTutorVoice(),
+    onLoadingStart,
     onStart,
     onWordBoundary,
     onEnd,
@@ -266,6 +281,10 @@ export function speakTutorLine(options: SpeakOptions): SpeechController {
     return { stop: () => {}, setRate: () => {} };
   }
 
+  // Strictly invalidate ALL prior pending fetches, playing audio, or browser utterances
+  cancelTutorSpeech();
+  const myGeneration = activeSpeechGeneration;
+
   let stopped = false;
   let currentRate: SpeechPlaybackRate = rate;
   let audioEl: HTMLAudioElement | null = null;
@@ -273,6 +292,8 @@ export function speakTutorLine(options: SpeakOptions): SpeechController {
   let beatInterval: number | null = null;
   let fallbackEndTimer: number | null = null;
   let safetyTimer: number | null = null;
+
+  const isStale = () => stopped || myGeneration !== activeSpeechGeneration;
 
   const cleanupTimers = () => {
     if (beatInterval !== null) {
@@ -309,7 +330,7 @@ export function speakTutorLine(options: SpeakOptions): SpeechController {
   };
 
   const finishOnce = () => {
-    if (stopped) return;
+    if (isStale()) return;
     stopped = true;
     cleanupTimers();
     cleanupAudio();
@@ -322,7 +343,7 @@ export function speakTutorLine(options: SpeakOptions): SpeechController {
   const estimatedDurationMs = Math.max(2400, words.length * msPerWord + 700);
 
   const startSilentCaptionTimer = () => {
-    if (stopped) return;
+    if (isStale()) return;
     onStart?.();
     let wordIdx = 0;
     let charOffset = 0;
@@ -330,7 +351,7 @@ export function speakTutorLine(options: SpeakOptions): SpeechController {
     onWordBoundary?.(0, 0);
 
     beatInterval = window.setInterval(() => {
-      if (stopped) return;
+      if (isStale()) return;
       wordIdx += 1;
       if (wordIdx < words.length) {
         charOffset += (words[wordIdx - 1]?.length ?? 0) + 1;
@@ -344,7 +365,7 @@ export function speakTutorLine(options: SpeakOptions): SpeechController {
   };
 
   const startBrowserWebSpeechFallback = () => {
-    if (stopped) return;
+    if (isStale()) return;
     if (!isTtsSupported()) {
       startSilentCaptionTimer();
       return;
@@ -367,17 +388,20 @@ export function speakTutorLine(options: SpeakOptions): SpeechController {
       let wordCounter = 0;
 
       utterance.onstart = () => {
-        if (stopped) return;
+        if (isStale()) {
+          window.speechSynthesis.cancel();
+          return;
+        }
         onStart?.();
         beatInterval = window.setInterval(() => {
-          if (stopped || boundaryFired) return;
+          if (isStale() || boundaryFired) return;
           wordCounter += 1;
           onWordBoundary?.(wordCounter, 0);
         }, Math.max(240, msPerWord));
       };
 
       utterance.onboundary = (event) => {
-        if (stopped) return;
+        if (isStale()) return;
         boundaryFired = true;
         wordCounter += 1;
         onWordBoundary?.(wordCounter, event.charIndex ?? 0);
@@ -385,13 +409,13 @@ export function speakTutorLine(options: SpeakOptions): SpeechController {
 
       utterance.onend = () => finishOnce();
       utterance.onerror = () => {
-        if (stopped) return;
+        if (isStale()) return;
         cleanupTimers();
         startSilentCaptionTimer();
       };
 
       safetyTimer = window.setTimeout(() => {
-        if (!stopped) finishOnce();
+        if (!isStale()) finishOnce();
       }, Math.max(estimatedDurationMs * 2.4, 15_000));
 
       window.speechSynthesis.speak(utterance);
@@ -413,20 +437,37 @@ export function speakTutorLine(options: SpeakOptions): SpeechController {
     };
   }
 
-  // Stop any prior speech cleanly before fetching/playing new Neural audio
-  cancelTutorSpeech();
   abortController = new AbortController();
+  activeAbortController = abortController;
+
+  const cacheKey = buildAudioCacheKey(voice, cleanText);
+  if (!clientAudioCache.has(cacheKey)) {
+    onLoadingStart?.();
+  }
 
   void (async () => {
-    const audioUrl = await fetchNeuralAudioUrl(
+    let audioUrl = await fetchNeuralAudioUrl(
       cleanText,
       voice,
       abortController?.signal
     );
-    if (stopped) return;
+    if (isStale() || abortController?.signal.aborted) return;
+
+    // One quick automatic retry on transient network hiccup so we stay on crisp Neural voice!
+    if (!audioUrl) {
+      audioUrl = await fetchNeuralAudioUrl(
+        cleanText,
+        voice,
+        abortController?.signal
+      );
+      if (isStale() || abortController?.signal.aborted) return;
+    }
 
     if (!audioUrl || typeof Audio === "undefined") {
-      startBrowserWebSpeechFallback();
+      // Only fallback if genuinely unavailable and NOT superseded/aborted
+      if (!isStale()) {
+        startBrowserWebSpeechFallback();
+      }
       return;
     }
 
@@ -439,12 +480,15 @@ export function speakTutorLine(options: SpeakOptions): SpeechController {
 
       let beatCounter = 0;
       el.onplay = () => {
-        if (stopped) return;
+        if (isStale()) {
+          cleanupAudio();
+          return;
+        }
         onStart?.();
         onWordBoundary?.(0, 0);
         cleanupTimers();
         beatInterval = window.setInterval(() => {
-          if (stopped || el.paused) return;
+          if (isStale() || el.paused) return;
           beatCounter += 1;
           const progress =
             el.duration && Number.isFinite(el.duration) && el.duration > 0
@@ -463,22 +507,22 @@ export function speakTutorLine(options: SpeakOptions): SpeechController {
       };
 
       el.onerror = () => {
-        if (stopped) return;
+        if (isStale()) return;
         cleanupTimers();
         cleanupAudio();
-        startBrowserWebSpeechFallback();
+        startSilentCaptionTimer();
       };
 
       safetyTimer = window.setTimeout(() => {
-        if (!stopped) finishOnce();
+        if (!isStale()) finishOnce();
       }, Math.max(estimatedDurationMs * 3, 45_000));
 
       await el.play();
     } catch {
-      if (stopped) return;
+      if (isStale()) return;
       cleanupTimers();
       cleanupAudio();
-      // Browser autoplay restriction or decode failure -> silent CC pace
+      // Browser autoplay restriction -> silent CC reading pace (never robotic eSpeak)
       startSilentCaptionTimer();
     }
   })();
@@ -487,9 +531,14 @@ export function speakTutorLine(options: SpeakOptions): SpeechController {
     stop: () => {
       stopped = true;
       abortController?.abort();
+      if (activeAbortController === abortController) {
+        activeAbortController = null;
+      }
       cleanupTimers();
       cleanupAudio();
-      cancelTutorSpeech();
+      if (myGeneration === activeSpeechGeneration) {
+        cancelTutorSpeech();
+      }
     },
     setRate: (nextRate) => {
       currentRate = nextRate;

@@ -63,8 +63,8 @@ export const BOARD_GRID = {
     headerHeight: 68,
     takeawayHeight: 64,
     topicGapY: 220,
-    minNodeGapX: 96,
-    minNodeGapY: 72,
+    minNodeGapX: 132,
+    minNodeGapY: 96,
   },
   col3: {
     x: 1480,

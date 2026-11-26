@@ -220,7 +220,7 @@ export function AlmyLoadingModal({
       aria-busy="true"
       aria-label={title}
       data-testid="almy-loading-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#18181B]/35 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[90] flex items-center justify-center bg-[#18181B]/35 p-4 backdrop-blur-[2px]"
     >
       <div className="w-full max-w-lg">
         <AlmyPixelDeskLoader
@@ -299,7 +299,7 @@ export function AlmyConfirmModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onCancel();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#18181B]/45 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[90] flex items-center justify-center bg-[#18181B]/45 p-4 backdrop-blur-[2px]"
     >
       <div className="card-brutal animate-bubble-pop w-full max-w-lg overflow-hidden rounded-xl bg-[#FFFDF8] p-5 sm:p-6">
         {/* Retro Pixel Studio Header Bar */}

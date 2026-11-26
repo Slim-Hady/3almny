@@ -20,6 +20,7 @@ import {
   RotateCcw,
   Shrink,
   Sparkles,
+  Trash2,
   Type,
 } from "lucide-react";
 import {
@@ -28,7 +29,10 @@ import {
   type ExcalidrawSceneSnapshot,
   type StageAnchorPoint,
 } from "@/components/excalidraw/ExcalidrawCanvas";
-import { AlmyLiveTutorOverlay } from "@/components/excalidraw/AlmyLiveTutorOverlay";
+import {
+  AlmyLiveTutorOverlay,
+  type TutorVoiceStatus,
+} from "@/components/excalidraw/AlmyLiveTutorOverlay";
 import {
   AlmyTutorPopup,
   type AlmyPopupState,
@@ -51,6 +55,7 @@ import {
   gradeExcalidrawSubmission,
   saveExcalidrawSession,
 } from "@/lib/excalidraw/client";
+import { buildTeachBackOutlineElements } from "@/lib/excalidraw/layout";
 import {
   cancelTutorSpeech,
   getSavedTutorVoice,
@@ -67,6 +72,7 @@ import {
 import {
   createEmptyExcalidrawSessionsMap,
   EXCALIDRAW_PALETTE,
+  isStudentExcalidrawElement,
   type AlmyStageMood,
   type CompiledExcalidrawBundle,
   type CompiledExcalidrawElement,
@@ -166,7 +172,7 @@ const MODE_TABS: ReadonlyArray<{
       "Start on a fresh blank whiteboard, pick the whole lecture or specific parts, open your mic to explain in your own words, and get scored.",
     bullets: [
       "Choose Whole Lecture or Specific Parts",
-      "Live green mic meter + sticky notes",
+      "Pinned speaking outline + live transcript",
       "0–100 Exam Readiness rubric feedback",
     ],
   },
@@ -303,6 +309,63 @@ function buildMicroDrawBatches(
   return batches.length > 0 ? batches : [stepElementIds];
 }
 
+/**
+ * Resolves the tight, cinematic camera focus IDs for an active walkthrough step.
+ * NEVER includes the vertical multi-topic spine or the giant topic outer frame
+ * so the camera glides smoothly component-to-component like a movie!
+ */
+function resolveStepFocusIds(
+  topic: CompiledTopicLayout,
+  targetStepIdx: number,
+  elementMap: Map<string, CompiledExcalidrawElement>
+): string[] {
+  const slice = topic.steps[targetStepIdx];
+  if (!slice || slice.elementIds.length === 0) {
+    return topic.frameElementIds;
+  }
+
+  const focus = new Set<string>(slice.elementIds);
+  let hasPrimaryShape = false;
+
+  for (const id of slice.elementIds) {
+    const el = elementMap.get(id);
+    if (!el) continue;
+    if (
+      el.type === "rectangle" ||
+      el.type === "ellipse" ||
+      el.type === "diamond" ||
+      (el.type === "text" && !el.containerId)
+    ) {
+      hasPrimaryShape = true;
+    }
+  }
+
+  // If this step only draws arrows/edge labels, include connected nodes so the camera shows context
+  if (!hasPrimaryShape) {
+    let addedConnected = false;
+    for (const id of slice.elementIds) {
+      const el = elementMap.get(id);
+      if (!el || (el.type !== "arrow" && el.type !== "line")) continue;
+      if (el.startBinding?.elementId) {
+        focus.add(el.startBinding.elementId);
+        addedConnected = true;
+      }
+      if (el.endBinding?.elementId) {
+        focus.add(el.endBinding.elementId);
+        addedConnected = true;
+      }
+    }
+    if (!addedConnected && targetStepIdx > 0) {
+      const prev = topic.steps[targetStepIdx - 1];
+      if (prev) {
+        for (const id of prev.elementIds) focus.add(id);
+      }
+    }
+  }
+
+  return Array.from(focus);
+}
+
 function buildFallbackWrittenCheck(topic: CompiledTopicLayout): WrittenCheck {
   return {
     question: `In 1–2 simple sentences, explain the core idea of ${topic.title} and why it matters.`,
@@ -349,6 +412,9 @@ export function ExcalidrawStudio({
   const autosaveTimerRef = useRef<number | null>(null);
   const dictationRef = useRef<DictationHandle | null>(null);
   const shownPopChecksRef = useRef<Set<number>>(new Set());
+  const qaStayOnNoteRef = useRef(false);
+  const qaAutoReturnTimerRef = useRef<number | null>(null);
+  const teachBackInitializedRef = useRef(false);
 
   // Mode Chooser FIRST gate: student selects their preferred mode & confirms before starting
   const [modeConfirmed, setModeConfirmed] = useState(false);
@@ -369,6 +435,7 @@ export function ExcalidrawStudio({
   const [rate, setRate] = useState<SpeechPlaybackRate>(1);
   const rateRef = useRef<SpeechPlaybackRate>(1);
   const [voiceId, setVoiceId] = useState<TutorVoiceId>("andrew");
+  const [voiceStatus, setVoiceStatus] = useState<TutorVoiceStatus>("idle");
 
   const [customCaption, setCustomCaption] = useState<string | null>(null);
   const [almyMood, setAlmyMood] = useState<AlmyStageMood>("idle");
@@ -393,12 +460,40 @@ export function ExcalidrawStudio({
     "whole_lecture" | "selected_topics"
   >("whole_lecture");
   const [selectedTeachTopics, setSelectedTeachTopics] = useState<number[]>([]);
-  const [explanationDraft, setExplanationDraft] = useState("");
+  // Independent transcripts per selected scope so explaining Topic A never leaks into Topic B
+  const [draftsByScope, setDraftsByScope] = useState<Record<string, string>>(
+    {}
+  );
   const [showTypeBox, setShowTypeBox] = useState(false);
   const [isListeningDock, setIsListeningDock] = useState(false);
   const [sttSupported, setSttSupported] = useState(false);
   const [dockNotice, setDockNotice] = useState<string | null>(null);
   const [isGrading, setIsGrading] = useState(false);
+
+  const teachScopeKey = useMemo(() => {
+    if (teachScope === "whole_lecture") return "whole_lecture";
+    const sorted = [...selectedTeachTopics].sort((a, b) => a - b);
+    return `topics:${sorted.join(",")}`;
+  }, [teachScope, selectedTeachTopics]);
+
+  const teachScopeKeyRef = useRef(teachScopeKey);
+  useEffect(() => {
+    teachScopeKeyRef.current = teachScopeKey;
+  }, [teachScopeKey]);
+
+  const explanationDraft = draftsByScope[teachScopeKey] ?? "";
+
+  const setExplanationDraft = useCallback(
+    (updater: string | ((prev: string) => string), scopeKeyOverride?: string) => {
+      const key = scopeKeyOverride ?? teachScopeKeyRef.current;
+      setDraftsByScope((prev) => {
+        const current = prev[key] ?? "";
+        const next = typeof updater === "function" ? updater(current) : updater;
+        return { ...prev, [key]: next };
+      });
+    },
+    []
+  );
 
   // Hydrate browser capabilities & saved Neural TTS voice on mount
   useEffect(() => {
@@ -412,6 +507,8 @@ export function ExcalidrawStudio({
     setChosenStartMode("LIVE_TUTOR");
     setCanvasReady(false);
     setStageAnchor(null);
+    setDraftsByScope({});
+    teachBackInitializedRef.current = false;
   }, [lectureId]);
 
   const handleVoiceChange = useCallback((nextVoice: TutorVoiceId) => {
@@ -436,6 +533,18 @@ export function ExcalidrawStudio({
 
   const isWalkthroughMode =
     activeMode === "LIVE_TUTOR" || activeMode === "GUIDED_CHECK";
+
+  // Pinned left-side speaking outline for Mode 2.3 Teach It Back (locked, non-destructive)
+  const teachOutlineElements = useMemo(() => {
+    if (topics.length === 0) return [];
+    return buildTeachBackOutlineElements({
+      lectureTitle,
+      topics,
+      selectedTopicNumbers: selectedTeachTopics,
+      scope: teachScope,
+      elementLookup: elementMap,
+    });
+  }, [elementMap, lectureTitle, selectedTeachTopics, teachScope, topics]);
 
   // Hydrate per-mode sessions & default Teach It Back topic selection when sessionData arrives
   useEffect(() => {
@@ -467,6 +576,11 @@ export function ExcalidrawStudio({
       );
     }
     shownPopChecksRef.current.clear();
+    teachBackInitializedRef.current = false;
+    setPopup({ kind: "none" });
+    setCustomCaption(null);
+    setIsPlaying(false);
+    setIsOverview(false);
   }, [sessionData]);
 
   const clearMicroDrawTimers = useCallback(() => {
@@ -483,13 +597,21 @@ export function ExcalidrawStudio({
     anchorTimersRef.current = [];
   }, []);
 
+  const clearQaAutoReturnTimer = useCallback(() => {
+    if (qaAutoReturnTimerRef.current !== null) {
+      window.clearTimeout(qaAutoReturnTimerRef.current);
+      qaAutoReturnTimerRef.current = null;
+    }
+  }, []);
+
   const stopSpeech = useCallback(() => {
     speechCtrlRef.current?.stop();
     speechCtrlRef.current = null;
     cancelTutorSpeech();
+    setVoiceStatus("idle");
   }, []);
 
-  // Refresh 3almny's on-board roaming coordinates beside the active whiteboard box
+  // Refresh 3almny's pure borderless pixel sprite coordinates beside the active whiteboard box
   const refreshStageAnchor = useCallback(() => {
     if (!isWalkthroughMode || !roamOnBoard || isOverview || !canvasReady) {
       setStageAnchor(null);
@@ -500,24 +622,22 @@ export function ExcalidrawStudio({
       setStageAnchor(null);
       return;
     }
-    const focusIds =
-      activeStep && activeStep.elementIds.length > 0
-        ? activeStep.elementIds
-        : activeTopic.frameElementIds;
+    const focusIds = resolveStepFocusIds(activeTopic, stepIndex, elementMap);
     const nextAnchor = handle.getElementsStageAnchor(focusIds);
     setStageAnchor(nextAnchor);
   }, [
-    activeStep,
     activeTopic,
     canvasReady,
+    elementMap,
     isOverview,
     isWalkthroughMode,
     roamOnBoard,
+    stepIndex,
   ]);
 
   const scheduleAnchorRefreshes = useCallback(() => {
     clearAnchorTimers();
-    for (const delay of [140, 360, 620]) {
+    for (const delay of [80, 260, 520]) {
       const id = window.setTimeout(() => {
         refreshStageAnchor();
       }, delay);
@@ -537,23 +657,30 @@ export function ExcalidrawStudio({
   useEffect(() => {
     if (!isVisible) {
       setIsPlaying(false);
+      clearQaAutoReturnTimer();
       stopSpeech();
       dictationRef.current?.stop();
       setIsListeningDock(false);
     }
-  }, [isVisible, stopSpeech]);
+  }, [clearQaAutoReturnTimer, isVisible, stopSpeech]);
 
   useEffect(() => {
     return () => {
       clearMicroDrawTimers();
       clearAnchorTimers();
+      clearQaAutoReturnTimer();
       stopSpeech();
       dictationRef.current?.abort();
       if (autosaveTimerRef.current !== null) {
         window.clearTimeout(autosaveTimerRef.current);
       }
     };
-  }, [clearAnchorTimers, clearMicroDrawTimers, stopSpeech]);
+  }, [
+    clearAnchorTimers,
+    clearMicroDrawTimers,
+    clearQaAutoReturnTimer,
+    stopSpeech,
+  ]);
 
   // Persist a specific mode's session (debounced or immediate)
   const persistSessionNow = useCallback(
@@ -646,6 +773,7 @@ export function ExcalidrawStudio({
           : sessions.LIVE_TUTOR.qaBoxes;
       const qaList = options.qaOverride ?? modeQaList;
       const shouldStagger = options.stagger && !prefersReduced;
+      const stepFocusIds = resolveStepFocusIds(topic, targetStepIdx, elementMap);
 
       if (!shouldStagger) {
         const revealed = collectRevealedAiElements(
@@ -659,16 +787,13 @@ export function ExcalidrawStudio({
         setSparkleTrigger((n) => n + 1);
         if (options.scroll !== false) {
           window.setTimeout(() => {
-            handle.scrollToElements(
-              [
-                ...topic.spineElementIds,
-                ...topic.frameElementIds,
-                ...slice.elementIds,
-              ],
-              true
-            );
+            handle.scrollToElements(stepFocusIds, true, {
+              minZoom: 0.78,
+              maxZoom: 1.15,
+              padding: 92,
+            });
             scheduleAnchorRefreshes();
-          }, 60);
+          }, 50);
         } else {
           scheduleAnchorRefreshes();
         }
@@ -693,14 +818,11 @@ export function ExcalidrawStudio({
           setSparkleTrigger((n) => n + 1);
           if (batchIdx === batches.length - 1) {
             if (options.scroll !== false) {
-              handle.scrollToElements(
-                [
-                  ...topic.spineElementIds,
-                  ...topic.frameElementIds,
-                  ...slice.elementIds,
-                ],
-                true
-              );
+              handle.scrollToElements(stepFocusIds, true, {
+                minZoom: 0.78,
+                maxZoom: 1.15,
+                padding: 92,
+              });
             }
             scheduleAnchorRefreshes();
           }
@@ -724,6 +846,7 @@ export function ExcalidrawStudio({
   const openGuidedCheckPopup = useCallback(
     (topic: CompiledTopicLayout, hasNextTopic: boolean) => {
       setIsPlaying(false);
+      clearQaAutoReturnTimer();
       stopSpeech();
       setAlmyMood("pop_quiz");
       setPopup({
@@ -738,26 +861,16 @@ export function ExcalidrawStudio({
         writtenError: null,
       });
     },
-    [stopSpeech]
+    [clearQaAutoReturnTimer, stopSpeech]
   );
 
-  // Sync canvas whenever canvas mounts, modeConfirmed enters studio, or walkthrough step changes
+  // Effect A: Sync walkthrough canvas (LIVE_TUTOR & GUIDED_CHECK)
   useEffect(() => {
-    if (!canvasReady || !compiled || !modeConfirmed) return;
-
-    if (activeMode === "TEACH_BACK") {
-      setIsOverview(false);
-      setStageAnchor(null);
-      const savedTeach = sessions.TEACH_BACK;
-      canvasHandleRef.current?.replaceSceneElements(savedTeach.elements, {
-        viewBackgroundColor: EXCALIDRAW_PALETTE.warmPaper,
-        gridSize: 20,
-        theme: "light",
-      });
-      setAlmyMood("idle");
+    if (!canvasReady || !compiled || !modeConfirmed || !isWalkthroughMode) {
       return;
     }
 
+    teachBackInitializedRef.current = false;
     setIsOverview(false);
     renderWalkthroughStep(topicIndex, stepIndex, {
       stagger: true,
@@ -774,6 +887,62 @@ export function ExcalidrawStudio({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canvasReady, compiled, modeConfirmed, activeMode, topicIndex, stepIndex]);
+
+  // Effect B: Initialize Teach It Back ONCE on entry (pins left outline + preserves saved student strokes)
+  useEffect(() => {
+    if (
+      !canvasReady ||
+      !compiled ||
+      !modeConfirmed ||
+      activeMode !== "TEACH_BACK"
+    ) {
+      return;
+    }
+    if (teachBackInitializedRef.current) return;
+
+    const handle = canvasHandleRef.current;
+    if (!handle) return;
+
+    teachBackInitializedRef.current = true;
+    setIsOverview(false);
+    setStageAnchor(null);
+    setAlmyMood("idle");
+
+    const savedStudentOnly = sessions.TEACH_BACK.elements.filter(
+      (el) => !el.isDeleted && isStudentExcalidrawElement(el)
+    );
+    handle.replaceSceneElements(
+      [...teachOutlineElements, ...savedStudentOnly],
+      {
+        viewBackgroundColor: EXCALIDRAW_PALETTE.warmPaper,
+        gridSize: 20,
+        theme: "light",
+      }
+    );
+    window.setTimeout(() => {
+      handle.scrollToElements(["tb_outline_panel", "tb_sketch_hint"], false, {
+        minZoom: 0.78,
+        maxZoom: 0.96,
+        padding: 36,
+      });
+    }, 60);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canvasReady, compiled, modeConfirmed, activeMode]);
+
+  // Effect C: Non-destructively update ONLY the left speaking outline when scope/topics change
+  // NEVER touches or wipes live student drawings on the Teach It Back board!
+  useEffect(() => {
+    if (
+      !canvasReady ||
+      !compiled ||
+      !modeConfirmed ||
+      activeMode !== "TEACH_BACK" ||
+      !teachBackInitializedRef.current
+    ) {
+      return;
+    }
+    canvasHandleRef.current?.updateSceneNonDestructive(teachOutlineElements);
+  }, [activeMode, canvasReady, compiled, modeConfirmed, teachOutlineElements]);
 
   // Playback Neural TTS narration effect for BOTH LIVE_TUTOR & GUIDED_CHECK
   useEffect(() => {
@@ -808,10 +977,13 @@ export function ExcalidrawStudio({
       rate: rateRef.current,
       muted: isMuted,
       voice: voiceId,
+      onLoadingStart: () => setVoiceStatus("preparing"),
+      onStart: () => setVoiceStatus("speaking"),
       onWordBoundary: () => {
         setSpeakBeatCount((c) => c + 1);
       },
       onEnd: () => {
+        setVoiceStatus("idle");
         const isLastStepInTopic = stepIndex >= activeTopic.steps.length - 1;
         const hasNextTopic = topicIndex < topics.length - 1;
 
@@ -838,14 +1010,21 @@ export function ExcalidrawStudio({
           return;
         }
 
-        // Finished entire lecture board
+        // Finished entire lecture board — open celebratory Lecture Finished pop-up!
         setIsPlaying(false);
         setAlmyMood("cheering");
         setCustomCaption(
           activeMode === "LIVE_TUTOR"
-            ? "You finished the entire Live Tutor walkthrough! Try Guided Check for topic quizzes or Teach It Back to test your recall."
-            : "You completed every Guided Check topic! Ready to try Teach It Back on a blank whiteboard?"
+            ? "Lecture Finished! You completed the full Live Tutor walkthrough."
+            : "Lecture Finished! You completed every Guided Check topic."
         );
+        setPopup({
+          kind: "lecture_complete",
+          lectureTitle,
+          topicCount: topics.length,
+          completedMode:
+            activeMode === "GUIDED_CHECK" ? "GUIDED_CHECK" : "LIVE_TUTOR",
+        });
       },
     });
 
@@ -861,6 +1040,7 @@ export function ExcalidrawStudio({
     isPlaying,
     isVisible,
     isWalkthroughMode,
+    lectureTitle,
     modeConfirmed,
     openGuidedCheckPopup,
     stepIndex,
@@ -890,6 +1070,7 @@ export function ExcalidrawStudio({
 
       // Stop playback & mic before switching
       setIsPlaying(false);
+      clearQaAutoReturnTimer();
       stopSpeech();
       dictationRef.current?.stop();
       setIsListeningDock(false);
@@ -897,7 +1078,7 @@ export function ExcalidrawStudio({
       setDockNotice(null);
       setIsOverview(false);
 
-      // Snapshot & save outgoing mode immediately
+      // Snapshot & save outgoing mode immediately (preserving student drawings!)
       if (handle) {
         const outgoingSnap = handle.getSceneSnapshot();
         setSessions((prev) => ({
@@ -913,45 +1094,40 @@ export function ExcalidrawStudio({
         void persistSessionNow(activeMode, { snapshot: outgoingSnap });
       }
 
+      if (activeMode === "TEACH_BACK" || nextMode === "TEACH_BACK") {
+        teachBackInitializedRef.current = false;
+      }
+
       setActiveMode(nextMode);
 
-      // Load incoming mode's isolated board state immediately
-      if (handle && compiled) {
-        if (nextMode === "LIVE_TUTOR" || nextMode === "GUIDED_CHECK") {
-          const savedTarget = sessions[nextMode];
-          const aiEls = collectRevealedAiElements(
-            compiled,
-            elementMap,
-            topicIndex,
-            stepIndex,
-            savedTarget.qaBoxes
-          );
-          const studentTarget = savedTarget.elements.filter(
-            (el) =>
-              el.customData?.source === "student" ||
-              el.customData?.source === "student_voice" ||
-              !el.customData
-          );
-          handle.replaceSceneElements(
-            [...aiEls, ...studentTarget],
-            savedTarget.appState
-          );
-          setAlmyMood("idle");
-        } else {
-          // Mode 2.3 TEACH_BACK: strictly isolated blank canvas (or saved TEACH_BACK canvas)
-          const savedTeach = sessions.TEACH_BACK;
-          handle.replaceSceneElements(savedTeach.elements, {
-            viewBackgroundColor: EXCALIDRAW_PALETTE.warmPaper,
-            gridSize: 20,
-            theme: "light",
-          });
-          setStageAnchor(null);
-          setAlmyMood("idle");
-        }
+      // Load incoming walkthrough mode's isolated board state immediately
+      // (TEACH_BACK initializes via Effect B with pinned left outline + saved student strokes)
+      if (
+        handle &&
+        compiled &&
+        (nextMode === "LIVE_TUTOR" || nextMode === "GUIDED_CHECK")
+      ) {
+        const savedTarget = sessions[nextMode];
+        const aiEls = collectRevealedAiElements(
+          compiled,
+          elementMap,
+          topicIndex,
+          stepIndex,
+          savedTarget.qaBoxes
+        );
+        const studentTarget = savedTarget.elements.filter(
+          (el) => !el.isDeleted && isStudentExcalidrawElement(el)
+        );
+        handle.replaceSceneElements(
+          [...aiEls, ...studentTarget],
+          savedTarget.appState
+        );
+        setAlmyMood("idle");
       }
     },
     [
       activeMode,
+      clearQaAutoReturnTimer,
       compiled,
       elementMap,
       persistSessionNow,
@@ -970,6 +1146,7 @@ export function ExcalidrawStudio({
       (activeTopic ? stepIndex < activeTopic.steps.length - 1 : false));
 
   const handlePrevStep = useCallback(() => {
+    clearQaAutoReturnTimer();
     setPopup({ kind: "none" });
     setCustomCaption(null);
     if (stepIndex > 0) {
@@ -979,9 +1156,10 @@ export function ExcalidrawStudio({
       setTopicIndex((t) => t - 1);
       setStepIndex(Math.max(0, (prevTopic?.steps.length ?? 1) - 1));
     }
-  }, [stepIndex, topicIndex, topics]);
+  }, [clearQaAutoReturnTimer, stepIndex, topicIndex, topics]);
 
   const handleNextStep = useCallback(() => {
+    clearQaAutoReturnTimer();
     setPopup({ kind: "none" });
     setCustomCaption(null);
     if (activeTopic && stepIndex < activeTopic.steps.length - 1) {
@@ -990,9 +1168,10 @@ export function ExcalidrawStudio({
       setTopicIndex((t) => t + 1);
       setStepIndex(0);
     }
-  }, [activeTopic, stepIndex, topicIndex, topics.length]);
+  }, [activeTopic, clearQaAutoReturnTimer, stepIndex, topicIndex, topics.length]);
 
   const handleReplayStep = useCallback(() => {
+    clearQaAutoReturnTimer();
     setPopup({ kind: "none" });
     setCustomCaption(null);
     if (isWalkthroughMode) {
@@ -1003,10 +1182,17 @@ export function ExcalidrawStudio({
       setIsPlaying(false);
       window.setTimeout(() => setIsPlaying(true), 40);
     }
-  }, [isWalkthroughMode, renderWalkthroughStep, stepIndex, topicIndex]);
+  }, [
+    clearQaAutoReturnTimer,
+    isWalkthroughMode,
+    renderWalkthroughStep,
+    stepIndex,
+    topicIndex,
+  ]);
 
   const handleJumpTopic = useCallback(
     (nextIdx: number) => {
+      clearQaAutoReturnTimer();
       setTopicMenuOpen(false);
       setPopup({ kind: "none" });
       setCustomCaption(null);
@@ -1014,7 +1200,7 @@ export function ExcalidrawStudio({
       setStepIndex(0);
       setIsOverview(false);
     },
-    []
+    [clearQaAutoReturnTimer]
   );
 
   // Bird's-Eye Map Toggle
@@ -1023,10 +1209,13 @@ export function ExcalidrawStudio({
     if (!handle) return;
     if (isOverview) {
       setIsOverview(false);
-      if (activeStep && activeStep.elementIds.length > 0) {
-        handle.scrollToElements(activeStep.elementIds, true);
-      } else if (activeTopic) {
-        handle.scrollToElements(activeTopic.frameElementIds, true);
+      if (activeTopic) {
+        const focusIds = resolveStepFocusIds(activeTopic, stepIndex, elementMap);
+        handle.scrollToElements(focusIds, true, {
+          minZoom: 0.78,
+          maxZoom: 1.15,
+          padding: 92,
+        });
       }
       scheduleAnchorRefreshes();
     } else {
@@ -1034,11 +1223,46 @@ export function ExcalidrawStudio({
       setStageAnchor(null);
       handle.scrollToOverview(true);
     }
-  }, [activeStep, activeTopic, isOverview, scheduleAnchorRefreshes]);
+  }, [activeTopic, elementMap, isOverview, scheduleAnchorRefreshes, stepIndex]);
+
+  // Smoothly return from Col 3 Q&A margin card back to active walkthrough node & resume
+  const returnFromQaToActiveStep = useCallback(
+    (resumePlayback: boolean) => {
+      clearQaAutoReturnTimer();
+      setPopup({ kind: "none" });
+      setCustomCaption(null);
+      stopSpeech();
+      if (activeTopic) {
+        const focusIds = resolveStepFocusIds(activeTopic, stepIndex, elementMap);
+        canvasHandleRef.current?.scrollToElements(focusIds, true, {
+          minZoom: 0.78,
+          maxZoom: 1.15,
+          padding: 92,
+        });
+        scheduleAnchorRefreshes();
+      }
+      if (resumePlayback && isWalkthroughMode) {
+        setIsPlaying(true);
+      } else {
+        setAlmyMood("idle");
+      }
+    },
+    [
+      activeTopic,
+      clearQaAutoReturnTimer,
+      elementMap,
+      isWalkthroughMode,
+      scheduleAnchorRefreshes,
+      stepIndex,
+      stopSpeech,
+    ]
+  );
 
   // Open Hand-Raise Pause & Ask Dialog (works in Live Tutor & Guided Check!)
   const handleOpenPauseAndAsk = useCallback(() => {
     if (!activeTopic) return;
+    clearQaAutoReturnTimer();
+    qaStayOnNoteRef.current = false;
     setIsPlaying(false);
     stopSpeech();
     setAlmyMood("listening");
@@ -1050,7 +1274,7 @@ export function ExcalidrawStudio({
       error: null,
       latestQa: null,
     });
-  }, [activeTopic, stopSpeech]);
+  }, [activeTopic, clearQaAutoReturnTimer, stopSpeech]);
 
   // Escape closes pop-ups or exits expanded stage
   useEffect(() => {
@@ -1066,6 +1290,7 @@ export function ExcalidrawStudio({
 
       if (e.key === "Escape") {
         if (popup.kind !== "none") {
+          clearQaAutoReturnTimer();
           setPopup({ kind: "none" });
           setAlmyMood("idle");
         } else if (isExpanded) {
@@ -1075,15 +1300,18 @@ export function ExcalidrawStudio({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isExpanded, isVisible, popup.kind, sessionPhase]);
+  }, [clearQaAutoReturnTimer, isExpanded, isVisible, popup.kind, sessionPhase]);
 
-  // Submit Pause & Ask question -> Col 3 Lavender Margin Card
+  // Submit Pause & Ask question -> Col 3 Lavender Margin Card + Auto-Explain & Auto-Return
   const handleSubmitQuestion = useCallback(
     async (question: string) => {
       if (!activeTopic || !compiled || !question.trim()) return;
       const targetModeKey: ExcalidrawModeKey =
         activeMode === "GUIDED_CHECK" ? "GUIDED_CHECK" : "LIVE_TUTOR";
 
+      clearQaAutoReturnTimer();
+      qaStayOnNoteRef.current = false;
+      stopSpeech();
       setAlmyMood("thinking");
       setPopup({
         kind: "pause_and_ask",
@@ -1151,13 +1379,12 @@ export function ExcalidrawStudio({
             scroll: false,
             qaOverride: nextQaBoxes,
           });
+          // Glide camera smoothly onto the newly placed Col 3 Lavender Q&A card ONLY
           window.setTimeout(() => {
             canvasHandleRef.current?.scrollToElements(
-              [
-                ...activeTopic.frameElementIds,
-                ...res.qaEntry.elements.map((el) => el.id),
-              ],
-              true
+              res.qaEntry.elements.map((el) => el.id),
+              true,
+              { minZoom: 0.85, maxZoom: 1.12, padding: 84 }
             );
             scheduleAnchorRefreshes();
           }, 120);
@@ -1181,8 +1408,27 @@ export function ExcalidrawStudio({
             rate: rateRef.current,
             muted: false,
             voice: voiceId,
+            onLoadingStart: () => setVoiceStatus("preparing"),
+            onStart: () => setVoiceStatus("speaking"),
             onWordBoundary: () => setSpeakBeatCount((c) => c + 1),
+            onEnd: () => {
+              setVoiceStatus("idle");
+              if (!qaStayOnNoteRef.current) {
+                qaAutoReturnTimerRef.current = window.setTimeout(() => {
+                  if (!qaStayOnNoteRef.current) {
+                    returnFromQaToActiveStep(true);
+                  }
+                }, 900);
+              }
+            },
           });
+        } else {
+          // Muted mode: show answer briefly then smoothly return to lesson unless user chose to stay
+          qaAutoReturnTimerRef.current = window.setTimeout(() => {
+            if (!qaStayOnNoteRef.current) {
+              returnFromQaToActiveStep(true);
+            }
+          }, 3200);
         }
       } catch (err) {
         const msg =
@@ -1204,6 +1450,7 @@ export function ExcalidrawStudio({
       activeMode,
       activeStep,
       activeTopic,
+      clearQaAutoReturnTimer,
       compiled,
       elementMap,
       isDemoMode,
@@ -1211,6 +1458,7 @@ export function ExcalidrawStudio({
       isWalkthroughMode,
       lectureId,
       renderWalkthroughStep,
+      returnFromQaToActiveStep,
       scheduleAnchorRefreshes,
       sessions,
       stepIndex,
@@ -1279,7 +1527,10 @@ export function ExcalidrawStudio({
             rate: rateRef.current,
             muted: false,
             voice: voiceId,
+            onLoadingStart: () => setVoiceStatus("preparing"),
+            onStart: () => setVoiceStatus("speaking"),
             onWordBoundary: () => setSpeakBeatCount((c) => c + 1),
+            onEnd: () => setVoiceStatus("idle"),
           });
         }
       } catch (err) {
@@ -1309,7 +1560,7 @@ export function ExcalidrawStudio({
     });
   }, []);
 
-  // Mode 2.3 Open Mic & Teach -> live green sound meter + drops Virgil Sticky Notes on canvas
+  // Mode 2.3 Open Mic & Teach -> streams speech into clean Transcript Ribbon (zero overlapping yellow boxes on canvas!)
   const handleToggleDockMic = useCallback(() => {
     if (isListeningDock) {
       dictationRef.current?.stop();
@@ -1328,13 +1579,9 @@ export function ExcalidrawStudio({
       onFinal: (spokenChunk) => {
         const clean = spokenChunk.trim();
         if (!clean) return;
-        setExplanationDraft((prev) =>
-          prev.trim() ? `${prev.trim()} ${clean}` : clean
-        );
-        canvasHandleRef.current?.dropVoiceStickyNote(
-          clean,
-          undefined,
-          activeTopic?.topicNumber ?? 1
+        setExplanationDraft(
+          (prev) => (prev.trim() ? `${prev.trim()} ${clean}` : clean),
+          teachScopeKeyRef.current
         );
         setSparkleTrigger((n) => n + 1);
       },
@@ -1351,7 +1598,7 @@ export function ExcalidrawStudio({
       },
     });
     dictationRef.current = handle;
-  }, [activeTopic, isListeningDock]);
+  }, [isListeningDock, setExplanationDraft]);
 
   // Mode 2.3 Teach It Back Grade Submission (Whole Lecture OR Selected Specific Part(s))
   const handleGradeTeachBack = useCallback(async () => {
@@ -1432,7 +1679,9 @@ export function ExcalidrawStudio({
         topicTitle: feedbackTitle,
         grade: res.grade,
         hasNextTopic:
-          teachScope === "selected_topics" && topicIndex < topics.length - 1,
+          teachScope === "selected_topics" &&
+          selectedTeachTopics.length === 1 &&
+          topics.some((t) => t.topicNumber > selectedTeachTopics[0]),
       });
 
       if (!isMuted) {
@@ -1442,7 +1691,10 @@ export function ExcalidrawStudio({
           rate: rateRef.current,
           muted: false,
           voice: voiceId,
+          onLoadingStart: () => setVoiceStatus("preparing"),
+          onStart: () => setVoiceStatus("speaking"),
           onWordBoundary: () => setSpeakBeatCount((c) => c + 1),
+          onEnd: () => setVoiceStatus("idle"),
         });
       }
     } catch (err) {
@@ -1465,7 +1717,6 @@ export function ExcalidrawStudio({
     selectedTeachTopics,
     stopSpeech,
     teachScope,
-    topicIndex,
     topics,
     voiceId,
   ]);
@@ -1477,6 +1728,7 @@ export function ExcalidrawStudio({
     if (!handle) return;
 
     setIsPlaying(false);
+    clearQaAutoReturnTimer();
     stopSpeech();
     setPopup({ kind: "none" });
     setExplanationDraft("");
@@ -1504,18 +1756,33 @@ export function ExcalidrawStudio({
       }));
       void persistSessionNow(targetModeKey, { snapshot: snap, qaBoxes: [] });
     } else {
-      handle.replaceSceneElements([]);
+      // Keep the helpful left speaking outline; wipe ONLY student sketches & active draft
+      handle.replaceSceneElements(teachOutlineElements, {
+        viewBackgroundColor: EXCALIDRAW_PALETTE.warmPaper,
+        gridSize: 20,
+        theme: "light",
+      });
       const snap = handle.getSceneSnapshot();
+      setSessions((prev) => ({
+        ...prev,
+        TEACH_BACK: {
+          ...prev.TEACH_BACK,
+          elements: snap.elements,
+        },
+      }));
       void persistSessionNow("TEACH_BACK", { snapshot: snap });
     }
   }, [
     activeMode,
+    clearQaAutoReturnTimer,
     compiled,
     elementMap,
     isWalkthroughMode,
     persistSessionNow,
+    setExplanationDraft,
     stepIndex,
     stopSpeech,
+    teachOutlineElements,
     topicIndex,
   ]);
 
@@ -1535,12 +1802,17 @@ export function ExcalidrawStudio({
   if (sessionPhase === "checking" || sessionPhase === "generating") {
     const chosenMeta = MODE_TABS.find((m) => m.id === chosenStartMode);
     return (
-      <section className="mt-5 space-y-4">
+      <section
+        data-testid="excalidraw-building-stage"
+        className="mt-5 space-y-4"
+      >
         <AlmyPixelDeskLoader
           title={
             sessionPhase === "checking"
               ? "Opening your whiteboard studio..."
-              : `Building ${chosenMeta?.label ?? "your Excalidraw Tutor"}...`
+              : regenerating
+                ? "Rebuilding your Excalidraw whiteboard from scratch..."
+                : `Building ${chosenMeta?.label ?? "your Excalidraw Tutor"}...`
           }
           messages={
             sessionPhase === "checking"
@@ -1977,6 +2249,7 @@ export function ExcalidrawStudio({
           {!isDemoMode ? (
             <button
               type="button"
+              data-testid="excalidraw-rebuild-btn"
               disabled={regenerating}
               onClick={onRequestRebuild}
               title="Rebuild this whiteboard lesson from your slides"
@@ -2054,6 +2327,7 @@ export function ExcalidrawStudio({
             ) : null}
             <button
               type="button"
+              data-testid="excalidraw-check-topic-now"
               onClick={() =>
                 openGuidedCheckPopup(activeTopic, topicIndex < topics.length - 1)
               }
@@ -2077,7 +2351,7 @@ export function ExcalidrawStudio({
             <div className="min-w-0 flex-1 space-y-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-[4px] border border-[#18181B] bg-[#DDD6FE] px-2 py-0.5 font-mono text-[10px] font-bold text-[#18181B]">
-                  TEACH IT BACK · BLANK WHITEBOARD
+                  TEACH IT BACK · SPEAKING OUTLINE + SKETCH ZONE
                 </span>
                 {sessions.TEACH_BACK.examReadinessScore !== null ? (
                   <span className="inline-flex items-center gap-1 rounded-full border border-[#18181B] bg-[#E09A52] px-2 py-0.5 font-mono text-[10px] font-bold text-[#18181B]">
@@ -2156,10 +2430,10 @@ export function ExcalidrawStudio({
                 </div>
               ) : (
                 <p className="text-xs font-medium text-[#57534E]">
-                  Open your mic (or type &amp; sketch) and teach the full arc of{" "}
-                  <strong className="text-[#18181B]">{lectureTitle}</strong> in
-                  your own words — 3almny will score all {selectedTeachTopicCount}{" "}
-                  topics!
+                  Follow the pinned outline on the left, sketch freely on the
+                  right, and speak or type to teach all {selectedTeachTopicCount}{" "}
+                  topics of{" "}
+                  <strong className="text-[#18181B]">{lectureTitle}</strong>!
                 </p>
               )}
             </div>
@@ -2202,7 +2476,7 @@ export function ExcalidrawStudio({
                 }`}
               >
                 <Type className="h-3.5 w-3.5" />
-                <span>{showTypeBox ? "Hide Text" : "Type Explanation"}</span>
+                <span>{showTypeBox ? "Hide Transcript" : "Type / Transcript"}</span>
               </button>
 
               <button
@@ -2242,27 +2516,69 @@ export function ExcalidrawStudio({
             ) : null}
           </AnimatePresence>
 
-          {/* Expandable Typed / Dictated Explanation Box */}
+          {/* Clean Live Speech Stream / Independent Per-Scope Transcript Ribbon (Zero Canvas Sticky Clutter!) */}
           <AnimatePresence>
-            {showTypeBox || explanationDraft.length > 0 ? (
+            {isListeningDock || showTypeBox || explanationDraft.length > 0 ? (
               <motion.div
+                data-testid="teach-transcript-ribbon"
                 initial={{ opacity: 0, height: 0 }}
                 animate={{ opacity: 1, height: "auto" }}
                 exit={{ opacity: 0, height: 0 }}
                 className="mt-2.5 overflow-hidden"
               >
-                <textarea
-                  data-testid="excalidraw-explanation-input"
-                  value={explanationDraft}
-                  onChange={(e) => {
-                    setExplanationDraft(e.target.value);
-                    if (dockNotice) setDockNotice(null);
-                  }}
-                  rows={2}
-                  maxLength={3500}
-                  placeholder="Speak or type how you would teach this to a friend (spoken notes also drop onto the whiteboard as sticky notes)..."
-                  className="input-tactile resize-none text-xs"
-                />
+                <div className="rounded-lg border-[1.5px] border-[#18181B] bg-[#FAF6EE] p-2.5">
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-[4px] border border-[#18181B] bg-[#DDD6FE] px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-[#18181B]">
+                        {teachScope === "whole_lecture"
+                          ? "DRAFT · WHOLE LECTURE"
+                          : `DRAFT · TOPIC${selectedTeachTopics.length > 1 ? "S" : ""} ${selectedTeachTopics
+                              .map((n) => String(n).padStart(2, "0"))
+                              .join(", ")}`}
+                      </span>
+                      <span
+                        data-testid="teach-transcript-word-count"
+                        className="font-mono text-[10px] font-bold text-[#57534E]"
+                      >
+                        {
+                          explanationDraft
+                            .trim()
+                            .split(/\s+/)
+                            .filter(Boolean).length
+                        }{" "}
+                        words captured
+                      </span>
+                      {isListeningDock ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#18181B] bg-[#22C55E] px-1.5 py-0.5 font-mono text-[9px] font-bold text-[#18181B]">
+                          LIVE MIC
+                        </span>
+                      ) : null}
+                    </div>
+                    {explanationDraft.length > 0 ? (
+                      <button
+                        type="button"
+                        data-testid="teach-clear-draft"
+                        onClick={() => setExplanationDraft("")}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#18181B] bg-[#FFFDF8] px-2 py-0.5 font-mono text-[9.5px] font-bold text-[#18181B] hover:bg-[#E86F51]/20"
+                      >
+                        <Trash2 className="h-2.5 w-2.5" />
+                        Clear Draft
+                      </button>
+                    ) : null}
+                  </div>
+                  <textarea
+                    data-testid="excalidraw-explanation-input"
+                    value={explanationDraft}
+                    onChange={(e) => {
+                      setExplanationDraft(e.target.value);
+                      if (dockNotice) setDockNotice(null);
+                    }}
+                    rows={2}
+                    maxLength={3500}
+                    placeholder="Speak with your mic or type your explanation here — your whiteboard stays clean for your own diagrams!"
+                    className="input-tactile resize-none bg-[#FFFDF8] text-xs"
+                  />
+                </div>
               </motion.div>
             ) : null}
           </AnimatePresence>
@@ -2298,11 +2614,12 @@ export function ExcalidrawStudio({
           }
         />
 
-        {/* Interactive On-Board Roaming 3almny Pixel Presenter */}
+        {/* Docked Bottom-Left Chalk-Ledge Controls + Pure Floating 3almny Pixel Sprite */}
         <AlmyLiveTutorOverlay
           mood={almyMood}
           topicNumber={activeTopic?.topicNumber ?? 1}
           isPlaying={isPlaying}
+          voiceStatus={voiceStatus}
           speakBeatCount={speakBeatCount}
           sparkleTrigger={sparkleTrigger}
           rate={rate}
@@ -2316,14 +2633,17 @@ export function ExcalidrawStudio({
           onReplayStep={handleReplayStep}
         />
 
-        {/* Retro 8-Bit Comic Pop-Up Windows (Guided Check MCQ+Written, Pause & Ask, Grade Feedback) */}
+        {/* Retro 8-Bit Comic Pop-Up Windows (Guided Check, Pause & Ask, Grade Feedback, Lecture Complete) */}
         <AlmyTutorPopup
           popup={popup}
+          voiceStatus={voiceStatus}
           onDismiss={() => {
+            clearQaAutoReturnTimer();
             setPopup({ kind: "none" });
             setAlmyMood("idle");
           }}
           onReplayTopic={() => {
+            clearQaAutoReturnTimer();
             if (activeTopic) {
               shownPopChecksRef.current.delete(activeTopic.topicNumber);
             }
@@ -2332,38 +2652,65 @@ export function ExcalidrawStudio({
             setIsPlaying(true);
           }}
           onNextTopic={() => {
+            clearQaAutoReturnTimer();
             setPopup({ kind: "none" });
-            if (topicIndex < topics.length - 1) {
-              setTopicIndex((t) => t + 1);
-              setStepIndex(0);
-              if (isWalkthroughMode) {
+            if (isWalkthroughMode) {
+              if (topicIndex < topics.length - 1) {
+                setTopicIndex((t) => t + 1);
+                setStepIndex(0);
                 setIsPlaying(true);
-              } else {
-                canvasHandleRef.current?.replaceSceneElements([]);
-                setExplanationDraft("");
+              }
+            } else if (teachScope === "selected_topics") {
+              const currentNum = selectedTeachTopics[0] ?? 1;
+              const nextTopic = topics.find((t) => t.topicNumber > currentNum);
+              if (nextTopic) {
+                // Switch to the next topic cleanly — independent draft starts fresh, drawings stay preserved!
+                setSelectedTeachTopics([nextTopic.topicNumber]);
               }
             }
+          }}
+          onFinishLecture={() => {
+            clearQaAutoReturnTimer();
+            stopSpeech();
+            setIsPlaying(false);
+            setAlmyMood("cheering");
+            setPopup({
+              kind: "lecture_complete",
+              lectureTitle,
+              topicCount: topics.length,
+              completedMode:
+                activeMode === "GUIDED_CHECK" ? "GUIDED_CHECK" : "LIVE_TUTOR",
+            });
+          }}
+          onReplayLecture={() => {
+            clearQaAutoReturnTimer();
+            stopSpeech();
+            shownPopChecksRef.current.clear();
+            setPopup({ kind: "none" });
+            setCustomCaption(null);
+            setIsOverview(false);
+            setTopicIndex(0);
+            setStepIndex(0);
+            setIsPlaying(true);
+          }}
+          onSwitchMode={handleModeSwitch}
+          onOpenOverview={() => {
+            clearQaAutoReturnTimer();
+            setPopup({ kind: "none" });
+            if (!isOverview) {
+              handleToggleOverview();
+            }
+          }}
+          onStayOnMarginNote={() => {
+            qaStayOnNoteRef.current = true;
+            clearQaAutoReturnTimer();
           }}
           onOpenAskFromPopCheck={handleOpenPauseAndAsk}
           onSubmitQuestion={(q) => void handleSubmitQuestion(q)}
           onSubmitWrittenCheck={(ans, q) =>
             void handleSubmitWrittenCheck(ans, q)
           }
-          onResumeLesson={() => {
-            setPopup({ kind: "none" });
-            setCustomCaption(null);
-            stopSpeech();
-            if (activeStep && activeStep.elementIds.length > 0) {
-              canvasHandleRef.current?.scrollToElements(
-                activeStep.elementIds,
-                true
-              );
-              scheduleAnchorRefreshes();
-            }
-            if (isWalkthroughMode) {
-              setIsPlaying(true);
-            }
-          }}
+          onResumeLesson={() => returnFromQaToActiveStep(true)}
           onRetryGrade={() => {
             setPopup({ kind: "none" });
             setAlmyMood("idle");
@@ -2381,6 +2728,7 @@ export function ExcalidrawStudio({
           stepIndex={stepIndex}
           totalStepsInTopic={activeTopic.steps.length}
           isPlaying={isPlaying}
+          voiceStatus={voiceStatus}
           isMuted={isMuted}
           showCaptions={showCaptions}
           rate={rate}
@@ -2388,6 +2736,7 @@ export function ExcalidrawStudio({
           canPrev={canPrev}
           canNext={canNext}
           onTogglePlay={() => {
+            clearQaAutoReturnTimer();
             setPopup({ kind: "none" });
             setIsPlaying((p) => !p);
           }}
@@ -2419,7 +2768,7 @@ export function ExcalidrawStudio({
         description={
           isWalkthroughMode
             ? "This removes your custom sketches and margin Q&A cards on this whiteboard while keeping the lecture roadmap intact."
-            : "This wipes your Teach It Back blank canvas clean so you can explain from scratch."
+            : "This clears your custom drawings and active transcript while keeping the pinned speaking outline on the left."
         }
         reassurance="Your other Excalidraw modes stay completely untouched!"
         confirmLabel="Reset Board"

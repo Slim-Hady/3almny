@@ -352,9 +352,8 @@ export default function LectureWorkspacePage() {
       if (!lectureId || isDemoLecture) return;
       if (forceRegenerate) {
         setExcalidrawRegenerating(true);
-      } else {
-        setExcalidrawPhase("generating");
       }
+      setExcalidrawPhase("generating");
       setExcalidrawError(null);
       setShowExcalidrawReadyToast(false);
 
@@ -371,9 +370,7 @@ export default function LectureWorkspacePage() {
             ? err.message
             : "3almny couldn't build your whiteboard lesson right now. Please try again.";
         setExcalidrawError(msg);
-        if (!forceRegenerate) {
-          setExcalidrawPhase("error");
-        }
+        setExcalidrawPhase(forceRegenerate ? "ready" : "error");
       } finally {
         setExcalidrawRegenerating(false);
       }

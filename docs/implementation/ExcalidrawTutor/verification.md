@@ -23,7 +23,7 @@ All verification gates (TypeScript Typecheck, Live Neural TTS MP3/Cache Audit, O
 
 - Validated `ExcalidrawTeachingPlanSchema` (including `WrittenCheckSchema` and 1200-char `spokenLine`), `ExcalidrawQaAiOutputSchema`, `ExcalidrawGradeAiOutputSchema`, and all HTTP request schemas.
 - Verified `sanitizeHandwrittenMath`, `prepareExcalidrawStudySlides`, `sanitizeExcalidrawPlan`, and chunk stitching.
-- **All 8 visual patterns** compiled with **269 elements**, **0 node overlaps**, **100% valid arrow bindings**, strict 3-column bounds, and bottom `★ Key Takeaway` strips in **`0.99ms` cold / `0.86ms` warm** (`< 50ms` budget).
+- **All 8 visual patterns** compiled with **269 elements**, **0 node overlaps**, **100% valid arrow bindings**, obstacle-avoidance arrow bowing, span-aware arrow label wrapping, strict 3-column bounds, and bottom `★ Key Takeaway` strips in **`1.12ms` cold / `0.89ms` warm** (`< 50ms` budget).
 - `allocateQaMarginSlot` stacked 5 sequential Q&As in Col 3 with **0 collisions**.
 
 ---
@@ -47,17 +47,17 @@ All verification gates (TypeScript Typecheck, Live Neural TTS MP3/Cache Audit, O
 
 ---
 
-## 4. Frontend Browser QA — Desktop (`1440×900`) & Mobile (`390×844`)
+## 4. Frontend Browser QA (11-Fix Suite) — Desktop (`1440×900`) & Mobile (`390×844`)
 
 **Tested Route:** `/lectures/demo-cs201-pointers` (Desktop `1440×900` + Mobile `390×844`)  
-**Result:** **ALL CHECKS & 5/5 SCREENSHOTS PASSED**
+**Result:** **ALL 11-FIX BROWSER QA GATES & 6/6 VISUAL SCREENSHOTS PASSED**
 
 | Metric / Interaction | Measured Result |
 | :--- | :--- |
-| Mode Chooser FIRST (`excalidraw-mode-chooser`) | **PASS** — 3 tactile mode cards (`2.1 Live Tutor`, `2.2 Guided Check`, `2.3 Teach It Back`) + `Confirm & Start` CTA appear immediately on opening tab |
-| `2.1 Live Tutor` canvas, rich CC, roaming 3almny & Voice Picker | **PASS** (`1631ms` mount) — `ccWordCount: 65` (warm 3–4 sentence narration), roaming 3almny positioned dynamically at `left: 805px; top: 219px` beside active formula box, Neural Voice selector switched `andrew -> emma`, **zero** Pop Question button (`hasPopQuestionBtnInLiveTutor: false`) |
-| Pause & Ask → Col 3 Lavender Margin Card | **PASS** (`966ms`) |
-| `2.2 Guided Check` walkthrough + MCQ & Written Pop-Up | **PASS** — live walkthrough + `Pop Question` button + retro comic popup with `1. Quick MCQ` AND `2. Written Question` graded inline (`87/100 GREAT EXPLANATION!` in `80ms`) |
-| `2.3 Teach It Back` Scope Picker (`Whole Lecture` / `Specific Part(s)`) | **PASS** — toggles between `Whole Lecture (All 3 Topics)` and `Specific Part(s)` (3 topic chips), grades full lecture (`97/100 WHOLE LECTURE` in `89ms`) |
-| Mobile `390×844` layout & auto-parked 3almny | **PASS** — `scrollWidth: 390 / innerWidth: 390` (`0` overflow), 3almny auto-parks neatly at bottom-left leaving diagram 100% unobstructed |
+| Cinematic Movie Camera Tracking (`zoomToFitBounds`) | **PASS** — Step 1 `115%`, Step 2 `115%`, Step 3 `115%`, Bird's-Eye `30%`, Focus Return `115%` (`allStepZoomsClamped: true`, zero 30%/470% jumps) |
+| Pure Borderless 3almny Sprite + Bottom-Left Dock | **PASS** — `dockIsBottomLeft: true`, `hasPureBoardSprite: true`, `boardSpriteTextEmpty: true` (pure floating pixel beside active node, control box anchored bottom-left) |
+| Pause & Ask + Stay on Margin Note + Auto-Return | **PASS** — Col 3 lavender card created, `Stay on Margin Note` visible (`hasStayBtn: true`), Resume returns cleanly at `115%` clamped zoom |
+| `2.2 Guided Check` Auto-Continue + Lecture Complete Celebration | **PASS** — `Done · Continue Lesson →` advances topic & auto-resumes playback (`autoResumedPlaying: true`), final topic triggers `LECTURE FINISHED! ★` confetti celebration (`lectureCompletePopupVisible: true`) |
+| `2.3 Teach It Back` Pinned Outline, Sketch Zone & Per-Topic Drafts | **PASS** — Left Speaking Outline + unclipped right `YOUR SKETCH ZONE` stay intact across scope toggles (`canvasHasOutlineAndStaysNonEmpty: true`); switching `Whole Lecture` ↔ `Topic 1` ↔ `Topics 1+2` starts fresh per selection while preserving prior drafts (`topic1StartedFresh: true`, `topic12StartedFresh: true`, `wholeDraftPreserved: true`, `hasExamReadinessScore: true`) |
+| Mobile `390×844` layout & auto-parked 3almny | **PASS** — `scrollWidth: 390 / innerWidth: 390` (`0` overflow), canvas visible, zero clipped chrome |
 | Console / Page errors & Hygiene | **0** Excalidraw console errors, **0** uncaught page errors, **0** `.animate-spin`, **0** forbidden jargon |

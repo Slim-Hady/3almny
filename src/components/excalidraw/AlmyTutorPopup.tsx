@@ -8,6 +8,7 @@ import {
   Check,
   HelpCircle,
   Lightbulb,
+  Map as MapIcon,
   Mic,
   MicOff,
   PenLine,
@@ -15,8 +16,10 @@ import {
   RotateCcw,
   Send,
   Sparkles,
+  Volume2,
   X,
 } from "lucide-react";
+import type { TutorVoiceStatus } from "@/components/excalidraw/AlmyLiveTutorOverlay";
 import { LiveMicIndicator } from "@/components/excalidraw/LiveMicIndicator";
 import { AlmyPixelSprite } from "@/components/mascot/AlmyMascot";
 import { AlmyInlineLoader } from "@/components/mascot/AlmyPixelLoader";
@@ -27,6 +30,7 @@ import {
 } from "@/lib/excalidraw/speech";
 import type {
   ExcalidrawGradeResult,
+  ExcalidrawModeKey,
   ExcalidrawQaEntry,
   QuickPopCheck,
   WrittenCheck,
@@ -58,13 +62,25 @@ export type AlmyPopupState =
       topicTitle: string;
       grade: ExcalidrawGradeResult;
       hasNextTopic: boolean;
+    }
+  | {
+      kind: "lecture_complete";
+      lectureTitle: string;
+      topicCount: number;
+      completedMode: "LIVE_TUTOR" | "GUIDED_CHECK";
     };
 
 export interface AlmyTutorPopupProps {
   popup: AlmyPopupState;
+  voiceStatus?: TutorVoiceStatus;
   onDismiss: () => void;
   onReplayTopic: () => void;
   onNextTopic: () => void;
+  onFinishLecture?: () => void;
+  onReplayLecture?: () => void;
+  onSwitchMode?: (mode: ExcalidrawModeKey) => void;
+  onOpenOverview?: () => void;
+  onStayOnMarginNote?: () => void;
   onOpenAskFromPopCheck: () => void;
   onSubmitQuestion: (question: string) => void;
   onSubmitWrittenCheck: (answer: string, question: string) => void;
@@ -141,11 +157,49 @@ function TypewriterText({ text }: { text: string }) {
   return <span>{text.slice(0, shownCount)}</span>;
 }
 
+function VoiceStatusRibbon({
+  voiceStatus,
+  autoReturn = false,
+}: {
+  voiceStatus: TutorVoiceStatus;
+  autoReturn?: boolean;
+}) {
+  if (voiceStatus === "idle") return null;
+  const isPreparing = voiceStatus === "preparing";
+  return (
+    <div
+      data-testid="popup-voice-status"
+      className={`flex items-center gap-2 rounded-md border-[1.5px] border-[#18181B] px-2.5 py-1.5 font-mono text-[10.5px] font-bold text-[#18181B] ${
+        isPreparing ? "bg-[#F4D37B]/70" : "bg-[#B8E0A8]/65"
+      }`}
+    >
+      {isPreparing ? (
+        <span className="inline-block h-2 w-2 shrink-0 animate-ping rounded-full bg-[#E86F51]" />
+      ) : (
+        <Volume2 className="h-3.5 w-3.5 shrink-0 text-[#18181B]" />
+      )}
+      <span>
+        {isPreparing
+          ? "3almny is getting ready to speak..."
+          : autoReturn
+            ? "3almny is explaining — returning to your lesson automatically when done..."
+            : "3almny is speaking..."}
+      </span>
+    </div>
+  );
+}
+
 export function AlmyTutorPopup({
   popup,
+  voiceStatus = "idle",
   onDismiss,
   onReplayTopic,
   onNextTopic,
+  onFinishLecture,
+  onReplayLecture,
+  onSwitchMode,
+  onOpenOverview,
+  onStayOnMarginNote,
   onOpenAskFromPopCheck,
   onSubmitQuestion,
   onSubmitWrittenCheck,
@@ -162,6 +216,7 @@ export function AlmyTutorPopup({
 
   // Pause & Ask / Written Mic Dictation state
   const [questionDraft, setQuestionDraft] = useState("");
+  const [stayedOnMargin, setStayedOnMargin] = useState(false);
   const [listening, setListening] = useState(false);
   const [micNote, setMicNote] = useState<string | null>(null);
   const [sttAvailable, setSttAvailable] = useState(false);
@@ -183,6 +238,7 @@ export function AlmyTutorPopup({
     setSelectedOption(null);
     setWrittenDraft("");
     setShowWrittenHint(false);
+    setStayedOnMargin(false);
     setMicNote(null);
     dictationRef.current?.stop();
     dictationRef.current = null;
@@ -515,6 +571,7 @@ export function AlmyTutorPopup({
                       <p className="text-xs leading-relaxed text-[#18181B]">
                         {popup.writtenGrade.spokenFeedback}
                       </p>
+                      <VoiceStatusRibbon voiceStatus={voiceStatus} />
                       {popup.writtenGrade.gentleHint ? (
                         <p className="rounded border border-[#18181B]/25 bg-[#FFFDF8] px-2.5 py-1.5 text-[11px] text-[#18181B]">
                           <strong className="font-mono text-[10px] text-[#E86F51]">
@@ -625,16 +682,6 @@ export function AlmyTutorPopup({
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      stopMic();
-                      onDismiss();
-                    }}
-                    className="cursor-pointer px-2 py-1 font-mono text-[11px] font-bold text-[#57534E] hover:text-[#18181B]"
-                  >
-                    Skip
-                  </button>
                   {popup.hasNextTopic ? (
                     <button
                       type="button"
@@ -643,21 +690,27 @@ export function AlmyTutorPopup({
                         stopMic();
                         onNextTopic();
                       }}
-                      className="btn-tactile rounded-md bg-[#B8E0A8] px-3 py-1.5 font-mono text-[11px] font-bold text-[#18181B]"
+                      className="btn-tactile rounded-md bg-[#B8E0A8] px-3.5 py-1.5 font-mono text-[11px] font-bold text-[#18181B]"
                     >
-                      <span>Next Topic</span>
+                      <span>Done · Continue Lesson</span>
                       <ArrowRight className="h-3.5 w-3.5" />
                     </button>
                   ) : (
                     <button
                       type="button"
+                      data-testid="pop-check-finish-lecture"
                       onClick={() => {
                         stopMic();
-                        onDismiss();
+                        if (onFinishLecture) {
+                          onFinishLecture();
+                        } else {
+                          onDismiss();
+                        }
                       }}
-                      className="btn-tactile rounded-md bg-[#F4D37B] px-3 py-1.5 font-mono text-[11px] font-bold text-[#18181B]"
+                      className="btn-tactile rounded-md bg-[#F4D37B] px-3.5 py-1.5 font-mono text-[11px] font-bold text-[#18181B]"
                     >
-                      <span>Done!</span>
+                      <Award className="h-3.5 w-3.5" />
+                      <span>Finish Lecture ★</span>
                     </button>
                   )}
                 </div>
@@ -712,13 +765,31 @@ export function AlmyTutorPopup({
                       {popup.latestQa.spokenAnswer}
                     </p>
                   </div>
+                  <VoiceStatusRibbon
+                    voiceStatus={voiceStatus}
+                    autoReturn={!stayedOnMargin}
+                  />
                   <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
-                      onClick={onDismiss}
-                      className="cursor-pointer font-mono text-[11px] font-bold text-[#57534E] hover:text-[#18181B]"
+                      data-testid="qa-stay-margin"
+                      onClick={() => {
+                        setStayedOnMargin(true);
+                        if (onStayOnMarginNote) {
+                          onStayOnMarginNote();
+                        } else {
+                          onDismiss();
+                        }
+                      }}
+                      className={`cursor-pointer font-mono text-[11px] font-bold ${
+                        stayedOnMargin
+                          ? "text-[#15803D]"
+                          : "text-[#57534E] hover:text-[#18181B]"
+                      }`}
                     >
-                      Stay on Margin Note
+                      {stayedOnMargin
+                        ? "✓ Staying on Margin Note"
+                        : "Stay on Margin Note"}
                     </button>
                     <button
                       type="button"
@@ -727,7 +798,7 @@ export function AlmyTutorPopup({
                       className="btn-tactile rounded-md bg-[#B8E0A8] px-3.5 py-1.5 font-mono text-xs font-bold text-[#18181B]"
                     >
                       <Play className="h-3.5 w-3.5 fill-current" />
-                      <span>Resume Lesson</span>
+                      <span>Resume Lesson Now</span>
                     </button>
                   </div>
                 </div>
@@ -924,6 +995,10 @@ export function AlmyTutorPopup({
                 {popup.grade.spokenFeedback}
               </p>
 
+              <div className="mt-2">
+                <VoiceStatusRibbon voiceStatus={voiceStatus} />
+              </div>
+
               {/* Strengths (Mint checkmarks) & Missing Links (Butter bullets) */}
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 {popup.grade.strengths.length > 0 ? (
@@ -1002,6 +1077,94 @@ export function AlmyTutorPopup({
                     <span>Done</span>
                   </button>
                 )}
+              </div>
+            </div>
+          ) : null}
+
+          {/* ---------------- 4. LECTURE FINISHED CELEBRATION POP-UP ---------------- */}
+          {popup.kind === "lecture_complete" ? (
+            <div className="relative rounded-[3px] border-2 border-[#18181B] bg-[#FFFDF8] p-4 shadow-[4px_4px_0px_#18181B]">
+              <PixelConfettiBurst triggerKey={`lec_done_${popup.topicCount}_${popup.completedMode}`} />
+
+              <div className="flex items-center justify-between gap-2 border-b-[1.5px] border-[#E8E0D0] pb-2">
+                <span className="inline-flex items-center gap-1.5 rounded-[3px] border-[1.5px] border-[#18181B] bg-[#F4D37B] px-2.5 py-0.5 font-mono text-[10.5px] font-bold text-[#18181B]">
+                  <Award className="h-3.5 w-3.5 text-[#E86F51]" />
+                  <span>LECTURE FINISHED! ★</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={onDismiss}
+                  aria-label="Close completion celebration"
+                  className="cursor-pointer rounded p-0.5 text-[#57534E] hover:bg-[#FAF6EE] hover:text-[#18181B]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-3 flex items-center gap-3.5">
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border-2 border-[#18181B] bg-[#B8E0A8] shadow-[2px_2px_0px_#18181B]">
+                  <AlmyPixelSprite size={48} mood="cheering" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-display text-base font-bold text-[#18181B]">
+                    Awesome work — you finished every topic!
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-[#57534E]">
+                    All <strong className="text-[#18181B]">{popup.topicCount} topics</strong>{" "}
+                    of <strong className="text-[#18181B]">{popup.lectureTitle}</strong> are
+                    now mapped out on your whiteboard. Pick your next move!
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                {popup.completedMode === "LIVE_TUTOR" && onSwitchMode ? (
+                  <button
+                    type="button"
+                    data-testid="complete-switch-guided"
+                    onClick={() => onSwitchMode("GUIDED_CHECK")}
+                    className="btn-tactile justify-center rounded-lg bg-[#B8E0A8] px-3 py-2 font-mono text-[11px] font-bold text-[#18181B]"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5" />
+                    <span>Try 2.2 Guided Check</span>
+                  </button>
+                ) : null}
+
+                {onSwitchMode ? (
+                  <button
+                    type="button"
+                    data-testid="complete-switch-teach"
+                    onClick={() => onSwitchMode("TEACH_BACK")}
+                    className="btn-tactile justify-center rounded-lg bg-[#DDD6FE] px-3 py-2 font-mono text-[11px] font-bold text-[#18181B]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Try 2.3 Teach It Back</span>
+                  </button>
+                ) : null}
+
+                {onReplayLecture ? (
+                  <button
+                    type="button"
+                    data-testid="complete-replay-lecture"
+                    onClick={onReplayLecture}
+                    className="btn-tactile justify-center rounded-lg bg-[#FAF6EE] px-3 py-2 font-mono text-[11px] font-bold text-[#18181B]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Replay Lecture</span>
+                  </button>
+                ) : null}
+
+                {onOpenOverview ? (
+                  <button
+                    type="button"
+                    data-testid="complete-birds-eye"
+                    onClick={onOpenOverview}
+                    className="btn-tactile justify-center rounded-lg bg-[#F4D37B] px-3 py-2 font-mono text-[11px] font-bold text-[#18181B]"
+                  >
+                    <MapIcon className="h-3.5 w-3.5" />
+                    <span>View Bird&apos;s-Eye Map</span>
+                  </button>
+                ) : null}
               </div>
             </div>
           ) : null}

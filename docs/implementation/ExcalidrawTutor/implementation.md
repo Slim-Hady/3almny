@@ -23,34 +23,41 @@ This document summarizes how **Excalidraw Tutor** (the Mode-First chooser, all 3
 Clicking **`2. Excalidraw Tutor`** opens the **Mode Chooser + Confirm** screen first (`excalidraw-mode-chooser`) so learners choose *how* they want to study before launching (or building once & saving permanently if un-generated):
 
 - **`2.1 Live Tutor` (`LIVE_TUTOR`):**
-  - Pure progressive step-by-step whiteboard walkthrough with warm, simple 3–4 sentence Neural TTS narrations (45–85 words), scrollable dark `CC` bar, Neural Voice Picker, Bird's-Eye Map, roaming 3almny Pixel, and **Pause & Ask** anytime (Col 3 lavender margin card).
-  - **Zero interrupting quiz pop-ups** — advances smoothly topic-to-topic.
+  - Pure progressive step-by-step whiteboard walkthrough with warm, simple 3–4 sentence Neural TTS narrations (45–85 words), scrollable dark `CC` bar, Neural Voice Picker, Bird's-Eye Map, pure floating 3almny Pixel sprite, and **Pause & Ask** anytime (Col 3 lavender margin card).
+  - **Zero interrupting quiz pop-ups** — advances smoothly topic-to-topic and triggers a celebratory **`LECTURE FINISHED! ★`** pop-up (`kind: "lecture_complete"`) with confetti and next-mode shortcuts at the end.
 - **`2.2 Guided Check` (`GUIDED_CHECK`):**
   - Same live whiteboard walkthrough + Neural TTS + Pause & Ask anytime, **PLUS** an interactive retro comic pop-up (`guided_check`) automatically after each explained topic (and on-demand via **`Pop Question`** / **`Check Topic Now`**).
   - Contains **BOTH** `1. Quick MCQ` (`[A]/[B]` instant reaction + confetti) **AND** `2. Written Question` (voice with live green mic meter or typed, graded inline by 3almny with `score/100` + actionable tip).
+  - Clicking **`Done · Continue Lesson →`** advances to the next topic and automatically resumes playback (`isPlaying = true`); on the final topic it shows **`Finish Lecture ★`** and launches the completion celebration.
 - **`2.3 Teach It Back` (`TEACH_BACK`):**
-  - Strictly isolated **blank Warm Paper whiteboard** with an explicit **Scope Picker** (`Whole Lecture (All N Topics)` vs `Specific Part(s)` multi-select topic chips).
-  - Prominent **`Open Mic & Teach`** button with real-time **`<LiveMicIndicator />`** (vivid green pulse + 7-bar audio equalizer + muted-mic amber warning) that drops Virgil sticky notes straight onto the canvas, optional typing/sketching, and AI **Exam Readiness Score (`0–100`)**.
+  - Strictly isolated Warm Paper whiteboard with a **pinned, locked left Speaking Outline** (`buildTeachBackOutlineElements` showing numbered Topics + sub-headlines for the active scope) beside a wide open **`YOUR SKETCH ZONE`** on the right.
+  - **Non-destructive canvas sync:** switching between `Whole Lecture (All N Topics)` and `Specific Part(s)` updates only the left outline (`updateSceneNonDestructive`) and **never wipes student drawings**.
+  - **Clean dock transcript ribbon (zero yellow canvas sticky boxes):** live voice transcription (`Open Mic & Teach` + `<LiveMicIndicator />`) streams into an unobtrusive dock ribbon (`teach-transcript-ribbon`) with word count & clear action, keeping the whiteboard 100% open for freehand diagrams.
+  - **Independent per-selection drafts & grading:** `draftsByScope[teachScopeKey]` isolates text/voice transcripts per topic selection so switching topics starts fresh and grades only the selected scope (`0–100` Exam Readiness Score).
 
 ---
 
-## 3. Studio-Quality Neural Voice (`POST /api/v1/tts`)
+## 3. Studio-Quality Neural Voice (`POST /api/v1/tts`) & Serialized Playback
 
-- Replaces robotic browser `eSpeak` with free **Microsoft Edge Neural TTS** (`en-US-AndrewMultilingualNeural`, `Emma`, `Brian`, `Ava`) via IPv4-forced `https.Agent`.
-- Normalizes whiteboard notation (`3almny -> Allimni`, `Sₜ₊₁ -> S of t plus 1`, `∇L -> the gradient of L`, `&x -> address of x`, `*p -> dereference p`, Greek symbols).
-- Bounded 120-clip server LRU cache returns replays in **`~21ms`**; client prefetches the upcoming step (`prefetchTutorSpeech`) so step-to-step transitions have **0ms audio wait**; live `playbackRate` (`0.75× / 1× / 1.25×`) adjusts smoothly mid-sentence without restarting.
+- Free **Microsoft Edge Neural TTS** (`en-US-AndrewMultilingualNeural`, `Emma`, `Brian`, `Ava`) via IPv4-forced `https.Agent`, normalizing whiteboard notation (`3almny -> Allimni`, `Sₜ₊₁ -> S of t plus 1`, `∇L -> the gradient of L`, `&x -> address of x`, `*p -> dereference p`).
+- Bounded 120-clip server LRU cache (`~21ms` hits), next-step prefetching (`prefetchTutorSpeech`), and live `playbackRate` (`0.75× / 1× / 1.25×`).
+- **Single-Voice Serialization & Status Feedback ([`speech.ts`](../../../src/lib/excalidraw/speech.ts)):** Monotonic `activeSpeechGeneration` + `AbortController` singleton guarantees zero overlapping dual voices when switching modes, pausing, or using Pause & Ask. Emits `voiceStatus: "idle" | "preparing" | "speaking"` across the bottom-left dock, caption bar, and Pause & Ask pop-up so learners always see whether 3almny is preparing audio or actively speaking.
+- **Pause & Ask Auto-Return:** After answering a student question and framing the Col 3 margin card, 3almny speaks the answer once and smoothly glides back to the active step and resumes playback — unless the learner clicks **`Stay on Margin Note`**.
 
 ---
 
-## 4. Super-Organized 3-Column Whiteboard & Roaming 3almny Pixel
+## 4. Super-Organized 3-Column Whiteboard, Movie Camera & Pure 3almny Sprite
 
-- **3 Locked Columns:** Col 1 Chapter Index Spine (`x: 0..140`), Col 2 Main Teaching Lane (`x: 180..1360`, 8 visual patterns, dark chalkboard `#232326` formulas, bottom `★ Key Takeaway` strip, 0 overlaps), Col 3 Right-Margin Q&A Lane (`x: 1480..1920`, lavender cards with dashed anchor arrows).
-- **Roaming 3almny Pixel (`AlmyLiveTutorOverlay.tsx`):** `ExcalidrawCanvasInner.getElementsStageAnchor(ids)` projects the active step's scene bounding box into stage pixels so 3almny physically glides beside the active diagram/formula with a coral pointer arrow (`←`/`→`), chalk sparkles, and `★ EXAM GOLD` sign on desktop/tablet (`>= 640px`), automatically parking cleanly at bottom-left on mobile (`< 640px`) or whenever the user toggles **"Park in Corner"**.
+- **3 Locked Columns & Zero Overlap ([`layout.ts`](../../../src/lib/excalidraw/layout.ts)):** Col 1 Chapter Index Spine (`x: 0..140`), Col 2 Main Teaching Lane (`x: 180..1360`, 8 visual patterns, wider `132px × 96px` node gaps, obstacle-avoidance quadratic arrow bowing around third nodes, span-aware dynamic `12px` arrow label wrapping, dark chalkboard `#232326` formulas, bottom `★ Key Takeaway` strip), Col 3 Right-Margin Q&A Lane (`x: 1480..1920`).
+- **Cinematic Movie Camera ([`ExcalidrawCanvasInner.tsx`](../../../src/components/excalidraw/ExcalidrawCanvasInner.tsx)):** Custom `requestAnimationFrame` `easeOutCubic` viewport animator (`zoomToFitBounds`) smoothly tracks every newly revealed node/arrow while clamping walkthrough zoom to **`0.78–1.15`** (eliminating Excalidraw's built-in `scrollToContent` 30% Bird's-Eye snap-outs and 470% single-box blow-ups).
+- **Pure Floating Sprite + Fixed Bottom-Left Dock ([`AlmyLiveTutorOverlay.tsx`](../../../src/components/excalidraw/AlmyLiveTutorOverlay.tsx)):** The Neo-Brutalist chalk-ledge control box stays permanently anchored at `bottom-3 left-3`; ONLY the pure, borderless `<AlmyPixelSprite />` (`data-testid="almy-board-sprite"`, zero card/border/text) glides beside the active whiteboard element on desktop/tablet (`>= 640px`).
 
 ---
 
 ## 5. Key Real-World Fixes Caught & Resolved During QA
 
-1. **Next.js `ws` Bundling Fix for Edge Neural TTS ([`next.config.ts`](../../../next.config.ts)):** Live `/api/v1/tts` testing caught `TypeError: bufferUtil.mask is not a function` when Turbopack bundled `ws` inside `msedge-tts`. Adding `"msedge-tts"` and `"ws"` to `serverExternalPackages` resolved it immediately (`HTTP 200 audio/mpeg`, `36KB` valid 48kbps/24kHz MP3, `21ms` LRU cache hits).
-2. **Mobile `<640px` Roaming Auto-Park ([`ExcalidrawCanvasInner.tsx`](../../../src/components/excalidraw/ExcalidrawCanvasInner.tsx)):** Visual screenshot QA on `390×844` spotted that the roaming 3almny card sat over the right half of small scaled-down mobile cards. Returning `null` from `getElementsStageAnchor` when `rect.width < 640` cleanly parks 3almny on the bottom-left chalk ledge on phones while preserving full roaming on tablet/desktop.
-3. **Cached `POST /plan` Query Optimization & Motion v12 Safety:** Deferred `prisma.slide.findMany()` until after cache lookup (`17–45ms` cache hits), and used `type: "tween"` for all 3-keyframe mascot animations.
+1. **Next.js `ws` Bundling Fix for Edge Neural TTS ([`next.config.ts`](../../../next.config.ts)):** Externalized `"msedge-tts"` and `"ws"` in `serverExternalPackages` to resolve Turbopack `bufferUtil.mask` error (`HTTP 200 audio/mpeg`, `21ms` LRU hits).
+2. **Cinematic Camera Clamp & Arrow-Text Anti-Overlap ([`ExcalidrawCanvasInner.tsx`](../../../src/components/excalidraw/ExcalidrawCanvasInner.tsx), [`layout.ts`](../../../src/lib/excalidraw/layout.ts)):** Replaced jittery `scrollToContent` zooms (`30%` / `470%`) with clamped `0.78–1.15` `easeOutCubic` camera gliding, widened node gaps (`132×96`), added 3rd-node obstacle-avoidance bowing, and dynamically wrapped arrow labels to span width.
+3. **Working Fullscreen Rebuild ("Redeploy") ([`AlmyPixelLoader.tsx`](../../../src/components/mascot/AlmyPixelLoader.tsx), [`page.tsx`](../../../src/app/lectures/%5Bid%5D/page.tsx), [`service.ts`](../../../src/lib/excalidraw/service.ts)):** Raised confirm/loading modals to `z-[90]` above the `z-50` fullscreen studio, transitioned state to `"generating"` on rebuild, and reset `LIVE_TUTOR` / `GUIDED_CHECK` session indices and Q&As on `forceRegenerate`.
+4. **Teach It Back Non-Destructive Board, Pinned Outline & Per-Topic Drafts ([`ExcalidrawStudio.tsx`](../../../src/components/excalidraw/ExcalidrawStudio.tsx), [`layout.ts`](../../../src/lib/excalidraw/layout.ts)):** Split canvas init vs outline update effects so student drawings are never wiped, replaced yellow voice sticky notes with a pinned left Speaking Outline + clean dock transcript ribbon, and isolated drafts in `draftsByScope[teachScopeKey]`.
+5. **Cached `POST /plan` Query Optimization & Motion v12 Safety:** Deferred `prisma.slide.findMany()` until after cache lookup (`17–45ms` cache hits), and used `type: "tween"` for all multi-keyframe mascot animations.
