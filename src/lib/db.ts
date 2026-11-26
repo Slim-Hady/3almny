@@ -18,11 +18,11 @@ function createPrismaClient(): PrismaClient {
     globalForPrisma.pgPool ??
     new Pool({
       connectionString,
+      max: 10,
+      idleTimeoutMillis: 30_000,
     });
 
-  if (process.env.NODE_ENV !== "production") {
-    globalForPrisma.pgPool = pool;
-  }
+  globalForPrisma.pgPool = pool;
 
   const adapter = new PrismaPg(pool);
   return new PrismaClient({ adapter });
@@ -45,10 +45,25 @@ function hasCurrentDelegates(client: PrismaClient | undefined): client is Prisma
   );
 }
 
-export const prisma: PrismaClient = hasCurrentDelegates(globalForPrisma.prisma)
-  ? globalForPrisma.prisma
-  : createPrismaClient();
+function getPrismaClient(): PrismaClient {
+  if (hasCurrentDelegates(globalForPrisma.prisma)) {
+    return globalForPrisma.prisma;
+  }
 
-if (process.env.NODE_ENV !== "production") {
-  globalForPrisma.prisma = prisma;
+  const client = createPrismaClient();
+  globalForPrisma.prisma = client;
+  return client;
 }
+
+// Lazy proxy so Next.js build-time route collection can import `@/lib/db`
+// without requiring a live DATABASE_URL during `docker build`.
+export const prisma: PrismaClient = new Proxy({} as PrismaClient, {
+  get(_target, prop, receiver) {
+    if (prop === "then" || prop === Symbol.toStringTag) {
+      return undefined;
+    }
+    const client = getPrismaClient();
+    const value = Reflect.get(client as unknown as object, prop, receiver);
+    return typeof value === "function" ? value.bind(client) : value;
+  },
+});

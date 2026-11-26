@@ -5,8 +5,13 @@ import katex from "katex";
 import type { Browser } from "playwright-core";
 import { getBufferFromR2, getR2ConfigStatus } from "@/lib/storage/r2";
 
+const CHROMIUM_IDLE_CLOSE_MS = 30_000;
+
 const globalForPdf = globalThis as unknown as {
   pdfBrowserPromise?: Promise<Browser>;
+  pdfIdleTimer?: ReturnType<typeof setTimeout>;
+  pdfRenderQueue?: Promise<unknown>;
+  pdfActiveExports?: number;
   cachedKatexCss?: string;
 };
 
@@ -242,7 +247,37 @@ function findChromiumExecutable(): string | undefined {
   });
 }
 
+function clearChromiumIdleTimer(): void {
+  if (globalForPdf.pdfIdleTimer) {
+    clearTimeout(globalForPdf.pdfIdleTimer);
+    globalForPdf.pdfIdleTimer = undefined;
+  }
+}
+
+function scheduleChromiumIdleClose(): void {
+  clearChromiumIdleTimer();
+  const timer = setTimeout(() => {
+    globalForPdf.pdfIdleTimer = undefined;
+    if ((globalForPdf.pdfActiveExports ?? 0) > 0) return;
+
+    const browserPromise = globalForPdf.pdfBrowserPromise;
+    globalForPdf.pdfBrowserPromise = undefined;
+    if (!browserPromise) return;
+
+    void browserPromise
+      .then((browser) => browser.close())
+      .catch(() => {
+        // Ignore close errors if browser already exited
+      });
+  }, CHROMIUM_IDLE_CLOSE_MS);
+
+  timer.unref?.();
+  globalForPdf.pdfIdleTimer = timer;
+}
+
 async function getPdfBrowser(): Promise<Browser> {
+  clearChromiumIdleTimer();
+
   if (globalForPdf.pdfBrowserPromise) {
     try {
       const existing = await globalForPdf.pdfBrowserPromise;
@@ -268,6 +303,11 @@ async function getPdfBrowser(): Promise<Browser> {
         "--no-sandbox",
         "--disable-setuid-sandbox",
         "--disable-dev-shm-usage",
+        "--disable-gpu",
+        "--disable-extensions",
+        "--disable-background-networking",
+        "--disable-default-apps",
+        "--mute-audio",
         "--font-render-hinting=none",
       ],
     });
@@ -282,6 +322,35 @@ async function getPdfBrowser(): Promise<Browser> {
   }
 }
 
+async function runSerializedPdfTask<T>(task: () => Promise<T>): Promise<T> {
+  const previous = globalForPdf.pdfRenderQueue ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  globalForPdf.pdfRenderQueue = previous
+    .catch(() => undefined)
+    .then(() => gate);
+
+  await previous.catch(() => undefined);
+  globalForPdf.pdfActiveExports = (globalForPdf.pdfActiveExports ?? 0) + 1;
+  clearChromiumIdleTimer();
+
+  try {
+    return await task();
+  } finally {
+    globalForPdf.pdfActiveExports = Math.max(
+      0,
+      (globalForPdf.pdfActiveExports ?? 1) - 1
+    );
+    if (globalForPdf.pdfActiveExports === 0) {
+      scheduleChromiumIdleClose();
+    }
+    release();
+  }
+}
+
 export async function renderHtmlToPdfBuffer(
   html: string,
   options?: {
@@ -292,39 +361,41 @@ export async function renderHtmlToPdfBuffer(
     landscape?: boolean;
   }
 ): Promise<Buffer> {
-  const browser = await getPdfBrowser();
-  const context = await browser.newContext({
-    viewport: { width: 1200, height: 1697 },
+  return runSerializedPdfTask(async () => {
+    const browser = await getPdfBrowser();
+    const context = await browser.newContext({
+      viewport: { width: 1200, height: 1697 },
+    });
+    const page = await context.newPage();
+
+    try {
+      await page.setContent(html, {
+        waitUntil: "load",
+        timeout: 30_000,
+      });
+      // Wait briefly for KaTeX fonts and base64 images to finish painting
+      await page.evaluate(async () => {
+        if (document.fonts && document.fonts.ready) {
+          await document.fonts.ready;
+        }
+      });
+
+      const pdfBytes = await page.pdf({
+        format: "A4",
+        landscape: options?.landscape ?? false,
+        printBackground: true,
+        preferCSSPageSize: true,
+        margin: {
+          top: `${options?.marginTopMm ?? 10}mm`,
+          bottom: `${options?.marginBottomMm ?? 10}mm`,
+          left: `${options?.marginLeftMm ?? 10}mm`,
+          right: `${options?.marginRightMm ?? 10}mm`,
+        },
+      });
+
+      return Buffer.from(pdfBytes);
+    } finally {
+      await context.close();
+    }
   });
-  const page = await context.newPage();
-
-  try {
-    await page.setContent(html, {
-      waitUntil: "load",
-      timeout: 30_000,
-    });
-    // Wait briefly for KaTeX fonts and base64 images to finish painting
-    await page.evaluate(async () => {
-      if (document.fonts && document.fonts.ready) {
-        await document.fonts.ready;
-      }
-    });
-
-    const pdfBytes = await page.pdf({
-      format: "A4",
-      landscape: options?.landscape ?? false,
-      printBackground: true,
-      preferCSSPageSize: true,
-      margin: {
-        top: `${options?.marginTopMm ?? 10}mm`,
-        bottom: `${options?.marginBottomMm ?? 10}mm`,
-        left: `${options?.marginLeftMm ?? 10}mm`,
-        right: `${options?.marginRightMm ?? 10}mm`,
-      },
-    });
-
-    return Buffer.from(pdfBytes);
-  } finally {
-    await context.close();
-  }
 }
