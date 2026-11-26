@@ -35,7 +35,13 @@ function hasCurrentDelegates(client: PrismaClient | undefined): client is Prisma
     typeof candidate.visualLesson === "object" &&
     candidate.visualLesson !== null &&
     typeof candidate.visualLessonProgress === "object" &&
-    candidate.visualLessonProgress !== null
+    candidate.visualLessonProgress !== null &&
+    "excalidrawPlan" in client &&
+    typeof candidate.excalidrawPlan === "object" &&
+    candidate.excalidrawPlan !== null &&
+    "excalidrawSession" in client &&
+    typeof candidate.excalidrawSession === "object" &&
+    candidate.excalidrawSession !== null
   );
 }
 

@@ -1,6 +1,16 @@
 import type { ZodType, ZodTypeDef } from "zod";
 
-export type AiTaskName = "visual_lesson" | "checkpoint_grade";
+export type AiTaskName =
+  | "visual_lesson"
+  | "checkpoint_grade"
+  | "excalidraw_plan"
+  | "excalidraw_qa"
+  | "excalidraw_grade";
+
+export interface AiInlineImage {
+  mimeType: "image/png" | "image/jpeg" | "image/webp";
+  dataBase64: string;
+}
 
 export type AiProviderKind = "opencode" | "gemini";
 
@@ -12,8 +22,10 @@ export type ModelProtocol =
 export type ModelSpec =
   | "go:gemini-4-argon"
   | "go:deepseek-v4.1-flash"
-  | "gemini:gemini-2.5-flash"
-  | "gemini:gemini-2.5-flash-lite";
+  | "gemini:gemini-3.5-flash"
+  | "gemini:gemini-3.5-flash-lite"
+  | "gemini:gemma-4-31b-it"
+  | "gemini:gemma-4-26b-a4b-it";
 
 export interface ParsedModelSpec {
   spec: ModelSpec;
@@ -26,6 +38,7 @@ export interface ProviderCallRequest {
   model: string;
   systemPrompt: string;
   userPrompt: string;
+  images?: AiInlineImage[];
   temperature?: number;
   maxOutputTokens?: number;
   sessionId?: string;
@@ -62,6 +75,7 @@ export interface HarnessRunOptions<T> {
   slideNumber?: number;
   systemPrompt: string;
   userPrompt: string;
+  images?: AiInlineImage[];
   schema: ZodType<T, ZodTypeDef, unknown>;
   invariants?: InvariantCheck<T>[];
   buildRemediationPrompt?: RemediationPromptBuilder;

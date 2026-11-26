@@ -25,10 +25,11 @@ Your OpenCode Go subscription gives **1 API key (`oc_sk_...`)** with huge per-mo
 
 > **Note:** Consumer *Gemini Pro* plans do not increase API limits. The free API key comes from **Google AI Studio (`aistudio.google.com`)** with no credit card needed.
 
-| Model ID | Free Limits (Observed) | Best Used For |
+| Model ID | Free Limits / Behavior (Verified Live) | Best Used For |
 | :--- | :--- | :--- |
-| **`gemini-3.5-flash-lite`** | 15 RPM · 250k TPM · **500 RPD** | **Primary for Scanned Slide OCR** (saves Argon tokens!) + fast free backup for Chat, Summary, Cheat Sheet, Q&A |
-| **`gemini-4-hydrogen`** / **`gemini-3.8-flash`** | 5 RPM · 250k TPM · **20 RPD** | Free multimodal backup if `gemini-4-argon` is unavailable |
+| **`gemini-3.5-flash-lite`** | Fast SSE (`1–6s`), native JSON + Vision, requires `thinkingConfig: { thinkingLevel: "minimal" }` | **Primary `$0` dev-free model** for Excalidraw Plans, Pause & Ask Q&A, Multimodal Vision Grading, Visual Lessons, Checkpoints, and Scanned Slide OCR |
+| **`gemma-4-31b-it`** / **`gemma-4-26b-a4b-it`** | Free open-weight multimodal models; system prompt folded into user turn & `part.thought === true` chunks stripped | **Primary free fallback** when `gemini-3.5-flash-lite` is throttled (`31b` for plans/grading, `26b` for fast Q&A) |
+| **`gemini-3.5-flash`** | Higher reasoning capacity (slower free-tier cold latency >30s on large prompts) | Secondary free multimodal fallback behind `gemini-3.5-flash-lite` and `gemma-4-*` |
 
 ---
 

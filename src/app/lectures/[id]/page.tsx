@@ -34,14 +34,25 @@ import {
   RichMathText,
 } from "@/components/math/MathRenderer";
 import {
+  ExcalidrawStudio,
+  type ExcalidrawReadyPayload,
+  type ExcalidrawSessionPhase,
+} from "@/components/excalidraw/ExcalidrawStudio";
+import {
   VisualLessonStudio,
   type VisualLessonSessionPhase,
 } from "@/components/visual-lesson/VisualLessonStudio";
+import { getDemoExcalidrawResponse } from "@/lib/demo/demo-excalidraw";
 import {
   getDemoLectureDetail,
   getDemoVisualLessonResponse,
   isDemoLectureId,
 } from "@/lib/demo/demo-visual-lessons";
+import {
+  ExcalidrawApiError,
+  fetchExcalidrawTutor,
+  generateExcalidrawPlan,
+} from "@/lib/excalidraw/client";
 import {
   fetchLectureDetail,
   LectureApiError,
@@ -59,7 +70,7 @@ import type { VisualLessonReadyResponse } from "@/lib/visual-lesson/types";
 const STUDIO_TABS = [
   { id: "slides", label: "Slides", ready: true },
   { id: "visual", label: "1. Visual Lesson", ready: true },
-  { id: "excalidraw", label: "2. Excalidraw Tutor", ready: false },
+  { id: "excalidraw", label: "2. Excalidraw Tutor", ready: true },
   { id: "summary", label: "3. Summary", ready: false },
   { id: "cheatsheet", label: "4. Cheat Sheet", ready: false },
   { id: "chat", label: "5. Slide Chatbot", ready: false },
@@ -70,6 +81,8 @@ type ConfirmAction =
   | null
   | "generate_visual"
   | "rebuild_visual"
+  | "generate_excalidraw"
+  | "rebuild_excalidraw"
   | "rescan_slides";
 
 export default function LectureWorkspacePage() {
@@ -84,11 +97,13 @@ export default function LectureWorkspacePage() {
   const initialTab =
     tabParam === "visual"
       ? "visual"
-      : tabParam === "slides"
-        ? "slides"
-        : isDemoLecture
-          ? "visual"
-          : "slides";
+      : tabParam === "excalidraw"
+        ? "excalidraw"
+        : tabParam === "slides"
+          ? "slides"
+          : isDemoLecture
+            ? "visual"
+            : "slides";
 
   const queueIds = useMemo(() => {
     const raw = searchParams.get("queue");
@@ -114,6 +129,16 @@ export default function LectureWorkspacePage() {
   const [visualError, setVisualError] = useState<string | null>(null);
   const [visualRegenerating, setVisualRegenerating] = useState(false);
   const [showReadyToast, setShowReadyToast] = useState(false);
+
+  // Page-level non-blocking Excalidraw Tutor session (survives tab switches!)
+  const [excalidrawPhase, setExcalidrawPhase] =
+    useState<ExcalidrawSessionPhase>("idle");
+  const [excalidrawData, setExcalidrawData] =
+    useState<ExcalidrawReadyPayload | null>(null);
+  const [excalidrawError, setExcalidrawError] = useState<string | null>(null);
+  const [excalidrawRegenerating, setExcalidrawRegenerating] = useState(false);
+  const [showExcalidrawReadyToast, setShowExcalidrawReadyToast] =
+    useState(false);
 
   // Unified 3almny Pixel Confirmation Pop-Up state
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
@@ -231,6 +256,57 @@ export default function LectureWorkspacePage() {
     };
   }, [lectureId, isDemoLecture, lectureReady]);
 
+  // Strict-Mode-safe $0 check for an existing cached Excalidraw Tutor plan (never auto-generates)
+  useEffect(() => {
+    if (!lectureId) return;
+
+    if (isDemoLecture) {
+      const demo = getDemoExcalidrawResponse(lectureId);
+      if (demo) {
+        setExcalidrawData(demo);
+        setExcalidrawPhase("ready");
+        setExcalidrawError(null);
+      } else {
+        setExcalidrawData(null);
+        setExcalidrawPhase("error");
+        setExcalidrawError("Demo whiteboard lesson not found.");
+      }
+      return;
+    }
+
+    if (!lectureReady) {
+      return;
+    }
+
+    let active = true;
+    setExcalidrawPhase("checking");
+    setExcalidrawError(null);
+
+    fetchExcalidrawTutor(lectureId)
+      .then((res) => {
+        if (!active) return;
+        if (res.status === "ready") {
+          setExcalidrawData(res);
+          setExcalidrawPhase("ready");
+        } else {
+          setExcalidrawData(null);
+          setExcalidrawPhase("not_generated");
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setExcalidrawData(null);
+        setExcalidrawPhase("not_generated");
+        setExcalidrawError(
+          err instanceof ExcalidrawApiError ? err.message : null
+        );
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [lectureId, isDemoLecture, lectureReady]);
+
   useEffect(() => {
     if (!isPreparing) return;
     const timer = window.setInterval(() => {
@@ -271,7 +347,75 @@ export default function LectureWorkspacePage() {
     [lectureId, isDemoLecture]
   );
 
+  const runExcalidrawGeneration = useCallback(
+    async (forceRegenerate: boolean) => {
+      if (!lectureId || isDemoLecture) return;
+      if (forceRegenerate) {
+        setExcalidrawRegenerating(true);
+      } else {
+        setExcalidrawPhase("generating");
+      }
+      setExcalidrawError(null);
+      setShowExcalidrawReadyToast(false);
+
+      try {
+        const res = await generateExcalidrawPlan(lectureId, {
+          forceRegenerate,
+        });
+        setExcalidrawData(res);
+        setExcalidrawPhase("ready");
+        setShowExcalidrawReadyToast(true);
+      } catch (err) {
+        const msg =
+          err instanceof ExcalidrawApiError
+            ? err.message
+            : "3almny couldn't build your whiteboard lesson right now. Please try again.";
+        setExcalidrawError(msg);
+        if (!forceRegenerate) {
+          setExcalidrawPhase("error");
+        }
+      } finally {
+        setExcalidrawRegenerating(false);
+      }
+    },
+    [lectureId, isDemoLecture]
+  );
+
   async function handleTabSelect(tabId: string) {
+    if (tabId === "excalidraw") {
+      setShowExcalidrawReadyToast(false);
+
+      if (
+        isDemoLecture ||
+        isPreparing ||
+        !lectureReady ||
+        excalidrawPhase === "ready" ||
+        excalidrawPhase === "generating"
+      ) {
+        setActiveTab("excalidraw");
+        return;
+      }
+
+      if (excalidrawPhase === "checking") {
+        try {
+          const res = await fetchExcalidrawTutor(lectureId);
+          if (res.status === "ready") {
+            setExcalidrawData(res);
+            setExcalidrawPhase("ready");
+            setActiveTab("excalidraw");
+            return;
+          }
+          setExcalidrawPhase("not_generated");
+        } catch {
+          setExcalidrawPhase("not_generated");
+        }
+      }
+
+      // Not generated yet — show 3almny Pixel confirmation pop-up before starting!
+      setConfirmAction("generate_excalidraw");
+      return;
+    }
+
     if (tabId !== "visual") {
       setActiveTab(tabId);
       return;
@@ -335,6 +479,12 @@ export default function LectureWorkspacePage() {
     } else if (action === "rebuild_visual") {
       setActiveTab("visual");
       void runVisualGeneration(true);
+    } else if (action === "generate_excalidraw") {
+      setActiveTab("excalidraw");
+      void runExcalidrawGeneration(false);
+    } else if (action === "rebuild_excalidraw") {
+      setActiveTab("excalidraw");
+      void runExcalidrawGeneration(true);
     } else if (action === "rescan_slides") {
       setActiveTab("slides");
       void handleRetry();
@@ -367,7 +517,9 @@ export default function LectureWorkspacePage() {
 
       <main
         className={`mx-auto w-full flex-1 px-4 pt-6 pb-24 sm:px-6 ${
-          activeTab === "visual" ? "max-w-[1560px]" : "max-w-6xl"
+          activeTab === "visual" || activeTab === "excalidraw"
+            ? "max-w-[1560px]"
+            : "max-w-6xl"
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -600,6 +752,50 @@ export default function LectureWorkspacePage() {
               </div>
             ) : null}
 
+            {/* Non-blocking Ready Banner when Excalidraw Tutor finishes while browsing another tab */}
+            {showExcalidrawReadyToast &&
+            activeTab !== "excalidraw" &&
+            excalidrawPhase === "ready" ? (
+              <div
+                data-testid="excalidraw-ready-banner"
+                className="card-brutal animate-bubble-pop mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#DDD6FE]/50 px-4 py-3"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-[#18181B] bg-[#F4D37B]">
+                    <AlmyPixelSprite size={28} mood="cheering" />
+                  </span>
+                  <div>
+                    <p className="font-display text-sm font-bold text-[#18181B]">
+                      Your Excalidraw Whiteboard Lesson is ready!
+                    </p>
+                    <p className="font-mono text-[11px] text-[#57534E]">
+                      3almny finished organizing your 3-column board, formulas,
+                      and practice checks.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowExcalidrawReadyToast(false)}
+                    className="cursor-pointer rounded-md px-2.5 py-1.5 font-mono text-[11px] font-bold text-[#57534E] hover:text-[#18181B]"
+                  >
+                    Later
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExcalidrawReadyToast(false);
+                      setActiveTab("excalidraw");
+                    }}
+                    className="btn-tactile rounded-lg bg-[#E86F51] px-3.5 py-1.5 font-mono text-xs font-bold text-[#FFFDF8]"
+                  >
+                    Open Whiteboard
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
             {/* Studio Tabs Bar */}
             <nav
               aria-label="Lecture Study Tools"
@@ -608,6 +804,7 @@ export default function LectureWorkspacePage() {
               {STUDIO_TABS.map((tab) => {
                 const isActive = activeTab === tab.id;
                 const isVisualTab = tab.id === "visual";
+                const isExcalidrawTab = tab.id === "excalidraw";
                 const isVisualBuilding =
                   isVisualTab &&
                   (visualPhase === "generating" || visualRegenerating);
@@ -616,6 +813,14 @@ export default function LectureWorkspacePage() {
                   !isDemoLecture &&
                   !isVisualBuilding &&
                   visualPhase === "ready";
+                const isExcalidrawBuilding =
+                  isExcalidrawTab &&
+                  (excalidrawPhase === "generating" || excalidrawRegenerating);
+                const isExcalidrawReady =
+                  isExcalidrawTab &&
+                  !isDemoLecture &&
+                  !isExcalidrawBuilding &&
+                  excalidrawPhase === "ready";
 
                 return (
                   <button
@@ -643,6 +848,23 @@ export default function LectureWorkspacePage() {
                     ) : isVisualReady ? (
                       <span
                         data-testid="visual-tab-ready-badge"
+                        className="rounded-full border border-[#18181B] bg-[#B8E0A8] px-1.5 py-0.5 text-[9.5px] font-bold text-[#18181B]"
+                      >
+                        Ready
+                      </span>
+                    ) : isExcalidrawBuilding ? (
+                      <span
+                        data-testid="excalidraw-tab-building-badge"
+                        className="inline-flex items-center gap-1 rounded-full border border-[#18181B] bg-[#FAF6EE] px-2 py-0.5 text-[10px] font-bold text-[#18181B]"
+                      >
+                        <span className="animate-almy-bob inline-flex">
+                          <AlmyPixelSprite size={13} mood="studying" />
+                        </span>
+                        <span>Building...</span>
+                      </span>
+                    ) : isExcalidrawReady ? (
+                      <span
+                        data-testid="excalidraw-tab-ready-badge"
                         className="rounded-full border border-[#18181B] bg-[#B8E0A8] px-1.5 py-0.5 text-[9.5px] font-bold text-[#18181B]"
                       >
                         Ready
@@ -676,7 +898,34 @@ export default function LectureWorkspacePage() {
               </div>
             ) : null}
 
-            {activeTab !== "visual" && activeTab !== "slides" ? (
+            {/* Persistent Excalidraw Tutor Session — stays mounted once opened, ready, or building */}
+            {activeTab === "excalidraw" ||
+            excalidrawPhase === "ready" ||
+            excalidrawPhase === "generating" ? (
+              <div className={activeTab === "excalidraw" ? "block" : "hidden"}>
+                <ExcalidrawStudio
+                  lectureId={lectureId}
+                  lectureTitle={detail.lecture.title}
+                  lectureReady={lectureReady}
+                  isPreparing={isPreparing}
+                  isDemoMode={isDemoLecture}
+                  isVisible={activeTab === "excalidraw"}
+                  sessionPhase={excalidrawPhase}
+                  sessionData={excalidrawData}
+                  sessionError={excalidrawError}
+                  regenerating={excalidrawRegenerating}
+                  onRequestBuild={() => setConfirmAction("generate_excalidraw")}
+                  onRequestRebuild={() =>
+                    setConfirmAction("rebuild_excalidraw")
+                  }
+                  onSwitchToSlides={() => setActiveTab("slides")}
+                />
+              </div>
+            ) : null}
+
+            {activeTab !== "visual" &&
+            activeTab !== "excalidraw" &&
+            activeTab !== "slides" ? (
               <section className="panel-calm mt-5 p-8">
                 <AlmyInteractiveStage
                   badge="COMING SOON"
@@ -782,6 +1031,39 @@ export default function LectureWorkspacePage() {
         description="3almny will generate a brand-new set of 2.5D visual scenes and checkpoints from your slides, replacing the saved version."
         reassurance="You can keep reading Slides while the fresh visual lesson builds."
         confirmLabel="Rebuild Lesson"
+        cancelLabel="Keep Current"
+        confirmTone="butter"
+        mood="thinking"
+        onConfirm={handleConfirmModalAccept}
+        onCancel={() => setConfirmAction(null)}
+      />
+
+      <AlmyConfirmModal
+        open={confirmAction === "generate_excalidraw"}
+        badge="EXCALIDRAW WHITEBOARD"
+        title="Build Your Excalidraw Tutor Board?"
+        description="3almny will organize your lecture into a spacious 3-column whiteboard with step-by-step live narration, margin Q&A notes, and sketch grading."
+        highlights={[
+          "Live Tutor, Guided Check & Teach It Back modes included",
+          "Saved permanently so reopening your board is instant",
+          "Draw, annotate, or speak sticky notes directly on canvas",
+        ]}
+        reassurance="You can switch back to Slides or Visual Lesson while 3almny prepares your board in the background!"
+        confirmLabel="Start Whiteboard"
+        cancelLabel="Stay on Slides"
+        confirmTone="coral"
+        mood="studying"
+        onConfirm={handleConfirmModalAccept}
+        onCancel={() => setConfirmAction(null)}
+      />
+
+      <AlmyConfirmModal
+        open={confirmAction === "rebuild_excalidraw"}
+        badge="FRESH WHITEBOARD"
+        title="Rebuild This Excalidraw Board?"
+        description="3almny will sketch a fresh 3-column teaching plan and practice prompts from your slides, replacing the cached whiteboard roadmap."
+        reassurance="Your slides stay safely saved, and you can browse other tabs while 3almny rebuilds."
+        confirmLabel="Rebuild Whiteboard"
         cancelLabel="Keep Current"
         confirmTone="butter"
         mood="thinking"

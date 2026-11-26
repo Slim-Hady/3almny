@@ -33,10 +33,57 @@ function extractNetworkErrorCode(err: unknown): string {
   return "NETWORK_ERROR";
 }
 
+interface GeminiSseEnvelope {
+  candidates?: Array<{
+    content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+  }>;
+}
+
+function extractGeminiSseOrJsonText(bodyText: string): string | null {
+  const trimmed = bodyText.trim();
+  if (!trimmed) return "";
+
+  if (trimmed.startsWith("data:") || trimmed.includes("\ndata:")) {
+    const out: string[] = [];
+    for (const rawLine of trimmed.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      try {
+        const parsed = JSON.parse(payload) as GeminiSseEnvelope;
+        const parts = parsed.candidates?.[0]?.content?.parts ?? [];
+        for (const part of parts) {
+          if (part.thought) continue;
+          if (typeof part.text === "string") {
+            out.push(part.text);
+          }
+        }
+      } catch {
+        // Ignore partial non-JSON SSE keepalive lines.
+      }
+    }
+    return out.join("").trim();
+  }
+
+  try {
+    const parsed = JSON.parse(trimmed) as GeminiSseEnvelope;
+    const parts = parsed.candidates?.[0]?.content?.parts ?? [];
+    return parts
+      .filter((part) => !part.thought)
+      .map((part) => part.text ?? "")
+      .join("")
+      .trim();
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Google AI Studio Gemini Free v1beta adapter (`gemini-2.5-flash` / `gemini-2.5-flash-lite`).
- * Uses IPv4-forced HTTPS, `thinkingBudget: 0`, `responseMimeType: "application/json"`,
- * and `retryDelay`-aware backoff on HTTP 429/503.
+ * Google AI Studio Gemini Free v1beta adapter (`gemini-3.5-flash`, `gemini-3.5-flash-lite`, `gemma-4-*`).
+ * Uses IPv4-forced SSE streaming (`:streamGenerateContent?alt=sse`), strips `thought: true` parts,
+ * sets `thinkingLevel: "minimal"` for Gemini 3.5, folds system instructions cleanly for Gemma 4,
+ * and applies `retryDelay`-aware backoff on HTTP 429/503.
  */
 export async function callGeminiFree(
   request: ProviderCallRequest
@@ -52,43 +99,73 @@ export async function callGeminiFree(
     };
   }
 
+  const isGemma = request.model.toLowerCase().startsWith("gemma-");
+  const isGemini3 = request.model.toLowerCase().startsWith("gemini-3");
+
   const url = `${GEMINI_FREE_BASE_URL}/${encodeURIComponent(
     request.model
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  )}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+
+  const primaryText = isGemma
+    ? `${request.systemPrompt}\n\n${request.userPrompt}\n\nIMPORTANT: Output ONLY valid JSON with no markdown fences and no commentary.`
+    : request.userPrompt;
+
+  const userParts: Array<
+    { text: string } | { inlineData: { mimeType: string; data: string } }
+  > = [{ text: primaryText }];
+
+  if (request.images && request.images.length > 0) {
+    for (const img of request.images) {
+      userParts.push({
+        inlineData: {
+          mimeType: img.mimeType,
+          data: img.dataBase64,
+        },
+      });
+    }
+  }
 
   const payload = {
-    systemInstruction: {
-      parts: [{ text: request.systemPrompt }],
-    },
+    ...(isGemma
+      ? {}
+      : {
+          systemInstruction: {
+            parts: [{ text: request.systemPrompt }],
+          },
+        }),
     contents: [
       {
         role: "user",
-        parts: [{ text: request.userPrompt }],
+        parts: userParts,
       },
     ],
     generationConfig: {
       temperature: request.temperature ?? 0.25,
-      responseMimeType: "application/json",
-      ...(request.model.includes("2.5")
-        ? { thinkingConfig: { thinkingBudget: 0 } }
-        : {}),
+      ...(isGemma ? {} : { responseMimeType: "application/json" }),
+      ...(isGemini3 ? { thinkingConfig: { thinkingLevel: "minimal" } } : {}),
       ...(request.maxOutputTokens
         ? { maxOutputTokens: request.maxOutputTokens }
         : {}),
     },
   };
 
+  const totalTimeoutMs = request.timeoutMs ?? 60_000;
+  const idleTimeoutMs = Math.min(30_000, totalTimeoutMs);
+
   // Allow 1 bounded in-adapter backoff retry if Gemini reports 429/503 with a short retryDelay.
   for (let attempt = 0; attempt <= 1; attempt++) {
+    const attemptStart = Date.now();
     try {
       const response = await ipv4HttpsRequest({
         url,
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          Accept: "text/event-stream",
         },
         body: JSON.stringify(payload),
-        timeoutMs: request.timeoutMs ?? 60_000,
+        timeoutMs: idleTimeoutMs,
+        totalTimeoutMs,
         retries: 0,
       });
 
@@ -119,15 +196,8 @@ export async function callGeminiFree(
         };
       }
 
-      let parsed: {
-        candidates?: Array<{
-          content?: { parts?: Array<{ text?: string }> };
-        }>;
-      };
-
-      try {
-        parsed = response.json();
-      } catch {
+      const text = extractGeminiSseOrJsonText(response.text);
+      if (text === null) {
         return {
           ok: false,
           status: 502,
@@ -136,12 +206,6 @@ export async function callGeminiFree(
           message: "Gemini API returned non-JSON envelope.",
         };
       }
-
-      const text =
-        parsed.candidates?.[0]?.content?.parts
-          ?.map((part) => part.text ?? "")
-          .join("")
-          .trim() ?? "";
 
       if (!text) {
         return {
@@ -161,7 +225,7 @@ export async function callGeminiFree(
       };
     } catch (err) {
       const code = extractNetworkErrorCode(err);
-      if (attempt === 0) {
+      if (attempt === 0 && Date.now() - attemptStart < 12_000) {
         await sleep(800);
         continue;
       }

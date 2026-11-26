@@ -127,8 +127,9 @@ function getGeminiCandidateModels(): string[] {
   const configured = (process.env.GEMINI_OCR_MODEL ?? "").trim();
   const candidates = [
     ...(configured ? [configured] : []),
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+    "gemma-4-31b-it",
   ];
   return Array.from(new Set(candidates));
 }
@@ -146,9 +147,12 @@ async function callGeminiVisionParts(params: {
   | { ok: true; text: string }
   | { ok: false; status: number; retryAfterMs?: number; error: string }
 > {
+  const isGemma = params.model.toLowerCase().startsWith("gemma-");
+  const isGemini3 = params.model.toLowerCase().startsWith("gemini-3");
+
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     params.model
-  )}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
+  )}:streamGenerateContent?alt=sse&key=${encodeURIComponent(params.apiKey)}`;
 
   const payload = {
     contents: [
@@ -159,19 +163,22 @@ async function callGeminiVisionParts(params: {
     ],
     generationConfig: {
       temperature: 0.15,
-      responseMimeType: "application/json",
-      ...(params.model.includes("2.5")
-        ? { thinkingConfig: { thinkingBudget: 0 } }
-        : {}),
+      ...(isGemma ? {} : { responseMimeType: "application/json" }),
+      ...(isGemini3 ? { thinkingConfig: { thinkingLevel: "minimal" } } : {}),
     },
   };
 
+  const totalTimeoutMs = params.timeoutMs ?? 60_000;
   const response = await ipv4HttpsRequest({
     url,
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    },
     body: JSON.stringify(payload),
-    timeoutMs: params.timeoutMs ?? 60_000,
+    timeoutMs: Math.min(35_000, totalTimeoutMs),
+    totalTimeoutMs,
     retries: 1,
   });
 
@@ -191,17 +198,7 @@ async function callGeminiVisionParts(params: {
     };
   }
 
-  const parsed = response.json<{
-    candidates?: Array<{
-      content?: { parts?: Array<{ text?: string }> };
-    }>;
-  }>();
-
-  const text =
-    parsed.candidates?.[0]?.content?.parts
-      ?.map((part) => part.text ?? "")
-      .join("")
-      .trim() ?? "";
+  const text = parseGoogleVisionSseOrJson(response.text);
 
   if (!text) {
     return { ok: false, status: 502, error: "Gemini returned empty text." };

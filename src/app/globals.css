@@ -297,3 +297,8 @@ pre,
     transition: none;
   }
 }
+
+/* Hide global corner AlmyMascot when Excalidraw's own on-stage 3almny presenter is active */
+body[data-almy-stage-presenter="active"] [data-almy-global-mascot="true"] {
+  display: none !important;
+}

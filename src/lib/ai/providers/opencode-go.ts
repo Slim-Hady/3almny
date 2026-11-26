@@ -160,6 +160,21 @@ export async function callOpenCodeGoogle(
     request.model
   )}:streamGenerateContent?alt=sse`;
 
+  const userParts: Array<
+    { text: string } | { inlineData: { mimeType: string; data: string } }
+  > = [{ text: request.userPrompt }];
+
+  if (request.images && request.images.length > 0) {
+    for (const img of request.images) {
+      userParts.push({
+        inlineData: {
+          mimeType: img.mimeType,
+          data: img.dataBase64,
+        },
+      });
+    }
+  }
+
   const payload = {
     systemInstruction: {
       parts: [{ text: request.systemPrompt }],
@@ -167,7 +182,7 @@ export async function callOpenCodeGoogle(
     contents: [
       {
         role: "user",
-        parts: [{ text: request.userPrompt }],
+        parts: userParts,
       },
     ],
     generationConfig: {
@@ -272,6 +287,19 @@ export async function callOpenCodeOpenAI(
     };
   }
 
+  const userContent =
+    request.images && request.images.length > 0
+      ? [
+          { type: "text", text: request.userPrompt },
+          ...request.images.map((img) => ({
+            type: "image_url",
+            image_url: {
+              url: `data:${img.mimeType};base64,${img.dataBase64}`,
+            },
+          })),
+        ]
+      : request.userPrompt;
+
   const payload = {
     model: request.model,
     temperature: request.temperature ?? 0.05,
@@ -282,7 +310,7 @@ export async function callOpenCodeOpenAI(
       : {}),
     messages: [
       { role: "system", content: request.systemPrompt },
-      { role: "user", content: request.userPrompt },
+      { role: "user", content: userContent },
     ],
   };
 

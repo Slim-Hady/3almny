@@ -41,9 +41,9 @@ Add 3 task names to `AiTaskName` (`excalidraw_plan`, `excalidraw_qa`, `excalidra
 
 | Task | `DEV_FREE_MODELS=true` (Testing / Dev) | `DEV_FREE_MODELS=false` (Prod / Demo) | Max Tokens / Timeout |
 | :--- | :--- | :--- | :--- |
-| **`excalidraw_plan`** | `gemini:gemini-2.5-flash` ($0) → `go:gemini-4-argon` → `go:deepseek-v4.1-flash` | `go:gemini-4-argon` → `gemini:gemini-2.5-flash` → `go:deepseek-v4.1-flash` | `8192` / `150s` SSE |
-| **`excalidraw_qa`** | `gemini:gemini-2.5-flash-lite` ($0) → `gemini:gemini-2.5-flash` → `go:deepseek-v4.1-flash` | `go:deepseek-v4.1-flash` (<1.5s) → `gemini:gemini-2.5-flash-lite` → `go:gemini-4-argon` | `1200` / `30s` SSE |
-| **`excalidraw_grade`** *(Vision)* | `gemini:gemini-2.5-flash` ($0, multimodal) → `go:gemini-4-argon` → `gemini:gemini-2.5-flash-lite` | `go:gemini-4-argon` (best sketch Vision) → `gemini:gemini-2.5-flash` → `go:deepseek-v4.1-flash` | `2048` / `60s` SSE |
+| **`excalidraw_plan`** | `gemini:gemini-3.5-flash-lite` ($0) → `gemini:gemma-4-31b-it` → `gemini:gemini-3.5-flash` → `go:gemini-4-argon` | `go:gemini-4-argon` → `gemini:gemini-3.5-flash-lite` → `gemini:gemma-4-31b-it` → `gemini:gemini-3.5-flash` | `8192` / `150s` SSE |
+| **`excalidraw_qa`** | `gemini:gemini-3.5-flash-lite` ($0, ~1.2s) → `gemini:gemma-4-26b-a4b-it` → `gemini:gemini-3.5-flash` → `go:deepseek-v4.1-flash` | `go:deepseek-v4.1-flash` (<1.5s) → `gemini:gemini-3.5-flash-lite` → `gemini:gemma-4-26b-a4b-it` → `go:gemini-4-argon` | `1200` / `30s` SSE |
+| **`excalidraw_grade`** *(Vision)* | `gemini:gemini-3.5-flash-lite` ($0, ~2.4s multimodal) → `gemini:gemma-4-31b-it` → `gemini:gemini-3.5-flash` → `go:gemini-4-argon` | `go:gemini-4-argon` (best sketch Vision) → `gemini:gemini-3.5-flash-lite` → `gemini:gemma-4-31b-it` → `go:deepseek-v4.1-flash` | `2048` / `60s` SSE |
 
 *Token-saving rules:* Compact single-line JSON directive (same proven win from FR-3), logistics/title slides pre-filtered out via `prepareStudySlides()`, and decks `> 22` study slides chunked & stitched cleanly.
 

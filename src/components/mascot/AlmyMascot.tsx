@@ -311,7 +311,10 @@ export function AlmyMascot() {
 
   if (hidden) {
     return (
-      <div className="fixed right-4 bottom-4 z-40">
+      <div
+        data-almy-global-mascot="true"
+        className="fixed right-4 bottom-4 z-40"
+      >
         <button
           type="button"
           onClick={() => setHidden(false)}
@@ -329,6 +332,7 @@ export function AlmyMascot() {
 
   return (
     <aside
+      data-almy-global-mascot="true"
       aria-label="3almny study buddy companion"
       className="fixed right-4 bottom-4 z-40 flex flex-col items-end gap-2"
     >

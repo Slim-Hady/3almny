@@ -24,6 +24,7 @@ model User {
   updatedAt    DateTime     @updatedAt
   lectures             Lecture[]
   visualLessonProgress VisualLessonProgress[]
+  excalidrawSessions   ExcalidrawSession[]
 }
 
 enum UploadStatus {
@@ -64,6 +65,8 @@ model Lecture {
   aiTelemetry            AiTelemetry[]
   visualLesson           VisualLesson?
   visualLessonProgress   VisualLessonProgress[]
+  excalidrawPlan         ExcalidrawPlan?
+  excalidrawSessions     ExcalidrawSession[]
 
   @@index([userId, createdAt(sort: Desc)])
 }
@@ -147,4 +150,50 @@ model VisualLessonProgress {
   @@unique([lectureId, userId])
   @@index([userId, lectureId])
 }
+
+enum ExcalidrawMode {
+  LIVE_TUTOR
+  GUIDED_CHECK
+  TEACH_BACK
+}
+
+model ExcalidrawPlan {
+  id                  String   @id @default(cuid())
+  lectureId           String   @unique
+  lecture             Lecture  @relation(fields: [lectureId], references: [id], onDelete: Cascade)
+  schemaVersion       String   @default("1.0")
+  promptVersion       String   @default("excalidraw_plan_v1")
+  sourceSlideCount    Int      @default(0)
+  skippedSlideNumbers Json     @default("[]")
+  modelUsed           String
+  providerUsed        String
+  topicCount          Int      @default(0)
+  planJson            Json
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([lectureId])
+}
+
+model ExcalidrawSession {
+  id                 String         @id @default(cuid())
+  lectureId          String
+  lecture            Lecture        @relation(fields: [lectureId], references: [id], onDelete: Cascade)
+  userId             String
+  user               User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mode               ExcalidrawMode
+  elementsJson       Json           @default("[]")
+  appStateJson       Json           @default("{}")
+  qaBoxesJson        Json           @default("[]")
+  transcriptJson     Json           @default("[]")
+  lastTopicIndex     Int            @default(0)
+  lastStepIndex      Int            @default(0)
+  examReadinessScore Int?
+  lastGradeJson      Json?
+  updatedAt          DateTime       @updatedAt
+
+  @@unique([lectureId, userId, mode])
+  @@index([userId, lectureId])
+}
+
 

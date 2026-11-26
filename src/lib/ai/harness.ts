@@ -8,6 +8,7 @@ import {
 import { resolveTaskRoute } from "@/lib/ai/routes";
 import { recordAiTelemetryNonBlocking } from "@/lib/ai/telemetry";
 import type {
+  AiInlineImage,
   HarnessResult,
   HarnessRunOptions,
   ParsedModelSpec,
@@ -70,6 +71,7 @@ async function invokeWithFailover(params: {
   candidates: ParsedModelSpec[];
   systemPrompt: string;
   userPrompt: string;
+  images?: AiInlineImage[];
   temperature?: number;
   maxOutputTokens?: number;
   sessionId?: string;
@@ -92,6 +94,7 @@ async function invokeWithFailover(params: {
       model: candidate.model,
       systemPrompt: params.systemPrompt,
       userPrompt: params.userPrompt,
+      images: params.images,
       temperature: params.temperature,
       maxOutputTokens: params.maxOutputTokens,
       sessionId: params.sessionId,
@@ -151,6 +154,7 @@ export const AIHarness = {
         candidates: attemptCandidates,
         systemPrompt: options.systemPrompt,
         userPrompt: currentUserPrompt,
+        images: options.images,
         temperature: options.temperature,
         maxOutputTokens: options.maxOutputTokens,
         sessionId,

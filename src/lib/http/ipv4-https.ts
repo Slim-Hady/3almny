@@ -88,6 +88,9 @@ function sendSingleRequest(
 
     // Force IPv4 (`family: 4`) so networks without IPv6 routing never hit Node's
     // 250ms Happy-Eyeballs timeout / ENETUNREACH failures.
+    // Disable `https.globalAgent` (`agent: false`) because Node 22's default
+    // globalAgent enforces a 5000ms socket timeout that preempts `req.setTimeout`
+    // on long-running LLM and SSE requests.
     const req = https.request(
       {
         protocol: parsedUrl.protocol,
@@ -97,6 +100,8 @@ function sendSingleRequest(
         method: options.method,
         headers,
         family: 4,
+        agent: false,
+        timeout: timeoutMs,
       },
       (res) => {
         const chunks: Buffer[] = [];
