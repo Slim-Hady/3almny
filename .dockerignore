@@ -1,0 +1,14 @@
+.git
+.gitignore
+.next
+.env
+.env.*
+!.env.example
+node_modules
+npm-debug.log*
+tsconfig.tsbuildinfo
+prototype_throwaway
+docs
+.agents
+scripts
+*.log

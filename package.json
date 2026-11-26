@@ -26,6 +26,7 @@
     "next": "15.5.29",
     "pdfjs-dist": "^6.5.438",
     "pg": "^8.23.1",
+    "playwright-core": "^1.52.0",
     "prisma": "^7.10.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
@@ -39,7 +40,6 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
-    "playwright-core": "^1.52.0",
     "tailwindcss": "^4.1.8",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3"

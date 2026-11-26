@@ -1,0 +1,15 @@
+{$DOMAIN} {
+  encode gzip zstd
+
+  # Allow large lecture PDF uploads and long-running AI generation requests
+  request_body {
+    max_size 60MB
+  }
+
+  reverse_proxy web:3000 {
+    transport http {
+      response_header_timeout 320s
+      read_timeout 320s
+    }
+  }
+}
