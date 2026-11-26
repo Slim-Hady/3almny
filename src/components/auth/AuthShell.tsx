@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BrandHeader } from "@/components/auth/BrandHeader";
 import { AlmyPixelSprite } from "@/components/mascot/AlmyMascot";
 import "@/components/auth/AlmyPixelDiorama.css";
@@ -9,6 +9,7 @@ interface AuthShellProps {
   heading: string;
   subheading: string;
   almyNote: string;
+  initialMode?: SceneMode;
   children: ReactNode;
 }
 
@@ -27,17 +28,107 @@ const SCENE_MODES: readonly {
 
 /**
  * Pure CSS 8-bit pixel-art study diorama featuring 3almny at his studio desk.
- * All pixel geometry and mode variations live in AlmyPixelDiorama.css.
+ * 3almny's eyes track the mouse cursor smoothly in all directions (left, right,
+ * up, down, and diagonals) using zero-re-render CSS custom properties.
  */
 function AlmyPixelDiorama({ mode }: { mode: SceneMode }) {
   const isCheer = mode === "cheer";
+  const dioramaRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = dioramaRef.current;
+    if (!el) return;
+
+    let targetX = 0;
+    let targetY = 0;
+    let currentX = 0;
+    let currentY = 0;
+    let rafId = 0;
+
+    const tick = () => {
+      currentX += (targetX - currentX) * 0.24;
+      currentY += (targetY - currentY) * 0.24;
+
+      el.style.setProperty("--eye-x", currentX.toFixed(3));
+      el.style.setProperty("--eye-y", currentY.toFixed(3));
+      el.dataset.gazeX = currentX.toFixed(2);
+      el.dataset.gazeY = currentY.toFixed(2);
+
+      if (
+        Math.abs(targetX - currentX) > 0.005 ||
+        Math.abs(targetY - currentY) > 0.005
+      ) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        currentX = targetX;
+        currentY = targetY;
+        el.style.setProperty("--eye-x", currentX.toFixed(3));
+        el.style.setProperty("--eye-y", currentY.toFixed(3));
+        el.dataset.gazeX = currentX.toFixed(2);
+        el.dataset.gazeY = currentY.toFixed(2);
+        rafId = 0;
+      }
+    };
+
+    const scheduleTick = () => {
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const handlePointerMove = (event: PointerEvent | MouseEvent) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+
+      // 3almny's glasses center on the 80x54 virtual pixel grid: (40, 25.5)
+      const eyeCenterX = rect.left + rect.width * 0.5;
+      const eyeCenterY = rect.top + rect.height * 0.472;
+
+      const dx = event.clientX - eyeCenterX;
+      const dy = event.clientY - eyeCenterY;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist < 6) {
+        targetX = 0;
+        targetY = 0;
+      } else {
+        const strength = Math.min(1, dist / 160);
+        targetX = (dx / dist) * strength;
+        targetY = (dy / dist) * strength;
+      }
+      scheduleTick();
+    };
+
+    const handlePointerLeave = () => {
+      targetX = 0;
+      targetY = 0;
+      scheduleTick();
+    };
+
+    window.addEventListener("pointermove", handlePointerMove, { passive: true });
+    window.addEventListener("mousemove", handlePointerMove, { passive: true });
+    document.addEventListener("mouseleave", handlePointerLeave);
+
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("mousemove", handlePointerMove);
+      document.removeEventListener("mouseleave", handlePointerLeave);
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, []);
 
   return (
     <div
+      ref={dioramaRef}
+      data-testid="almy-pixel-diorama"
       className="almy-diorama"
       data-mode={mode}
+      data-gaze-x="0.00"
+      data-gaze-y="0.00"
       role="img"
-      aria-label="8-bit pixel art illustration of 3almny studying at his warm paper desk"
+      aria-label="8-bit pixel art illustration of 3almny sitting at his desk with coffee and following your cursor"
     >
       <div className="almy-diorama__layer almy-diorama__room" aria-hidden="true" />
       <div className="almy-diorama__layer almy-diorama__board" aria-hidden="true" />
@@ -46,7 +137,9 @@ function AlmyPixelDiorama({ mode }: { mode: SceneMode }) {
         aria-hidden="true"
       >
         <div className="almy-diorama__layer almy-diorama__character" />
+        <div className="almy-diorama__layer almy-diorama__eyes" />
         <div className="almy-diorama__layer almy-diorama__props" />
+        <div className="almy-diorama__layer almy-diorama__steam" />
       </div>
       <div
         className="almy-diorama__layer almy-diorama__foreground"
@@ -60,9 +153,10 @@ export function AuthShell({
   heading,
   subheading,
   almyNote,
+  initialMode = "coffee",
   children,
 }: AuthShellProps) {
-  const [sceneMode, setSceneMode] = useState<SceneMode>("study");
+  const [sceneMode, setSceneMode] = useState<SceneMode>(initialMode);
 
   const activeModeMeta =
     SCENE_MODES.find((item) => item.id === sceneMode) ?? SCENE_MODES[0];
