@@ -24,7 +24,6 @@ import {
   AlmySlideImage,
 } from "@/components/mascot/AlmyPixelLoader";
 import {
-  AlmyInteractiveStage,
   AlmyLectureCompanion,
   AlmySlideNoteBadge,
 } from "@/components/mascot/InteractiveAlmyCompanion";
@@ -34,15 +33,40 @@ import {
   RichMathText,
 } from "@/components/math/MathRenderer";
 import {
+  CheatSheetStudio,
+  type CheatSheetPhase,
+} from "@/components/cheatsheet/CheatSheetStudio";
+import {
   ExcalidrawStudio,
   type ExcalidrawReadyPayload,
   type ExcalidrawSessionPhase,
 } from "@/components/excalidraw/ExcalidrawStudio";
+import { SlideChatbotStudio } from "@/components/slide-chat/SlideChatbotStudio";
+import {
+  SummaryStudio,
+  type SummaryModePhase,
+} from "@/components/summary/SummaryStudio";
 import {
   VisualLessonStudio,
   type VisualLessonSessionPhase,
 } from "@/components/visual-lesson/VisualLessonStudio";
+import {
+  CheatSheetApiError,
+  downloadCheatSheetPdf,
+  fetchCheatSheet,
+  generateCheatSheet,
+} from "@/lib/cheatsheet/client";
+import type {
+  CheatSheetContent,
+  CheatSheetMeta,
+} from "@/lib/cheatsheet/types";
 import { getDemoExcalidrawResponse } from "@/lib/demo/demo-excalidraw";
+import {
+  buildDemoSlideChatReply,
+  getDemoCheatSheetResponse,
+  getDemoSlideChatInitial,
+  getDemoSummaryState,
+} from "@/lib/demo/demo-learn-tools";
 import {
   getDemoLectureDetail,
   getDemoVisualLessonResponse,
@@ -61,6 +85,27 @@ import {
 import type { LectureDetailResponse, SlideDetail } from "@/lib/lectures/types";
 import { formatFileSize } from "@/lib/lectures/validation";
 import {
+  clearSlideChat,
+  fetchSlideChat,
+  sendSlideChat,
+  SlideChatApiError,
+} from "@/lib/slide-chat/client";
+import type {
+  SendSlideChatRequest,
+  SlideChatMessageDto,
+} from "@/lib/slide-chat/types";
+import {
+  downloadSummaryPdf,
+  fetchSummaryState,
+  generateSummary,
+  SummaryApiError,
+} from "@/lib/summary/client";
+import type {
+  DetailedSummaryBundle,
+  FastSummaryBundle,
+  SummaryModeKey,
+} from "@/lib/summary/types";
+import {
   fetchVisualLesson,
   generateVisualLesson,
   VisualLessonApiError,
@@ -71,9 +116,9 @@ const STUDIO_TABS = [
   { id: "slides", label: "Slides", ready: true },
   { id: "visual", label: "1. Visual Lesson", ready: true },
   { id: "excalidraw", label: "2. Excalidraw Tutor", ready: true },
-  { id: "summary", label: "3. Summary", ready: false },
-  { id: "cheatsheet", label: "4. Cheat Sheet", ready: false },
-  { id: "chat", label: "5. Slide Chatbot", ready: false },
+  { id: "summary", label: "3. Summary", ready: true },
+  { id: "cheatsheet", label: "4. Cheat Sheet", ready: true },
+  { id: "chat", label: "5. Slide Chatbot", ready: true },
 ] as const;
 
 type SlideFilter = "all" | "study_content" | "logistics";
@@ -83,6 +128,10 @@ type ConfirmAction =
   | "rebuild_visual"
   | "generate_excalidraw"
   | "rebuild_excalidraw"
+  | "rebuild_summary_detailed"
+  | "rebuild_summary_fast"
+  | "generate_cheatsheet"
+  | "rebuild_cheatsheet"
   | "rescan_slides";
 
 export default function LectureWorkspacePage() {
@@ -95,15 +144,16 @@ export default function LectureWorkspacePage() {
   const isDemoLecture = isDemoLectureId(lectureId);
   const tabParam = searchParams.get("tab");
   const initialTab =
-    tabParam === "visual"
-      ? "visual"
-      : tabParam === "excalidraw"
-        ? "excalidraw"
-        : tabParam === "slides"
-          ? "slides"
-          : isDemoLecture
-            ? "visual"
-            : "slides";
+    tabParam === "visual" ||
+    tabParam === "excalidraw" ||
+    tabParam === "summary" ||
+    tabParam === "cheatsheet" ||
+    tabParam === "chat" ||
+    tabParam === "slides"
+      ? tabParam
+      : isDemoLecture
+        ? "visual"
+        : "slides";
 
   const queueIds = useMemo(() => {
     const raw = searchParams.get("queue");
@@ -139,6 +189,42 @@ export default function LectureWorkspacePage() {
   const [excalidrawRegenerating, setExcalidrawRegenerating] = useState(false);
   const [showExcalidrawReadyToast, setShowExcalidrawReadyToast] =
     useState(false);
+
+  // Page-level non-blocking Summary session (Detailed & Fast cached independently)
+  const [detailedSummary, setDetailedSummary] =
+    useState<DetailedSummaryBundle | null>(null);
+  const [fastSummary, setFastSummary] = useState<FastSummaryBundle | null>(
+    null
+  );
+  const [detailedSummaryPhase, setDetailedSummaryPhase] =
+    useState<SummaryModePhase>("idle");
+  const [fastSummaryPhase, setFastSummaryPhase] =
+    useState<SummaryModePhase>("idle");
+  const [detailedSummaryError, setDetailedSummaryError] = useState<
+    string | null
+  >(null);
+  const [fastSummaryError, setFastSummaryError] = useState<string | null>(null);
+  const [showSummaryReadyToast, setShowSummaryReadyToast] = useState(false);
+
+  // Page-level non-blocking Cheat Sheet session
+  const [cheatSheetPhase, setCheatSheetPhase] =
+    useState<CheatSheetPhase>("idle");
+  const [cheatSheetData, setCheatSheetData] =
+    useState<CheatSheetContent | null>(null);
+  const [cheatSheetMeta, setCheatSheetMeta] = useState<CheatSheetMeta | null>(
+    null
+  );
+  const [cheatSheetError, setCheatSheetError] = useState<string | null>(null);
+  const [cheatSheetRegenerating, setCheatSheetRegenerating] = useState(false);
+  const [showCheatSheetReadyToast, setShowCheatSheetReadyToast] =
+    useState(false);
+
+  // Page-level Slide Chatbot session (persisted per lecture)
+  const [chatMessages, setChatMessages] = useState<SlideChatMessageDto[]>([]);
+  const [chatLoadingHistory, setChatLoadingHistory] = useState(false);
+  const [chatSending, setChatSending] = useState(false);
+  const [chatFollowUps, setChatFollowUps] = useState<string[]>([]);
+  const [chatError, setChatError] = useState<string | null>(null);
 
   // Unified 3almny Pixel Confirmation Pop-Up state
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
@@ -307,6 +393,139 @@ export default function LectureWorkspacePage() {
     };
   }, [lectureId, isDemoLecture, lectureReady]);
 
+  // Strict-Mode-safe $0 check for cached Detailed & Fast Summaries (never auto-generates)
+  useEffect(() => {
+    if (!lectureId) return;
+
+    if (isDemoLecture) {
+      const demo = getDemoSummaryState(lectureId);
+      if (demo) {
+        setDetailedSummary(demo.detailed);
+        setFastSummary(demo.fast);
+        setDetailedSummaryPhase(demo.detailed ? "ready" : "idle");
+        setFastSummaryPhase(demo.fast ? "ready" : "idle");
+        setDetailedSummaryError(null);
+        setFastSummaryError(null);
+      }
+      return;
+    }
+
+    if (!lectureReady) return;
+
+    let active = true;
+    setDetailedSummaryPhase("checking");
+    setFastSummaryPhase("checking");
+    setDetailedSummaryError(null);
+    setFastSummaryError(null);
+
+    fetchSummaryState(lectureId)
+      .then((res) => {
+        if (!active) return;
+        setDetailedSummary(res.detailed);
+        setFastSummary(res.fast);
+        setDetailedSummaryPhase(res.detailed ? "ready" : "idle");
+        setFastSummaryPhase(res.fast ? "ready" : "idle");
+      })
+      .catch(() => {
+        if (!active) return;
+        setDetailedSummary(null);
+        setFastSummary(null);
+        setDetailedSummaryPhase("idle");
+        setFastSummaryPhase("idle");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [lectureId, isDemoLecture, lectureReady]);
+
+  // Strict-Mode-safe $0 check for cached Cheat Sheet (never auto-generates)
+  useEffect(() => {
+    if (!lectureId) return;
+
+    if (isDemoLecture) {
+      const demo = getDemoCheatSheetResponse(lectureId);
+      if (demo && demo.status === "ready") {
+        setCheatSheetData(demo.cheatSheet);
+        setCheatSheetMeta(demo.meta);
+        setCheatSheetPhase("ready");
+        setCheatSheetError(null);
+      } else {
+        setCheatSheetData(null);
+        setCheatSheetMeta(null);
+        setCheatSheetPhase("not_generated");
+      }
+      return;
+    }
+
+    if (!lectureReady) return;
+
+    let active = true;
+    setCheatSheetPhase("checking");
+    setCheatSheetError(null);
+
+    fetchCheatSheet(lectureId)
+      .then((res) => {
+        if (!active) return;
+        if (res.status === "ready") {
+          setCheatSheetData(res.cheatSheet);
+          setCheatSheetMeta(res.meta);
+          setCheatSheetPhase("ready");
+        } else {
+          setCheatSheetData(null);
+          setCheatSheetMeta(null);
+          setCheatSheetPhase("not_generated");
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setCheatSheetData(null);
+        setCheatSheetMeta(null);
+        setCheatSheetPhase("not_generated");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [lectureId, isDemoLecture, lectureReady]);
+
+  // Load saved Slide Chatbot history for this lecture
+  useEffect(() => {
+    if (!lectureId) return;
+
+    if (isDemoLecture) {
+      const demo = getDemoSlideChatInitial(lectureId);
+      setChatMessages(demo?.messages ?? []);
+      setChatFollowUps([]);
+      setChatError(null);
+      setChatLoadingHistory(false);
+      return;
+    }
+
+    if (!lectureReady) return;
+
+    let active = true;
+    setChatLoadingHistory(true);
+    setChatError(null);
+
+    fetchSlideChat(lectureId)
+      .then((res) => {
+        if (!active) return;
+        setChatMessages(res.messages);
+      })
+      .catch(() => {
+        if (!active) return;
+        setChatMessages([]);
+      })
+      .finally(() => {
+        if (active) setChatLoadingHistory(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [lectureId, isDemoLecture, lectureReady]);
+
   useEffect(() => {
     if (!isPreparing) return;
     const timer = window.setInterval(() => {
@@ -378,11 +597,181 @@ export default function LectureWorkspacePage() {
     [lectureId, isDemoLecture]
   );
 
+  const runSummaryGeneration = useCallback(
+    async (mode: SummaryModeKey, forceRegenerate = false) => {
+      if (!lectureId || isDemoLecture) return;
+      if (mode === "DETAILED") {
+        setDetailedSummaryPhase("generating");
+        setDetailedSummaryError(null);
+      } else {
+        setFastSummaryPhase("generating");
+        setFastSummaryError(null);
+      }
+      setShowSummaryReadyToast(false);
+
+      try {
+        const res = await generateSummary(lectureId, {
+          mode,
+          forceRegenerate,
+        });
+        if (res.mode === "DETAILED") {
+          setDetailedSummary({ summary: res.summary, meta: res.meta });
+          setDetailedSummaryPhase("ready");
+        } else {
+          setFastSummary({ summary: res.summary, meta: res.meta });
+          setFastSummaryPhase("ready");
+        }
+        setShowSummaryReadyToast(true);
+      } catch (err) {
+        const msg =
+          err instanceof SummaryApiError
+            ? err.message
+            : "3almny couldn't generate this summary right now. Please try again.";
+        if (mode === "DETAILED") {
+          setDetailedSummaryError(msg);
+          setDetailedSummaryPhase(
+            forceRegenerate && detailedSummary ? "ready" : "error"
+          );
+        } else {
+          setFastSummaryError(msg);
+          setFastSummaryPhase(
+            forceRegenerate && fastSummary ? "ready" : "error"
+          );
+        }
+      }
+    },
+    [lectureId, isDemoLecture, detailedSummary, fastSummary]
+  );
+
+  const handleDownloadSummaryPdf = useCallback(
+    async (mode: SummaryModeKey) => {
+      if (!lectureId) return;
+      await downloadSummaryPdf(lectureId, mode);
+    },
+    [lectureId]
+  );
+
+  const runCheatSheetGeneration = useCallback(
+    async (forceRegenerate = false) => {
+      if (!lectureId || isDemoLecture) return;
+      if (forceRegenerate) {
+        setCheatSheetRegenerating(true);
+      }
+      setCheatSheetPhase("generating");
+      setCheatSheetError(null);
+      setShowCheatSheetReadyToast(false);
+
+      try {
+        const res = await generateCheatSheet(lectureId, { forceRegenerate });
+        setCheatSheetData(res.cheatSheet);
+        setCheatSheetMeta(res.meta);
+        setCheatSheetPhase("ready");
+        setShowCheatSheetReadyToast(true);
+      } catch (err) {
+        const msg =
+          err instanceof CheatSheetApiError
+            ? err.message
+            : "3almny couldn't build your colorful cheat sheet right now. Please try again.";
+        setCheatSheetError(msg);
+        setCheatSheetPhase(
+          forceRegenerate && cheatSheetData ? "ready" : "error"
+        );
+      } finally {
+        setCheatSheetRegenerating(false);
+      }
+    },
+    [lectureId, isDemoLecture, cheatSheetData]
+  );
+
+  const handleDownloadCheatSheetPdf = useCallback(async () => {
+    if (!lectureId) return;
+    await downloadCheatSheetPdf(lectureId);
+  }, [lectureId]);
+
+  const handleSendSlideChat = useCallback(
+    async (req: SendSlideChatRequest) => {
+      if (!lectureId) return;
+      setChatSending(true);
+      setChatError(null);
+
+      if (isDemoLecture) {
+        await new Promise((resolve) => window.setTimeout(resolve, 260));
+        const res = buildDemoSlideChatReply(lectureId, req);
+        setChatMessages((prev) => [
+          ...prev,
+          res.userMessage,
+          res.assistantMessage,
+        ]);
+        setChatFollowUps(res.suggestedFollowUps);
+        setChatSending(false);
+        return;
+      }
+
+      try {
+        const res = await sendSlideChat(lectureId, req);
+        setChatMessages((prev) => [
+          ...prev,
+          res.userMessage,
+          res.assistantMessage,
+        ]);
+        setChatFollowUps(res.suggestedFollowUps);
+      } catch (err) {
+        setChatError(
+          err instanceof SlideChatApiError
+            ? err.message
+            : "3almny couldn't answer right now. Please try sending your question again."
+        );
+      } finally {
+        setChatSending(false);
+      }
+    },
+    [lectureId, isDemoLecture]
+  );
+
+  const handleClearSlideChat = useCallback(async () => {
+    if (!lectureId) return;
+    setChatError(null);
+    if (isDemoLecture) {
+      setChatMessages([]);
+      setChatFollowUps([]);
+      return;
+    }
+    try {
+      await clearSlideChat(lectureId);
+      setChatMessages([]);
+      setChatFollowUps([]);
+    } catch (err) {
+      setChatError(
+        err instanceof SlideChatApiError
+          ? err.message
+          : "Could not clear chat history right now."
+      );
+    }
+  }, [lectureId, isDemoLecture]);
+
   async function handleTabSelect(tabId: string) {
     if (tabId === "excalidraw") {
       // Open Excalidraw Studio directly so the user chooses their mode FIRST & confirms inside!
       setShowExcalidrawReadyToast(false);
       setActiveTab("excalidraw");
+      return;
+    }
+
+    if (tabId === "summary") {
+      // Open Summary Studio directly so the user chooses Detailed vs Fast FIRST & confirms inside!
+      setShowSummaryReadyToast(false);
+      setActiveTab("summary");
+      return;
+    }
+
+    if (tabId === "cheatsheet") {
+      setShowCheatSheetReadyToast(false);
+      setActiveTab("cheatsheet");
+      return;
+    }
+
+    if (tabId === "chat") {
+      setActiveTab("chat");
       return;
     }
 
@@ -455,6 +844,18 @@ export default function LectureWorkspacePage() {
     } else if (action === "rebuild_excalidraw") {
       setActiveTab("excalidraw");
       void runExcalidrawGeneration(true);
+    } else if (action === "rebuild_summary_detailed") {
+      setActiveTab("summary");
+      void runSummaryGeneration("DETAILED", true);
+    } else if (action === "rebuild_summary_fast") {
+      setActiveTab("summary");
+      void runSummaryGeneration("FAST", true);
+    } else if (action === "generate_cheatsheet") {
+      setActiveTab("cheatsheet");
+      void runCheatSheetGeneration(false);
+    } else if (action === "rebuild_cheatsheet") {
+      setActiveTab("cheatsheet");
+      void runCheatSheetGeneration(true);
     } else if (action === "rescan_slides") {
       setActiveTab("slides");
       void handleRetry();
@@ -487,9 +888,13 @@ export default function LectureWorkspacePage() {
 
       <main
         className={`mx-auto w-full flex-1 px-4 pt-6 pb-24 sm:px-6 ${
-          activeTab === "visual" || activeTab === "excalidraw"
+          activeTab === "visual" ||
+          activeTab === "excalidraw" ||
+          activeTab === "chat"
             ? "max-w-[1560px]"
-            : "max-w-6xl"
+            : activeTab === "summary" || activeTab === "cheatsheet"
+              ? "max-w-7xl"
+              : "max-w-6xl"
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -766,6 +1171,94 @@ export default function LectureWorkspacePage() {
               </div>
             ) : null}
 
+            {/* Non-blocking Ready Banner when Summary finishes while browsing another tab */}
+            {showSummaryReadyToast &&
+            activeTab !== "summary" &&
+            (detailedSummaryPhase === "ready" || fastSummaryPhase === "ready") ? (
+              <div
+                data-testid="summary-ready-banner"
+                className="card-brutal animate-bubble-pop mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#F4D37B]/45 px-4 py-3"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-[#18181B] bg-[#FFFDF8]">
+                    <AlmyPixelSprite size={28} mood="cheering" />
+                  </span>
+                  <div>
+                    <p className="font-display text-sm font-bold text-[#18181B]">
+                      Your Lecture Summary is ready!
+                    </p>
+                    <p className="font-mono text-[11px] text-[#57534E]">
+                      3almny finished writing your summary and prepared it for
+                      PDF download.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowSummaryReadyToast(false)}
+                    className="cursor-pointer rounded-md px-2.5 py-1.5 font-mono text-[11px] font-bold text-[#57534E] hover:text-[#18181B]"
+                  >
+                    Later
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSummaryReadyToast(false);
+                      setActiveTab("summary");
+                    }}
+                    className="btn-tactile rounded-lg bg-[#E86F51] px-3.5 py-1.5 font-mono text-xs font-bold text-[#FFFDF8]"
+                  >
+                    Open Summary
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {/* Non-blocking Ready Banner when Cheat Sheet finishes while browsing another tab */}
+            {showCheatSheetReadyToast &&
+            activeTab !== "cheatsheet" &&
+            cheatSheetPhase === "ready" ? (
+              <div
+                data-testid="cheatsheet-ready-banner"
+                className="card-brutal animate-bubble-pop mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#B8E0A8]/45 px-4 py-3"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-[#18181B] bg-[#F4D37B]">
+                    <AlmyPixelSprite size={28} mood="cheering" />
+                  </span>
+                  <div>
+                    <p className="font-display text-sm font-bold text-[#18181B]">
+                      Your Colorful Cheat Sheet is ready!
+                    </p>
+                    <p className="font-mono text-[11px] text-[#57534E]">
+                      Review your color-coded cards on screen or download the
+                      print-ready PDF.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCheatSheetReadyToast(false)}
+                    className="cursor-pointer rounded-md px-2.5 py-1.5 font-mono text-[11px] font-bold text-[#57534E] hover:text-[#18181B]"
+                  >
+                    Later
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCheatSheetReadyToast(false);
+                      setActiveTab("cheatsheet");
+                    }}
+                    className="btn-tactile rounded-lg bg-[#E86F51] px-3.5 py-1.5 font-mono text-xs font-bold text-[#FFFDF8]"
+                  >
+                    Open Cheat Sheet
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
             {/* Studio Tabs Bar */}
             <nav
               aria-label="Lecture Study Tools"
@@ -775,6 +1268,9 @@ export default function LectureWorkspacePage() {
                 const isActive = activeTab === tab.id;
                 const isVisualTab = tab.id === "visual";
                 const isExcalidrawTab = tab.id === "excalidraw";
+                const isSummaryTab = tab.id === "summary";
+                const isCheatSheetTab = tab.id === "cheatsheet";
+
                 const isVisualBuilding =
                   isVisualTab &&
                   (visualPhase === "generating" || visualRegenerating);
@@ -791,6 +1287,35 @@ export default function LectureWorkspacePage() {
                   !isDemoLecture &&
                   !isExcalidrawBuilding &&
                   excalidrawPhase === "ready";
+                const isSummaryBuilding =
+                  isSummaryTab &&
+                  (detailedSummaryPhase === "generating" ||
+                    fastSummaryPhase === "generating");
+                const isSummaryReady =
+                  isSummaryTab &&
+                  !isDemoLecture &&
+                  !isSummaryBuilding &&
+                  (detailedSummaryPhase === "ready" ||
+                    fastSummaryPhase === "ready");
+                const isCheatSheetBuilding =
+                  isCheatSheetTab &&
+                  (cheatSheetPhase === "generating" || cheatSheetRegenerating);
+                const isCheatSheetReady =
+                  isCheatSheetTab &&
+                  !isDemoLecture &&
+                  !isCheatSheetBuilding &&
+                  cheatSheetPhase === "ready";
+
+                const isBuildingBadge =
+                  isVisualBuilding ||
+                  isExcalidrawBuilding ||
+                  isSummaryBuilding ||
+                  isCheatSheetBuilding;
+                const isReadyBadge =
+                  isVisualReady ||
+                  isExcalidrawReady ||
+                  isSummaryReady ||
+                  isCheatSheetReady;
 
                 return (
                   <button
@@ -805,9 +1330,9 @@ export default function LectureWorkspacePage() {
                     }`}
                   >
                     <span>{tab.label}</span>
-                    {isVisualBuilding ? (
+                    {isBuildingBadge ? (
                       <span
-                        data-testid="visual-tab-building-badge"
+                        data-testid={`${tab.id}-tab-building-badge`}
                         className="inline-flex items-center gap-1 rounded-full border border-[#18181B] bg-[#FAF6EE] px-2 py-0.5 text-[10px] font-bold text-[#18181B]"
                       >
                         <span className="animate-almy-bob inline-flex">
@@ -815,26 +1340,9 @@ export default function LectureWorkspacePage() {
                         </span>
                         <span>Building...</span>
                       </span>
-                    ) : isVisualReady ? (
+                    ) : isReadyBadge ? (
                       <span
-                        data-testid="visual-tab-ready-badge"
-                        className="rounded-full border border-[#18181B] bg-[#B8E0A8] px-1.5 py-0.5 text-[9.5px] font-bold text-[#18181B]"
-                      >
-                        Ready
-                      </span>
-                    ) : isExcalidrawBuilding ? (
-                      <span
-                        data-testid="excalidraw-tab-building-badge"
-                        className="inline-flex items-center gap-1 rounded-full border border-[#18181B] bg-[#FAF6EE] px-2 py-0.5 text-[10px] font-bold text-[#18181B]"
-                      >
-                        <span className="animate-almy-bob inline-flex">
-                          <AlmyPixelSprite size={13} mood="studying" />
-                        </span>
-                        <span>Building...</span>
-                      </span>
-                    ) : isExcalidrawReady ? (
-                      <span
-                        data-testid="excalidraw-tab-ready-badge"
+                        data-testid={`${tab.id}-tab-ready-badge`}
                         className="rounded-full border border-[#18181B] bg-[#B8E0A8] px-1.5 py-0.5 text-[9.5px] font-bold text-[#18181B]"
                       >
                         Ready
@@ -893,19 +1401,84 @@ export default function LectureWorkspacePage() {
               </div>
             ) : null}
 
-            {activeTab !== "visual" &&
-            activeTab !== "excalidraw" &&
-            activeTab !== "slides" ? (
-              <section className="panel-calm mt-5 p-8">
-                <AlmyInteractiveStage
-                  badge="COMING SOON"
-                  title={
-                    STUDIO_TABS.find((t) => t.id === activeTab)?.label ??
-                    "Study Tool"
+            {/* Persistent Summary Session — Mode-First Chooser (Detailed vs Fast) + PDF Download */}
+            {activeTab === "summary" ||
+            detailedSummaryPhase === "generating" ||
+            fastSummaryPhase === "generating" ? (
+              <div className={activeTab === "summary" ? "block" : "hidden"}>
+                <SummaryStudio
+                  lectureId={lectureId}
+                  lectureTitle={detail.lecture.title}
+                  slides={detail.slides}
+                  lectureReady={lectureReady}
+                  isPreparing={isPreparing}
+                  isDemoMode={isDemoLecture}
+                  detailedBundle={detailedSummary}
+                  fastBundle={fastSummary}
+                  detailedPhase={detailedSummaryPhase}
+                  fastPhase={fastSummaryPhase}
+                  detailedError={detailedSummaryError}
+                  fastError={fastSummaryError}
+                  onGenerateMode={(mode, force) =>
+                    void runSummaryGeneration(mode, force)
                   }
-                  description={`Your ${detail.slides.length} slides are ready and saved. This study mode is up next.`}
+                  onRequestRebuild={(mode) =>
+                    setConfirmAction(
+                      mode === "DETAILED"
+                        ? "rebuild_summary_detailed"
+                        : "rebuild_summary_fast"
+                    )
+                  }
+                  onDownloadPdf={handleDownloadSummaryPdf}
+                  onSwitchToSlides={() => setActiveTab("slides")}
                 />
-              </section>
+              </div>
+            ) : null}
+
+            {/* Persistent Cheat Sheet Session — Colorful Website Sheet FIRST + Print-Ready PDF Download */}
+            {activeTab === "cheatsheet" ||
+            cheatSheetPhase === "generating" ? (
+              <div className={activeTab === "cheatsheet" ? "block" : "hidden"}>
+                <CheatSheetStudio
+                  lectureId={lectureId}
+                  lectureTitle={detail.lecture.title}
+                  lectureReady={lectureReady}
+                  isPreparing={isPreparing}
+                  isDemoMode={isDemoLecture}
+                  phase={cheatSheetPhase}
+                  cheatSheet={cheatSheetData}
+                  meta={cheatSheetMeta}
+                  error={cheatSheetError}
+                  regenerating={cheatSheetRegenerating}
+                  onRequestBuild={() => setConfirmAction("generate_cheatsheet")}
+                  onRequestRebuild={() =>
+                    setConfirmAction("rebuild_cheatsheet")
+                  }
+                  onDownloadPdf={handleDownloadCheatSheetPdf}
+                  onSwitchToSlides={() => setActiveTab("slides")}
+                />
+              </div>
+            ) : null}
+
+            {/* Split-Screen Slide Chatbot Study Desk */}
+            {activeTab === "chat" ? (
+              <SlideChatbotStudio
+                lectureId={lectureId}
+                lectureTitle={detail.lecture.title}
+                slides={detail.slides}
+                pdfUrl={detail.pdfUrl}
+                lectureReady={lectureReady}
+                isPreparing={isPreparing}
+                isDemoMode={isDemoLecture}
+                messages={chatMessages}
+                loadingHistory={chatLoadingHistory}
+                sending={chatSending}
+                suggestedFollowUps={chatFollowUps}
+                error={chatError}
+                onSendMessage={handleSendSlideChat}
+                onClearChat={handleClearSlideChat}
+                onSwitchToSlides={() => setActiveTab("slides")}
+              />
             ) : null}
 
             {activeTab === "slides" ? (
@@ -1034,6 +1607,67 @@ export default function LectureWorkspacePage() {
         description="3almny will sketch a fresh 3-column teaching plan and practice prompts from your slides, replacing the cached whiteboard roadmap."
         reassurance="Your slides stay safely saved, and you can browse other tabs while 3almny rebuilds."
         confirmLabel="Rebuild Whiteboard"
+        cancelLabel="Keep Current"
+        confirmTone="butter"
+        mood="thinking"
+        onConfirm={handleConfirmModalAccept}
+        onCancel={() => setConfirmAction(null)}
+      />
+
+      <AlmyConfirmModal
+        open={confirmAction === "rebuild_summary_detailed"}
+        badge="DETAILED SUMMARY"
+        title="Rebuild Detailed Summary?"
+        description="3almny will re-write a fresh slide-by-slide Detailed Summary with diagram walkthroughs, formulas, and exam tips, replacing the saved version."
+        reassurance="Your original lecture slides stay untouched and you can switch tabs while 3almny writes."
+        confirmLabel="Rebuild Detailed Summary"
+        cancelLabel="Keep Current"
+        confirmTone="butter"
+        mood="thinking"
+        onConfirm={handleConfirmModalAccept}
+        onCancel={() => setConfirmAction(null)}
+      />
+
+      <AlmyConfirmModal
+        open={confirmAction === "rebuild_summary_fast"}
+        badge="FAST SUMMARY"
+        title="Rebuild Fast Summary?"
+        description="3almny will generate a fresh 3-minute pre-exam rapid scan with updated headlines, takeaways, and key equations."
+        reassurance="Your Detailed Summary and original slides remain saved."
+        confirmLabel="Rebuild Fast Summary"
+        cancelLabel="Keep Current"
+        confirmTone="butter"
+        mood="thinking"
+        onConfirm={handleConfirmModalAccept}
+        onCancel={() => setConfirmAction(null)}
+      />
+
+      <AlmyConfirmModal
+        open={confirmAction === "generate_cheatsheet"}
+        badge="COLORFUL CHEAT SHEET"
+        title="Build Your Colorful Exam Cheat Sheet?"
+        description="3almny will distill the highest-yield formulas, definitions, step-by-step procedures, comparisons, and exam traps onto a crisp 1–2 page sheet."
+        highlights={[
+          "Appears live on screen first with category filters & self-checklist",
+          "Color-coded Warm Paper Neo-Brutalist cards ready for 1-click PDF download",
+          "Skips intro & schedule slides automatically and saves permanently",
+        ]}
+        reassurance="You can browse Slides or Summary while 3almny distills your cheat sheet in the background!"
+        confirmLabel="Build Cheat Sheet"
+        cancelLabel="Cancel"
+        confirmTone="coral"
+        mood="studying"
+        onConfirm={handleConfirmModalAccept}
+        onCancel={() => setConfirmAction(null)}
+      />
+
+      <AlmyConfirmModal
+        open={confirmAction === "rebuild_cheatsheet"}
+        badge="FRESH CHEAT SHEET"
+        title="Rebuild This Colorful Cheat Sheet?"
+        description="3almny will distill a fresh set of high-yield formulas, definitions, and exam traps from your slides, replacing the saved sheet."
+        reassurance="You can keep studying while the new cheat sheet builds."
+        confirmLabel="Rebuild Cheat Sheet"
         cancelLabel="Keep Current"
         confirmTone="butter"
         mood="thinking"

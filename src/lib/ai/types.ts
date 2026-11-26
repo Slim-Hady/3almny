@@ -5,7 +5,11 @@ export type AiTaskName =
   | "checkpoint_grade"
   | "excalidraw_plan"
   | "excalidraw_qa"
-  | "excalidraw_grade";
+  | "excalidraw_grade"
+  | "summary_detailed"
+  | "summary_fast"
+  | "cheat_sheet"
+  | "slide_chat";
 
 export interface AiInlineImage {
   mimeType: "image/png" | "image/jpeg" | "image/webp";

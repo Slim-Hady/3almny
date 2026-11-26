@@ -25,6 +25,7 @@ model User {
   lectures             Lecture[]
   visualLessonProgress VisualLessonProgress[]
   excalidrawSessions   ExcalidrawSession[]
+  slideChatMessages    SlideChatMessage[]
 }
 
 enum UploadStatus {
@@ -67,6 +68,9 @@ model Lecture {
   visualLessonProgress   VisualLessonProgress[]
   excalidrawPlan         ExcalidrawPlan?
   excalidrawSessions     ExcalidrawSession[]
+  summaries              LectureSummary[]
+  cheatSheet             LectureCheatSheet?
+  slideChatMessages      SlideChatMessage[]
 
   @@index([userId, createdAt(sort: Desc)])
 }
@@ -195,5 +199,62 @@ model ExcalidrawSession {
   @@unique([lectureId, userId, mode])
   @@index([userId, lectureId])
 }
+
+enum SummaryMode {
+  DETAILED
+  FAST
+}
+
+model LectureSummary {
+  id            String      @id @default(cuid())
+  lectureId     String
+  lecture       Lecture     @relation(fields: [lectureId], references: [id], onDelete: Cascade)
+  mode          SummaryMode
+  schemaVersion String      @default("1.0")
+  promptVersion String
+  modelUsed     String
+  providerUsed  String
+  summaryJson   Json
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@unique([lectureId, mode])
+  @@index([lectureId])
+}
+
+model LectureCheatSheet {
+  id             String   @id @default(cuid())
+  lectureId      String   @unique
+  lecture        Lecture  @relation(fields: [lectureId], references: [id], onDelete: Cascade)
+  schemaVersion  String   @default("1.0")
+  promptVersion  String   @default("cheat_sheet_v2")
+  modelUsed      String
+  providerUsed   String
+  cardCount      Int      @default(0)
+  cheatSheetJson Json
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([lectureId])
+}
+
+model SlideChatMessage {
+  id                String   @id @default(cuid())
+  lectureId         String
+  lecture           Lecture  @relation(fields: [lectureId], references: [id], onDelete: Cascade)
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role              String
+  content           String
+  activeSlideNumber Int      @default(1)
+  highlightedText   String?
+  citedSlides       Json     @default("[]")
+  scope             String   @default("slide")
+  modelUsed         String?
+  createdAt         DateTime @default(now())
+
+  @@index([lectureId, userId, createdAt])
+}
+
 
 

@@ -63,6 +63,46 @@ export const TASK_ROUTES: Record<
       fallback: "gemini:gemma-4-31b-it",
     },
   },
+  summary_detailed: {
+    prod: {
+      primary: "go:deepseek-v4.1-flash",
+      fallback: "gemini:gemini-3.5-flash-lite",
+    },
+    dev: {
+      primary: "gemini:gemini-3.5-flash-lite",
+      fallback: "gemini:gemma-4-31b-it",
+    },
+  },
+  summary_fast: {
+    prod: {
+      primary: "go:deepseek-v4.1-flash",
+      fallback: "gemini:gemini-3.5-flash-lite",
+    },
+    dev: {
+      primary: "gemini:gemini-3.5-flash-lite",
+      fallback: "gemini:gemma-4-26b-a4b-it",
+    },
+  },
+  cheat_sheet: {
+    prod: {
+      primary: "go:deepseek-v4.1-flash",
+      fallback: "gemini:gemini-3.5-flash-lite",
+    },
+    dev: {
+      primary: "gemini:gemini-3.5-flash-lite",
+      fallback: "gemini:gemma-4-31b-it",
+    },
+  },
+  slide_chat: {
+    prod: {
+      primary: "go:gemini-4-argon",
+      fallback: "gemini:gemini-3.5-flash-lite",
+    },
+    dev: {
+      primary: "gemini:gemini-3.5-flash-lite",
+      fallback: "gemini:gemma-4-26b-a4b-it",
+    },
+  },
 } as const;
 
 export function isDevFreeModelsEnabled(): boolean {
@@ -118,7 +158,13 @@ export function resolveTaskRoute(task: AiTaskName): ResolvedTaskRoute {
   let orderedSpecs: ModelSpec[];
 
   if (mode === "dev") {
-    if (task === "visual_lesson") {
+    if (
+      task === "visual_lesson" ||
+      task === "excalidraw_plan" ||
+      task === "excalidraw_grade" ||
+      task === "summary_detailed" ||
+      task === "cheat_sheet"
+    ) {
       orderedSpecs = hasOpenCode
         ? [
             "gemini:gemini-3.5-flash-lite",
@@ -132,21 +178,7 @@ export function resolveTaskRoute(task: AiTaskName): ResolvedTaskRoute {
             "gemini:gemma-4-31b-it",
             "gemini:gemini-3.5-flash",
           ];
-    } else if (task === "excalidraw_plan") {
-      orderedSpecs = hasOpenCode
-        ? [
-            "gemini:gemini-3.5-flash-lite",
-            "gemini:gemma-4-31b-it",
-            "gemini:gemini-3.5-flash",
-            "go:gemini-4-argon",
-            "go:deepseek-v4.1-flash",
-          ]
-        : [
-            "gemini:gemini-3.5-flash-lite",
-            "gemini:gemma-4-31b-it",
-            "gemini:gemini-3.5-flash",
-          ];
-    } else if (task === "excalidraw_qa") {
+    } else if (task === "excalidraw_qa" || task === "slide_chat" || task === "summary_fast") {
       orderedSpecs = hasOpenCode
         ? [
             "gemini:gemini-3.5-flash-lite",
@@ -157,20 +189,6 @@ export function resolveTaskRoute(task: AiTaskName): ResolvedTaskRoute {
         : [
             "gemini:gemini-3.5-flash-lite",
             "gemini:gemma-4-26b-a4b-it",
-            "gemini:gemini-3.5-flash",
-          ];
-    } else if (task === "excalidraw_grade") {
-      orderedSpecs = hasOpenCode
-        ? [
-            "gemini:gemini-3.5-flash-lite",
-            "gemini:gemma-4-31b-it",
-            "gemini:gemini-3.5-flash",
-            "go:gemini-4-argon",
-            "go:deepseek-v4.1-flash",
-          ]
-        : [
-            "gemini:gemini-3.5-flash-lite",
-            "gemini:gemma-4-31b-it",
             "gemini:gemini-3.5-flash",
           ];
     } else {
@@ -189,7 +207,12 @@ export function resolveTaskRoute(task: AiTaskName): ResolvedTaskRoute {
           ];
     }
   } else {
-    if (task === "visual_lesson") {
+    if (
+      task === "visual_lesson" ||
+      task === "excalidraw_plan" ||
+      task === "excalidraw_grade" ||
+      task === "slide_chat"
+    ) {
       orderedSpecs = [
         "go:gemini-4-argon",
         "gemini:gemini-3.5-flash-lite",
@@ -197,28 +220,18 @@ export function resolveTaskRoute(task: AiTaskName): ResolvedTaskRoute {
         "gemini:gemini-3.5-flash",
         "go:deepseek-v4.1-flash",
       ];
-    } else if (task === "excalidraw_plan") {
+    } else if (
+      task === "excalidraw_qa" ||
+      task === "summary_detailed" ||
+      task === "summary_fast" ||
+      task === "cheat_sheet"
+    ) {
       orderedSpecs = [
-        "go:gemini-4-argon",
+        "go:deepseek-v4.1-flash",
         "gemini:gemini-3.5-flash-lite",
         "gemini:gemma-4-31b-it",
         "gemini:gemini-3.5-flash",
-        "go:deepseek-v4.1-flash",
-      ];
-    } else if (task === "excalidraw_qa") {
-      orderedSpecs = [
-        "go:deepseek-v4.1-flash",
-        "gemini:gemini-3.5-flash-lite",
-        "gemini:gemma-4-26b-a4b-it",
         "go:gemini-4-argon",
-      ];
-    } else if (task === "excalidraw_grade") {
-      orderedSpecs = [
-        "go:gemini-4-argon",
-        "gemini:gemini-3.5-flash-lite",
-        "gemini:gemma-4-31b-it",
-        "gemini:gemini-3.5-flash",
-        "go:deepseek-v4.1-flash",
       ];
     } else {
       orderedSpecs = [
