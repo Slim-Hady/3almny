@@ -1776,6 +1776,7 @@ export function compileExcalidrawPlan(
       visualPattern: topic.visualPattern,
       keyTakeaway: topic.keyTakeaway,
       quickPopCheck: topic.quickPopCheck ?? null,
+      writtenCheck: topic.writtenCheck ?? null,
       guidedCheckPrompt: topic.guidedCheckPrompt,
       teachBackPrompt: topic.teachBackPrompt,
       keyCriteria: topic.keyCriteria,

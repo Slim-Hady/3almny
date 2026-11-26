@@ -3,18 +3,26 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
+  Compass,
+  CornerDownLeft,
   MessageCircleQuestion,
   Minimize2,
   RotateCcw,
   Sparkles,
   Star,
+  Volume2,
 } from "lucide-react";
 import {
   AlmyPixelSprite,
   type MascotMood,
 } from "@/components/mascot/AlmyMascot";
+import type { StageAnchorPoint } from "@/components/excalidraw/ExcalidrawCanvas";
 import type { AlmyStageMood } from "@/lib/excalidraw/types";
-import type { SpeechPlaybackRate } from "@/lib/excalidraw/speech";
+import {
+  TUTOR_VOICES,
+  type SpeechPlaybackRate,
+  type TutorVoiceId,
+} from "@/lib/excalidraw/speech";
 
 export interface AlmyLiveTutorOverlayProps {
   mood: AlmyStageMood;
@@ -23,17 +31,22 @@ export interface AlmyLiveTutorOverlayProps {
   speakBeatCount: number;
   sparkleTrigger: number;
   rate: SpeechPlaybackRate;
+  voiceId: TutorVoiceId;
+  stageAnchor: StageAnchorPoint | null;
+  roamOnBoard: boolean;
   onRateChange: (rate: SpeechPlaybackRate) => void;
+  onVoiceChange: (voiceId: TutorVoiceId) => void;
+  onToggleRoam: () => void;
   onOpenAsk: () => void;
   onReplayStep: () => void;
 }
 
 const SPARKLE_PARTICLES = [
-  { id: 0, dx: -22, dy: -26, color: "#E86F51", size: 6 },
-  { id: 1, dx: 18, dy: -32, color: "#F4D37B", size: 7 },
-  { id: 2, dx: 28, dy: -16, color: "#B8E0A8", size: 5 },
-  { id: 3, dx: -14, dy: -34, color: "#DDD6FE", size: 5 },
-  { id: 4, dx: 6, dy: -28, color: "#E09A52", size: 6 },
+  { id: 0, dx: -24, dy: -28, color: "#E86F51", size: 6 },
+  { id: 1, dx: 20, dy: -34, color: "#F4D37B", size: 7 },
+  { id: 2, dx: 30, dy: -16, color: "#B8E0A8", size: 5 },
+  { id: 3, dx: -16, dy: -36, color: "#DDD6FE", size: 5 },
+  { id: 4, dx: 8, dy: -30, color: "#E09A52", size: 6 },
 ] as const;
 
 function mapStageMoodToSpriteMood(mood: AlmyStageMood): MascotMood {
@@ -78,21 +91,21 @@ function getMoodBadge(
       };
     case "pop_quiz":
       return {
-        label: "POP CHECK!",
+        label: "GUIDED CHECK!",
         bg: "#DDD6FE",
         text: "#18181B",
         ring: "#6D28D9",
       };
     case "listening":
       return {
-        label: "LISTENING",
-        bg: "#B8E0A8",
-        text: "#18181B",
-        ring: "#18181B",
+        label: "MIC LIVE",
+        bg: "#22C55E",
+        text: "#FFFDF8",
+        ring: "#16A34A",
       };
     case "thinking":
       return {
-        label: "CHECKING SKETCH",
+        label: "THINKING...",
         bg: "#F4D37B",
         text: "#18181B",
         ring: "#E86F51",
@@ -129,7 +142,12 @@ export function AlmyLiveTutorOverlay({
   speakBeatCount,
   sparkleTrigger,
   rate,
+  voiceId,
+  stageAnchor,
+  roamOnBoard,
   onRateChange,
+  onVoiceChange,
+  onToggleRoam,
   onOpenAsk,
   onReplayStep,
 }: AlmyLiveTutorOverlayProps) {
@@ -149,6 +167,7 @@ export function AlmyLiveTutorOverlay({
   const spriteMood = mapStageMoodToSpriteMood(mood);
   const badge = getMoodBadge(mood, topicNumber);
   const beatOdd = speakBeatCount % 2 === 1;
+  const isRoaming = roamOnBoard && Boolean(stageAnchor);
 
   if (minimized) {
     return (
@@ -160,7 +179,7 @@ export function AlmyLiveTutorOverlay({
           whileHover={prefersReduced ? undefined : { scale: 1.06, y: -2 }}
           whileTap={prefersReduced ? undefined : { scale: 0.94 }}
           aria-label="Expand 3almny live presenter"
-          title="Bring 3almny back to the chalk ledge"
+          title="Bring 3almny back onto the whiteboard"
           className="btn-tactile relative flex h-11 w-11 items-center justify-center rounded-xl bg-[#F4D37B]"
         >
           <AlmyPixelSprite size={30} mood={spriteMood} portraitOnly />
@@ -174,11 +193,8 @@ export function AlmyLiveTutorOverlay({
     );
   }
 
-  return (
-    <div
-      data-testid="almy-live-presenter"
-      className="pointer-events-auto absolute bottom-3 left-3 z-20 flex flex-col items-start gap-2"
-    >
+  const cardBody = (
+    <>
       {/* Cheeky Quick-Action Comic Menu on Boop */}
       <AnimatePresence>
         {menuOpen ? (
@@ -198,12 +214,12 @@ export function AlmyLiveTutorOverlay({
                 : { opacity: 0, y: 6, scale: 0.94 }
             }
             transition={{ type: "spring", stiffness: 420, damping: 26 }}
-            className="relative w-56 rounded-[3px] border-2 border-[#18181B] bg-[#FFFDF8] p-2.5 shadow-[4px_4px_0px_#18181B]"
+            className="relative mb-2 w-60 rounded-[3px] border-2 border-[#18181B] bg-[#FFFDF8] p-2.5 shadow-[4px_4px_0px_#18181B]"
           >
             <div className="mb-2 flex items-center justify-between border-b border-[#E8E0D0] pb-1.5">
               <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold tracking-wider text-[#E86F51]">
                 <Sparkles className="h-3 w-3" />
-                BOOP MENU
+                3ALMNY CONTROLS
               </span>
               <button
                 type="button"
@@ -242,6 +258,30 @@ export function AlmyLiveTutorOverlay({
                 <span>Replay Step</span>
               </button>
 
+              {/* Neural Tutor Voice Picker */}
+              <div className="rounded-md border-[1.5px] border-[#18181B] bg-[#FAF6EE] p-1.5">
+                <div className="mb-1 flex items-center gap-1 font-mono text-[9.5px] font-bold text-[#57534E]">
+                  <Volume2 className="h-3 w-3 text-[#E86F51]" />
+                  <span>TUTOR VOICE (NEURAL)</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  {TUTOR_VOICES.map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => onVoiceChange(v.id)}
+                      className={`cursor-pointer rounded px-1.5 py-1 text-left font-mono text-[10px] font-bold transition-colors ${
+                        voiceId === v.id
+                          ? "border border-[#18181B] bg-[#B8E0A8] text-[#18181B]"
+                          : "border border-transparent bg-[#FFFDF8] text-[#57534E] hover:border-[#D8CFC0] hover:text-[#18181B]"
+                      }`}
+                    >
+                      {v.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Speed toggle row */}
               <div className="flex items-center justify-between gap-1 rounded-md border-[1.5px] border-[#18181B] bg-[#FAF6EE] p-1">
                 <span className="pl-1 font-mono text-[10px] font-bold text-[#57534E]">
@@ -265,6 +305,30 @@ export function AlmyLiveTutorOverlay({
                 </div>
               </div>
 
+              {/* Roam on Board vs Park in Corner */}
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="almy-toggle-roam"
+                onClick={() => {
+                  onToggleRoam();
+                  setMenuOpen(false);
+                }}
+                className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-[#18181B] bg-[#FFFDF8] px-2 py-1 font-mono text-[10px] font-bold text-[#18181B] hover:bg-[#F4D37B]/40"
+              >
+                {roamOnBoard ? (
+                  <>
+                    <CornerDownLeft className="h-3 w-3" />
+                    <span>Park in Corner</span>
+                  </>
+                ) : (
+                  <>
+                    <Compass className="h-3 w-3" />
+                    <span>Roam on Whiteboard</span>
+                  </>
+                )}
+              </button>
+
               <button
                 type="button"
                 role="menuitem"
@@ -275,20 +339,14 @@ export function AlmyLiveTutorOverlay({
                 className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-[#D8CFC0] bg-[#FFFDF8] px-2 py-1 font-mono text-[10px] font-bold text-[#57534E] hover:border-[#18181B] hover:text-[#18181B]"
               >
                 <Minimize2 className="h-3 w-3" />
-                <span>Minimize to Corner</span>
+                <span>Minimize</span>
               </button>
             </div>
-
-            {/* Comic tail pointing down to 3almny */}
-            <div
-              aria-hidden="true"
-              className="absolute -bottom-[8px] left-7 h-3 w-3 rotate-45 border-r-2 border-b-2 border-[#18181B] bg-[#FFFDF8]"
-            />
           </motion.div>
         ) : null}
       </AnimatePresence>
 
-      {/* Floating Special Signs above Chalk Ledge (EXAM GOLD ★ or POP !) */}
+      {/* Floating Special Signs above 3almny (EXAM GOLD ★ or POP !) */}
       <div className="relative flex items-end gap-2">
         <AnimatePresence>
           {mood === "formula_gold" ? (
@@ -325,8 +383,40 @@ export function AlmyLiveTutorOverlay({
           ) : null}
         </AnimatePresence>
 
-        {/* Retro Chalk-Ledge Neo-Brutalist Dock */}
-        <div className="relative overflow-visible rounded-xl border-2 border-[#18181B] bg-[#FFFDF8] shadow-[4px_4px_0px_#18181B]">
+        {/* On-Board Pointer Arrow pointing directly at the active whiteboard box! */}
+        {isRoaming && stageAnchor ? (
+          <motion.span
+            aria-hidden="true"
+            animate={
+              prefersReduced
+                ? undefined
+                : {
+                    x:
+                      stageAnchor.side === "right"
+                        ? [0, -5, 0]
+                        : [0, 5, 0],
+                  }
+            }
+            transition={{
+              repeat: Infinity,
+              duration: 1.15,
+              ease: "easeInOut",
+              type: "tween",
+            }}
+            className={`pointer-events-none absolute top-1/2 z-30 -translate-y-1/2 flex h-6 w-6 items-center justify-center rounded-full border-2 border-[#18181B] bg-[#E86F51] font-mono text-xs font-extrabold text-[#FFFDF8] shadow-[2px_2px_0px_#18181B] ${
+              stageAnchor.side === "right" ? "-left-3.5" : "-right-3.5"
+            }`}
+          >
+            {stageAnchor.side === "right" ? "←" : "→"}
+          </motion.span>
+        ) : null}
+
+        {/* Retro Chalk-Ledge Neo-Brutalist On-Board Tutor Badge */}
+        <div
+          className={`relative overflow-visible rounded-xl border-2 border-[#18181B] bg-[#FFFDF8]/95 backdrop-blur-[2px] shadow-[4px_4px_0px_#18181B] ${
+            mood === "listening" ? "ring-2 ring-[#22C55E] ring-offset-1" : ""
+          }`}
+        >
           {/* Chalk-dust pixel burst particles */}
           <AnimatePresence>
             {showSparkles ? (
@@ -353,7 +443,7 @@ export function AlmyLiveTutorOverlay({
             ) : null}
           </AnimatePresence>
 
-          <div className="flex items-center gap-2.5 px-2.5 pt-2 pb-1.5">
+          <div className="flex items-center gap-2 px-2.5 pt-2 pb-1.5">
             {/* Boopable 3almny Presenter Avatar with Speech-Beat Bob */}
             <motion.button
               type="button"
@@ -361,7 +451,7 @@ export function AlmyLiveTutorOverlay({
               onClick={() => setMenuOpen((prev) => !prev)}
               aria-label="Boop 3almny for quick controls"
               aria-expanded={menuOpen}
-              title="Click 3almny for quick controls!"
+              title="Tap 3almny for voice & controls!"
               animate={
                 prefersReduced
                   ? undefined
@@ -386,11 +476,11 @@ export function AlmyLiveTutorOverlay({
             >
               <AlmyPixelSprite size={40} mood={spriteMood} />
 
-              {/* Animated pixel mic equalizer when listening */}
+              {/* Vivid green animated pixel mic equalizer when listening */}
               {mood === "listening" ? (
                 <span
                   aria-hidden="true"
-                  className="absolute -right-1.5 -bottom-1 flex items-end gap-[2px] rounded-[3px] border border-[#18181B] bg-[#B8E0A8] px-1 py-0.5"
+                  className="absolute -right-1.5 -bottom-1 flex items-end gap-[2px] rounded-[3px] border border-[#18181B] bg-[#22C55E] px-1 py-0.5"
                 >
                   {[0, 1, 2].map((bar) => (
                     <motion.span
@@ -404,8 +494,9 @@ export function AlmyLiveTutorOverlay({
                         repeat: Infinity,
                         duration: 0.55,
                         delay: bar * 0.14,
+                        type: "tween",
                       }}
-                      className="block h-2.5 w-[2.5px] origin-bottom bg-[#18181B]"
+                      className="block h-2.5 w-[2.5px] origin-bottom bg-[#FFFDF8]"
                     />
                   ))}
                 </span>
@@ -413,11 +504,11 @@ export function AlmyLiveTutorOverlay({
             </motion.button>
 
             {/* Live Status Pill + Helper Hint */}
-            <div className="min-w-0 pr-1">
-              <div className="flex items-center gap-1.5">
+            <div className="min-w-0 pr-0.5">
+              <div className="flex items-center gap-1">
                 <span
                   data-testid="almy-mood-pill"
-                  className="inline-flex items-center gap-1 rounded-[4px] border-[1.5px] border-[#18181B] px-2 py-0.5 font-mono text-[10px] font-bold tracking-wide"
+                  className="inline-flex items-center gap-1 rounded-[4px] border-[1.5px] border-[#18181B] px-1.5 py-0.5 font-mono text-[9.5px] font-bold tracking-wide whitespace-nowrap"
                   style={{
                     backgroundColor: badge.bg,
                     color: badge.text,
@@ -435,12 +526,14 @@ export function AlmyLiveTutorOverlay({
                   <Minimize2 className="h-3 w-3" />
                 </button>
               </div>
-              <p className="mt-1 font-mono text-[10px] text-[#57534E]">
+              <p className="mt-1 font-mono text-[9.5px] text-[#57534E]">
                 {mood === "thinking"
-                  ? "Reading your sketch..."
+                  ? "Checking answer..."
                   : mood === "listening"
-                    ? "Hearing your voice..."
-                    : "Tap 3almny for controls"}
+                    ? "Mic live — speak!"
+                    : isRoaming
+                      ? "Tap me · On board"
+                      : "Tap 3almny"}
               </p>
             </div>
           </div>
@@ -448,7 +541,7 @@ export function AlmyLiveTutorOverlay({
           {/* Warm Ochre Wooden Chalk-Ledge Trim with Pixel Chalk Sticks */}
           <div
             aria-hidden="true"
-            className="flex items-center justify-between border-t-2 border-[#18181B] bg-[#E09A52] px-3 py-1 rounded-b-[10px]"
+            className="flex items-center justify-between rounded-b-[10px] border-t-2 border-[#18181B] bg-[#E09A52] px-3 py-1"
           >
             <div className="flex items-center gap-1.5">
               <span className="h-1.5 w-5 rounded-[1px] border border-[#18181B] bg-[#FFFDF8]" />
@@ -459,6 +552,40 @@ export function AlmyLiveTutorOverlay({
           </div>
         </div>
       </div>
+    </>
+  );
+
+  // Physically roam on the whiteboard right beside the active node!
+  if (isRoaming && stageAnchor) {
+    return (
+      <motion.div
+        data-testid="almy-live-presenter"
+        data-roaming="true"
+        initial={false}
+        animate={{
+          left: stageAnchor.x,
+          top: stageAnchor.y,
+        }}
+        transition={
+          prefersReduced
+            ? { duration: 0 }
+            : { type: "spring", stiffness: 180, damping: 22 }
+        }
+        className="pointer-events-auto absolute z-20 flex flex-col items-start"
+      >
+        {cardBody}
+      </motion.div>
+    );
+  }
+
+  // Fallback parked bottom-left corner (for blank Teach It Back board or Bird's-Eye Overview)
+  return (
+    <div
+      data-testid="almy-live-presenter"
+      data-roaming="false"
+      className="pointer-events-auto absolute bottom-3 left-3 z-20 flex flex-col items-start"
+    >
+      {cardBody}
     </div>
   );
 }

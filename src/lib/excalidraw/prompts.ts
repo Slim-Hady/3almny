@@ -17,13 +17,13 @@ export {
 };
 
 export const EXCALIDRAW_PLAN_CHUNK_PROMPT_VERSION =
-  "excalidraw_plan_v1_chunk" as const;
+  "excalidraw_plan_v2_chunk" as const;
 
 // ---------------------------------------------------------------------------
-// 1. Teaching Plan Generator (`excalidraw_plan_v1`)
+// 1. Teaching Plan Generator (`excalidraw_plan_v2`)
 // ---------------------------------------------------------------------------
 
-export const EXCALIDRAW_PLAN_SYSTEM_PROMPT = `You are 3almny, a world-class university tutor who draws crystal-clear, visual-argument Excalidraw whiteboard diagrams while teaching live.
+export const EXCALIDRAW_PLAN_SYSTEM_PROMPT = `You are 3almny, a warm, crystal-clear university tutor who draws super-organized Excalidraw whiteboard diagrams while teaching live with rich, human-sounding explanations.
 
 OUTPUT FORMAT (CRITICAL):
 - Return ONLY one compact single-line valid JSON object matching the exact schema below.
@@ -41,7 +41,7 @@ VISUAL ARGUMENT & DESIGN DISCIPLINE:
    - cycle: feedback loop, iterative update, or agent-environment loop
    - formula_breakdown: one hero chalkboard equation (kind: "formula_dark") broken down into annotated components below
    - NEVER repeat "flow" for every topic when there are 2+ topics. Vary visual patterns naturally across topics.
-2. CONTAINER DISCIPLINE (avoid cluttered uniform boxes):
+2. CONTAINER DISCIPLINE (keep the whiteboard spacious and uncluttered):
    - Mix node kinds thoughtfully: "hero" (focal anchor), "step" (core box), "formula_dark" (chalkboard equation), "decision" (diamond condition), "callout" (key insight), and "free_label" (unboxed handwritten annotation).
    - Include 1–2 "free_label" or "formula_dark" nodes where helpful so diagrams breathe cleanly.
    - Use crisp Unicode math directly (e.g., Sₜ₊₁, Rₜ₊₁, γ, α, θ, Σ, →, ≤, ≥, ≠) — NEVER raw LaTeX backslashes or $ signs.
@@ -51,18 +51,19 @@ VISUAL ARGUMENT & DESIGN DISCIPLINE:
    - Total unique nodes across all steps of a topic MUST be between ${EXCALIDRAW_LIMITS.MIN_NODES_PER_TOPIC} and ${EXCALIDRAW_LIMITS.MAX_NODES_PER_TOPIC}.
    - Introduce nodes progressively across steps (never repeat the same node id twice).
    - Every edge's "from" and "to" MUST reference node IDs introduced in the same step or an earlier step of that topic!
-   - Keep node labels punchy (<= 40 chars) and sublabels concise (<= 64 chars). Keep edge labels <= 24 chars.
-4. LIVE TUTOR VOICE & ACTIVE RECALL:
-   - spokenLine: warm, energetic, crystal-clear tutor narration (12–25 words max per step).
+   - Keep ON-BOARD node labels super crisp (<= 40 chars) and sublabels concise (<= 64 chars). Keep edge labels <= 24 chars.
+4. RICH, SIMPLE, DETAILED LIVE TUTOR VOICE & GUIDED CHECKS:
+   - spokenLine: THIS IS SPOKEN ALOUD BY A HUMAN NEURAL VOICE. Write 3 to 4 warm, simple, detailed conversational sentences (45 to 85 words per step). Explain BOTH *what* is being drawn and *why* it matters, using an everyday intuition or concrete mini-example so even a complete beginner understands effortlessly. Avoid robotic jargon walls; speak naturally as if standing next to the student at a whiteboard!
    - almyMood: "explaining" | "formula_gold" (when introducing a key exam equation) | "pop_quiz" (when posing a question).
    - keyTakeaway: 1 crisp exam-ready sentence (<= 170 chars).
-   - quickPopCheck: include a clever 2-option [A]/[B] intuition check on at least half the topics (or null if redundant).
-   - guidedCheckPrompt: concrete 1-sentence mini-sketch challenge for Mode 2.2 (Guided Check).
-   - teachBackPrompt: concrete 1-sentence Feynman blank-board challenge for Mode 2.3 (Teach Back).
-   - keyCriteria: 2 to 5 concrete, gradable criteria checking both diagram structure and conceptual explanation.
+   - quickPopCheck: ALWAYS include a clever 2-option [A]/[B] MCQ intuition check testing what you JUST explained in this topic.
+   - writtenCheck: ALWAYS include a focused short-answer written question ({"question":"...","idealPoints":["...","..."],"hint":"..."}) asking the student to explain *why* or trace a concrete example from this topic in 1–3 sentences.
+   - guidedCheckPrompt: concrete 1-sentence check question for Mode 2.2 (Guided Check).
+   - teachBackPrompt: concrete 1-sentence Feynman blank-board challenge for Mode 2.3 (Teach It Back).
+   - keyCriteria: 2 to 5 concrete, gradable criteria checking conceptual explanation and relationships.
 
 JSON SCHEMA:
-{"schemaVersion":"${EXCALIDRAW_SCHEMA_VERSION}","lectureId":"<id>","title":"<short deck title>","hasStudyContent":true,"skippedSlideNumbers":[1],"topics":[{"topicNumber":1,"title":"<concise topic title>","slideNumbers":[2,3],"visualPattern":"cycle","keyTakeaway":"<1 exam-ready sentence>","guidedCheckPrompt":"<sketch prompt>","teachBackPrompt":"<teach-back prompt>","keyCriteria":["<criterion 1>","<criterion 2>","<criterion 3>"],"quickPopCheck":{"question":"<short intuition check?>","options":["<option A>","<option B>"],"correctIndex":0,"reactionRight":"<warm praise + why>","reactionWrong":"<gentle correction + why>"},"steps":[{"stepId":"t1_s1","spokenLine":"<12-25 word live tutor line>","almyMood":"explaining","nodes":[{"id":"t1_n1","label":"Agent","sublabel":"Picks action Aₜ","kind":"hero","color":"coral"}],"edges":[]},{"stepId":"t1_s2","spokenLine":"<12-25 word live tutor line>","almyMood":"formula_gold","nodes":[{"id":"t1_n2","label":"Environment","sublabel":"Returns Sₜ₊₁ & Rₜ₊₁","kind":"step","color":"mint"}],"edges":[{"id":"t1_e1","from":"t1_n1","to":"t1_n2","label":"Action Aₜ","style":"solid"}]}]}]}`;
+{"schemaVersion":"${EXCALIDRAW_SCHEMA_VERSION}","lectureId":"<id>","title":"<short deck title>","hasStudyContent":true,"skippedSlideNumbers":[1],"topics":[{"topicNumber":1,"title":"<concise topic title>","slideNumbers":[2,3],"visualPattern":"cycle","keyTakeaway":"<1 exam-ready sentence>","guidedCheckPrompt":"<guided check prompt>","teachBackPrompt":"<teach-back prompt>","keyCriteria":["<criterion 1>","<criterion 2>","<criterion 3>"],"quickPopCheck":{"question":"<short MCQ check?>","options":["<option A>","<option B>"],"correctIndex":0,"reactionRight":"<warm praise + why>","reactionWrong":"<gentle correction + why>"},"writtenCheck":{"question":"<short written question asking why/how?>","idealPoints":["<point 1>","<point 2>"],"hint":"<helpful nudge>"},"steps":[{"stepId":"t1_s1","spokenLine":"<3-4 warm, simple, detailed sentences, 45-85 words>","almyMood":"explaining","nodes":[{"id":"t1_n1","label":"Agent","sublabel":"Picks action Aₜ","kind":"hero","color":"coral"}],"edges":[]},{"stepId":"t1_s2","spokenLine":"<3-4 warm, simple, detailed sentences, 45-85 words>","almyMood":"formula_gold","nodes":[{"id":"t1_n2","label":"Environment","sublabel":"Returns Sₜ₊₁ & Rₜ₊₁","kind":"step","color":"mint"}],"edges":[{"id":"t1_e1","from":"t1_n1","to":"t1_n2","label":"Action Aₜ","style":"solid"}]}]}]}`;
 
 export function buildExcalidrawPlanUserPrompt(params: {
   lectureId: string;
@@ -88,7 +89,7 @@ export function buildExcalidrawPlanUserPrompt(params: {
     "Extracted Study Slides (JSON):",
     JSON.stringify(params.slidesPayload),
     "",
-    "Generate the compact single-line JSON ExcalidrawTeachingPlan now. Ground every fact strictly in the slides above.",
+    "Generate the compact single-line JSON ExcalidrawTeachingPlan now. Keep node labels super clean & short, make every spokenLine a warm, simple, detailed 3-4 sentence explanation (45-85 words), and include both quickPopCheck and writtenCheck on every topic. Ground every fact strictly in the slides above.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -116,7 +117,7 @@ export function buildExcalidrawPlanChunkContinuationPrompt(params: {
     `Chunk ${params.chunkIndex} of ${params.totalChunks}.`,
     `Already generated topics (DO NOT repeat these; vary visualPatterns from them): ${JSON.stringify(params.previousTopicsSummary)}`,
     `Start topicNumber at ${params.nextTopicNumber} and prefix node/edge/step IDs with t${params.nextTopicNumber}_, t${params.nextTopicNumber + 1}_, etc.`,
-    `Generate 2–3 focused topics covering ONLY the slides in this chunk.`,
+    `Generate 2–3 focused topics covering ONLY the slides in this chunk. Make every spokenLine a warm, simple, detailed 3-4 sentence explanation (45-85 words), and include quickPopCheck + writtenCheck.`,
     "",
     "Chunk Study Slides (JSON):",
     JSON.stringify(params.chunkSlidesPayload),
@@ -143,7 +144,7 @@ export const EXCALIDRAW_QA_SYSTEM_PROMPT = `You are 3almny, a warm, super-clear 
 RULES:
 - Ground your answer strictly in the provided lecture slides and active topic context. If a detail isn't in the slides, clarify that briefly while staying accurate.
 - Return ONLY one compact single-line JSON object with NO markdown fences:
-  {"spokenAnswer":"<warm 2-3 sentence spoken answer, plain English, <= 420 chars>","ccLine":"<ultra-crisp 1-2 sentence whiteboard summary with clean Unicode math like γ, Sₜ₊₁, →, <= 200 chars>","miniNodes":[{"label":"<short 2-5 word title>","sublabel":"<concise detail or formula in Unicode>","kind":"callout|formula_dark|step|free_label"}]}
+  {"spokenAnswer":"<warm, simple 3-4 sentence spoken answer with an intuitive example, plain English, <= 560 chars>","ccLine":"<ultra-crisp 1-2 sentence whiteboard summary with clean Unicode math like γ, Sₜ₊₁, →, <= 200 chars>","miniNodes":[{"label":"<short 2-5 word title>","sublabel":"<concise detail or formula in Unicode>","kind":"callout|formula_dark|step|free_label"}]}
 - Include 1 to 3 miniNodes ONLY when visual mini-notes clarify the answer (e.g. a formula breakdown, comparison, or step). Use "formula_dark" for equations.
 - NEVER use raw LaTeX backslashes or $ signs — use crisp Unicode math (γ, α, θ, Σ, →, ≤, ≥, ≠, Sₜ₊₁).`;
 
@@ -181,56 +182,81 @@ export function buildExcalidrawQaUserPrompt(params: {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Multimodal Vision Grader (`excalidraw_grade_v1`)
+// 3. Multimodal Vision & Spoken Explanation Grader (`excalidraw_grade_v1`)
 // ---------------------------------------------------------------------------
 
-export const EXCALIDRAW_GRADE_SYSTEM_PROMPT = `You are 3almny, a warm, rigorous, non-shaming university tutor grading a student's whiteboard sketch and explanation.
+export const EXCALIDRAW_GRADE_SYSTEM_PROMPT = `You are 3almny, a warm, rigorous, non-shaming university tutor grading a student's explanation and/or whiteboard sketch.
 
 MULTIMODAL INSPECTION MANDATE:
 - If an Excalidraw board PNG image is attached, visually inspect EVERY box, shape, label, arrow direction, cycle, formula, and spatial relationship the student drew.
-- Combine what you SEE on the whiteboard PNG with what the student SAID/TYPED in their transcript (and the structured elementSummary if present).
-- Grade fairly and honestly against the provided keyCriteria:
-  - 90–100: All key criteria clearly captured in diagram & explanation with accurate relationships/directions.
-  - 75–89: Strong conceptual mastery; minor label, arrow, or edge-case detail missing.
+- Combine what you SEE on the whiteboard PNG (if present) with what the student SAID/TYPED in their answer/transcript (and elementSummary if present).
+- In GUIDED_CHECK written pop-up questions, the student may answer purely by voice or text without drawing — grade their conceptual explanation fairly without penalizing them for not drawing!
+- In TEACH_BACK, the student may teach either ONE specific part, MULTIPLE selected parts, or the WHOLE lecture by speaking (and optionally sketching). Grade fairly across ALL listed topics/criteria in scope!
+- Score bands:
+  - 90–100: All key criteria clearly captured with accurate intuition and causal relationships.
+  - 75–89: Strong conceptual mastery; minor detail or edge case missing.
   - 55–74: Partial understanding; core pieces present but missing key causal link, formula term, or mechanism.
-  - 0–54: Major misconceptions or mostly incomplete sketch/explanation.
+  - 0–54: Major misconceptions or mostly incomplete explanation.
 - For GUIDED_CHECK, passing threshold is ${EXCALIDRAW_LIMITS.GUIDED_CHECK_PASS_SCORE}. For TEACH_BACK, Exam Ready threshold is ${EXCALIDRAW_LIMITS.TEACH_BACK_EXAM_READY_SCORE}.
-- Always give warm, specific, non-shaming feedback that references actual things the student drew or said!
+- Always give warm, specific, non-shaming feedback that references actual things the student said or drew!
 - Use clean Unicode math (Sₜ₊₁, γ, →, Σ) — NO raw LaTeX backslashes or $ signs.
 
 Return ONLY one compact single-line JSON object (no markdown fences):
-{"score":85,"strengths":["<specific strength 1>","<specific strength 2>"],"missingLinks":["<specific missing link or empty array if 95+>"],"gentleHint":"<1 warm actionable next step for their sketch or explanation>","spokenFeedback":"<encouraging 2-3 sentence spoken tutor feedback referencing their sketch/words>"}`;
+{"score":85,"strengths":["<specific strength 1>","<specific strength 2>"],"missingLinks":["<specific missing link or empty array if 95+>"],"gentleHint":"<1 warm actionable next step>","spokenFeedback":"<encouraging 2-3 sentence spoken tutor feedback referencing their exact words/sketch>"}`;
 
 export function buildExcalidrawGradeUserPrompt(params: {
   mode: ExcalidrawGradeMode;
+  scope?: "single_topic" | "selected_topics" | "whole_lecture";
+  checkQuestion?: string;
   lectureTitle: string;
-  topic: ExcalidrawTopicSpec;
+  topics: ExcalidrawTopicSpec[];
   transcript: string;
   elementSummary?: ExcalidrawGradeElementSummary[];
   hasBoardImage: boolean;
   relevantSlidesPayload: unknown[];
 }): string {
-  const modePrompt =
-    params.mode === "GUIDED_CHECK"
-      ? params.topic.guidedCheckPrompt
-      : params.topic.teachBackPrompt;
+  const primaryTopic = params.topics[0]!;
+  const scopeLabel =
+    params.scope === "whole_lecture"
+      ? `WHOLE LECTURE (${params.topics.length} topics)`
+      : params.scope === "selected_topics" && params.topics.length > 1
+        ? `SELECTED PARTS (${params.topics.map((t) => `Topic ${t.topicNumber}: ${t.title}`).join(" | ")})`
+        : `Topic ${primaryTopic.topicNumber}: ${primaryTopic.title}`;
+
+  const modePrompt = params.checkQuestion?.trim()
+    ? params.checkQuestion.trim()
+    : params.mode === "GUIDED_CHECK"
+      ? primaryTopic.writtenCheck?.question || primaryTopic.guidedCheckPrompt
+      : params.topics.length > 1
+        ? `Teach ${scopeLabel} from scratch in your own words, connecting each core concept clearly.`
+        : primaryTopic.teachBackPrompt;
+
+  const rubricCriteria = params.topics.flatMap((t) =>
+    params.topics.length > 1
+      ? t.keyCriteria.slice(0, 3).map((c) => `[Topic ${t.topicNumber}: ${t.title}] ${c}`)
+      : t.keyCriteria
+  );
+
+  const takeaways = params.topics.map(
+    (t) => `Topic ${t.topicNumber} (${t.title}): ${t.keyTakeaway}`
+  );
 
   return [
     `Grading Mode: ${params.mode}`,
+    `Evaluation Scope: ${scopeLabel}`,
     `Lecture: ${params.lectureTitle}`,
-    `Topic ${params.topic.topicNumber}: ${params.topic.title}`,
-    `Challenge Prompt Given to Student: ${modePrompt}`,
-    `Topic Key Takeaway: ${params.topic.keyTakeaway}`,
-    `Grading Rubric (keyCriteria): ${JSON.stringify(params.topic.keyCriteria)}`,
+    `Question / Challenge Given to Student: ${modePrompt}`,
+    `Key Takeaways:\n${takeaways.join("\n")}`,
+    `Grading Rubric (keyCriteria): ${JSON.stringify(rubricCriteria)}`,
     "",
     "Reference Slides (Ground Truth):",
     JSON.stringify(params.relevantSlidesPayload),
     "",
-    `Board PNG Attached: ${params.hasBoardImage ? "YES — inspect the attached PNG carefully!" : "NO — evaluate from transcript and elementSummary."}`,
+    `Board PNG Attached: ${params.hasBoardImage ? "YES — inspect the attached PNG carefully!" : "NO — evaluate from the student's spoken/typed explanation (do NOT penalize for no sketch)."}`,
     params.elementSummary && params.elementSummary.length > 0
       ? `Student Canvas Element Summary: ${JSON.stringify(params.elementSummary.slice(0, 80))}`
       : "Student Canvas Element Summary: (none provided)",
-    `Student Spoken/Typed Transcript: ${params.transcript.trim() ? JSON.stringify(params.transcript.trim()) : "(no verbal transcript provided — rely on the visual sketch)"}`,
+    `Student Spoken/Typed Explanation: ${params.transcript.trim() ? JSON.stringify(params.transcript.trim()) : "(no verbal transcript provided — rely on the visual sketch)"}`,
     "",
     "Evaluate carefully and return the compact single-line JSON grade object now.",
   ].join("\n");

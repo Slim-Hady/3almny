@@ -9,6 +9,7 @@ import {
   type ExcalidrawTopicSpec,
   type QuickPopCheck,
   type VisualPattern,
+  type WrittenCheck,
 } from "@/lib/excalidraw/types";
 
 export interface RawExcalidrawSlideInput {
@@ -609,6 +610,40 @@ function normalizeQuickPopCheck(
   };
 }
 
+function normalizeWrittenCheck(
+  raw: WrittenCheck | null | undefined,
+  title: string,
+  guidedCheckPrompt: string,
+  keyCriteria: string[]
+): WrittenCheck {
+  const question =
+    truncateText(sanitizeHandwrittenMath(raw?.question || ""), 300) ||
+    truncateText(guidedCheckPrompt, 280) ||
+    `In 1–2 simple sentences, explain how ${title} works and why it matters.`;
+
+  const idealPoints = dedupeStrings(
+    (raw?.idealPoints && raw.idealPoints.length > 0
+      ? raw.idealPoints
+      : keyCriteria
+    )
+      .map((p) => truncateText(sanitizeHandwrittenMath(p), 160))
+      .filter(Boolean)
+  ).slice(0, 4);
+
+  const hint =
+    truncateText(sanitizeHandwrittenMath(raw?.hint || ""), 220) ||
+    "Trace the main arrow on the board and explain what changes from start to finish.";
+
+  return {
+    question,
+    idealPoints:
+      idealPoints.length > 0
+        ? idealPoints
+        : [`Clearly explains the core mechanism of ${title}.`],
+    hint,
+  };
+}
+
 function pickAlternatePattern(
   topic: ExcalidrawTopicSpec,
   index: number
@@ -930,6 +965,12 @@ function sanitizeTopic(
     teachBackPrompt,
     keyCriteria: cleanedCriteria,
     quickPopCheck: normalizeQuickPopCheck(rawTopic.quickPopCheck),
+    writtenCheck: normalizeWrittenCheck(
+      rawTopic.writtenCheck,
+      title,
+      guidedCheckPrompt,
+      cleanedCriteria
+    ),
     steps: finalSteps,
   };
 }

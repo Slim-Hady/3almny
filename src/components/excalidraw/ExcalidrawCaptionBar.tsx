@@ -6,15 +6,21 @@ import {
   ChevronLeft,
   ChevronRight,
   Hand,
+  HelpCircle,
   Pause,
   Play,
   RotateCcw,
   Volume2,
   VolumeX,
 } from "lucide-react";
-import type { SpeechPlaybackRate } from "@/lib/excalidraw/speech";
+import {
+  TUTOR_VOICES,
+  type SpeechPlaybackRate,
+  type TutorVoiceId,
+} from "@/lib/excalidraw/speech";
 
 export interface ExcalidrawCaptionBarProps {
+  mode: "LIVE_TUTOR" | "GUIDED_CHECK";
   captionText: string;
   topicNumber: number;
   topicTitle: string;
@@ -24,6 +30,7 @@ export interface ExcalidrawCaptionBarProps {
   isMuted: boolean;
   showCaptions: boolean;
   rate: SpeechPlaybackRate;
+  voiceId: TutorVoiceId;
   canPrev: boolean;
   canNext: boolean;
   onTogglePlay: () => void;
@@ -33,10 +40,13 @@ export interface ExcalidrawCaptionBarProps {
   onToggleMute: () => void;
   onToggleCaptions: () => void;
   onRateChange: (rate: SpeechPlaybackRate) => void;
+  onVoiceChange: (voiceId: TutorVoiceId) => void;
   onPauseAndAsk: () => void;
+  onOpenGuidedCheck?: () => void;
 }
 
 export function ExcalidrawCaptionBar({
+  mode,
   captionText,
   topicNumber,
   topicTitle,
@@ -46,6 +56,7 @@ export function ExcalidrawCaptionBar({
   isMuted,
   showCaptions,
   rate,
+  voiceId,
   canPrev,
   canNext,
   onTogglePlay,
@@ -55,7 +66,9 @@ export function ExcalidrawCaptionBar({
   onToggleMute,
   onToggleCaptions,
   onRateChange,
+  onVoiceChange,
   onPauseAndAsk,
+  onOpenGuidedCheck,
 }: ExcalidrawCaptionBarProps) {
   const prefersReduced = useReducedMotion();
   // Always keep captions visible when muted so silent learners never miss an explanation
@@ -67,7 +80,7 @@ export function ExcalidrawCaptionBar({
       data-testid="excalidraw-caption-bar"
       className="flex flex-col gap-2 border-t-2 border-[#18181B] bg-[#FFFDF8] px-3 py-2.5 sm:px-4"
     >
-      {/* YouTube-Style High-Contrast CC Subtitle Pill */}
+      {/* YouTube-Style High-Contrast CC Subtitle Box (supports rich 3-4 sentence explanations) */}
       <AnimatePresence mode="wait">
         {captionsVisible && captionText ? (
           <motion.div
@@ -77,10 +90,10 @@ export function ExcalidrawCaptionBar({
             exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -4 }}
             transition={{ duration: 0.16 }}
             data-testid="excalidraw-cc-pill"
-            className="mx-auto w-full max-w-4xl rounded-lg border-2 border-[#18181B] bg-[#232326] px-3.5 py-2 text-center shadow-[2px_2px_0px_#18181B]"
+            className="mx-auto max-h-24 w-full max-w-5xl overflow-y-auto rounded-lg border-2 border-[#18181B] bg-[#232326] px-3.5 py-2 text-left shadow-[2px_2px_0px_#18181B] sm:text-center"
           >
             <p className="font-sans text-xs leading-relaxed font-medium text-[#FAF6EE] sm:text-[13px]">
-              <span className="mr-2 inline-block rounded-[3px] bg-[#F4D37B] px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-[#18181B] align-middle">
+              <span className="mr-2 inline-block rounded-[3px] bg-[#F4D37B] px-1.5 py-0.5 align-middle font-mono text-[9.5px] font-bold text-[#18181B]">
                 CC
               </span>
               {captionText}
@@ -89,7 +102,7 @@ export function ExcalidrawCaptionBar({
         ) : null}
       </AnimatePresence>
 
-      {/* Main Playback & Pause-and-Ask Control Row */}
+      {/* Main Playback, Voice Picker & Pause-and-Ask Control Row */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         {/* Left: Playback Transport */}
         <div className="flex flex-wrap items-center gap-1.5">
@@ -155,9 +168,9 @@ export function ExcalidrawCaptionBar({
           </button>
 
           {/* Topic & Step Progress Pill */}
-          <span className="ml-1 hidden items-center gap-1.5 rounded-md border border-[#D8CFC0] bg-[#FAF6EE] px-2.5 py-1 font-mono text-[11px] font-bold text-[#18181B] lg:inline-flex">
+          <span className="ml-1 hidden items-center gap-1.5 rounded-md border border-[#D8CFC0] bg-[#FAF6EE] px-2.5 py-1 font-mono text-[11px] font-bold text-[#18181B] xl:inline-flex">
             <span className="text-[#E86F51]">T{topicCode}</span>
-            <span className="max-w-[180px] truncate font-medium text-[#57534E]">
+            <span className="max-w-[160px] truncate font-medium text-[#57534E]">
               {topicTitle}
             </span>
             <span className="text-[#57534E]">·</span>
@@ -167,15 +180,33 @@ export function ExcalidrawCaptionBar({
           </span>
         </div>
 
-        {/* Right: Audio, CC, Speed & Prominent Pause & Ask */}
+        {/* Right: Neural Voice Selector, Mute, CC, Speed, Guided Check & Pause & Ask */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* Quick Neural Voice Select */}
+          <label className="inline-flex items-center gap-1 rounded-lg border-[1.5px] border-[#18181B] bg-[#FAF6EE] px-2 py-1 font-mono text-[11px] font-bold text-[#18181B]">
+            <Volume2 className="h-3.5 w-3.5 shrink-0 text-[#E86F51]" />
+            <span className="sr-only">Tutor Voice</span>
+            <select
+              data-testid="excalidraw-voice-select"
+              value={voiceId}
+              onChange={(e) => onVoiceChange(e.target.value as TutorVoiceId)}
+              className="cursor-pointer bg-transparent pr-1 font-mono text-[11px] font-bold text-[#18181B] focus:outline-none"
+            >
+              {TUTOR_VOICES.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
           <button
             type="button"
             data-testid="excalidraw-mute-toggle"
             onClick={onToggleMute}
             aria-label={isMuted ? "Unmute tutor voice" : "Mute tutor voice"}
             title={isMuted ? "Unmute voice" : "Mute voice (CC stays on)"}
-            className={`cursor-pointer inline-flex items-center gap-1 rounded-lg border-[1.5px] border-[#18181B] px-2.5 py-1.5 font-mono text-[11px] font-bold ${
+            className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border-[1.5px] border-[#18181B] px-2.5 py-1.5 font-mono text-[11px] font-bold ${
               isMuted
                 ? "bg-[#F09AA0]/45 text-[#18181B]"
                 : "bg-[#FAF6EE] text-[#18181B]"
@@ -187,7 +218,7 @@ export function ExcalidrawCaptionBar({
               <Volume2 className="h-3.5 w-3.5" />
             )}
             <span className="hidden sm:inline">
-              {isMuted ? "Muted" : "Voice"}
+              {isMuted ? "Muted" : "Sound"}
             </span>
           </button>
 
@@ -197,7 +228,7 @@ export function ExcalidrawCaptionBar({
             onClick={onToggleCaptions}
             aria-pressed={captionsVisible}
             title="Toggle captions"
-            className={`cursor-pointer inline-flex items-center gap-1 rounded-lg border-[1.5px] border-[#18181B] px-2.5 py-1.5 font-mono text-[11px] font-bold ${
+            className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border-[1.5px] border-[#18181B] px-2.5 py-1.5 font-mono text-[11px] font-bold ${
               captionsVisible
                 ? "bg-[#232326] text-[#F4D37B]"
                 : "bg-[#FAF6EE] text-[#57534E]"
@@ -227,6 +258,18 @@ export function ExcalidrawCaptionBar({
               </button>
             ))}
           </div>
+
+          {mode === "GUIDED_CHECK" && onOpenGuidedCheck ? (
+            <button
+              type="button"
+              data-testid="excalidraw-pop-check-btn"
+              onClick={onOpenGuidedCheck}
+              className="btn-tactile rounded-lg bg-[#B8E0A8] px-3 py-1.5 font-mono text-xs font-bold text-[#18181B]"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+              <span>Pop Question</span>
+            </button>
+          ) : null}
 
           <button
             type="button"

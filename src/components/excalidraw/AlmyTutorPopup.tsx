@@ -6,15 +6,18 @@ import {
   ArrowRight,
   Award,
   Check,
+  HelpCircle,
   Lightbulb,
   Mic,
   MicOff,
+  PenLine,
   Play,
   RotateCcw,
   Send,
   Sparkles,
   X,
 } from "lucide-react";
+import { LiveMicIndicator } from "@/components/excalidraw/LiveMicIndicator";
 import { AlmyPixelSprite } from "@/components/mascot/AlmyMascot";
 import { AlmyInlineLoader } from "@/components/mascot/AlmyPixelLoader";
 import {
@@ -26,16 +29,21 @@ import type {
   ExcalidrawGradeResult,
   ExcalidrawQaEntry,
   QuickPopCheck,
+  WrittenCheck,
 } from "@/lib/excalidraw/types";
 
 export type AlmyPopupState =
   | { kind: "none" }
   | {
-      kind: "pop_check";
+      kind: "guided_check";
       topicNumber: number;
       topicTitle: string;
-      check: QuickPopCheck;
+      mcq: QuickPopCheck | null;
+      written: WrittenCheck;
       hasNextTopic: boolean;
+      gradingWritten: boolean;
+      writtenGrade: ExcalidrawGradeResult | null;
+      writtenError: string | null;
     }
   | {
       kind: "pause_and_ask";
@@ -59,6 +67,7 @@ export interface AlmyTutorPopupProps {
   onNextTopic: () => void;
   onOpenAskFromPopCheck: () => void;
   onSubmitQuestion: (question: string) => void;
+  onSubmitWrittenCheck: (answer: string, question: string) => void;
   onResumeLesson: () => void;
   onRetryGrade: () => void;
 }
@@ -94,7 +103,7 @@ function PixelConfettiBurst({ triggerKey }: { triggerKey: string }) {
             rotate: c.r * 3,
             scale: [1, 1.15, 0.7],
           }}
-          transition={{ duration: 0.95, ease: "easeOut" }}
+          transition={{ duration: 0.95, ease: "easeOut", type: "tween" }}
           className="absolute block h-2.5 w-2.5 rounded-[1px] border border-[#18181B]"
           style={{ backgroundColor: c.color }}
         />
@@ -139,15 +148,19 @@ export function AlmyTutorPopup({
   onNextTopic,
   onOpenAskFromPopCheck,
   onSubmitQuestion,
+  onSubmitWrittenCheck,
   onResumeLesson,
   onRetryGrade,
 }: AlmyTutorPopupProps) {
   const prefersReduced = useReducedMotion();
 
-  // Mid-lesson Brain-Check state
+  // Guided Check MCQ + Written Question state
+  const [checkTab, setCheckTab] = useState<"mcq" | "written">("mcq");
   const [selectedOption, setSelectedOption] = useState<0 | 1 | null>(null);
+  const [writtenDraft, setWrittenDraft] = useState("");
+  const [showWrittenHint, setShowWrittenHint] = useState(false);
 
-  // Pause & Ask state
+  // Pause & Ask / Written Mic Dictation state
   const [questionDraft, setQuestionDraft] = useState("");
   const [listening, setListening] = useState(false);
   const [micNote, setMicNote] = useState<string | null>(null);
@@ -158,18 +171,30 @@ export function AlmyTutorPopup({
     setSttAvailable(isSttSupported());
   }, []);
 
+  const popupTopicKey =
+    popup.kind === "guided_check"
+      ? popup.topicNumber
+      : popup.kind === "pause_and_ask"
+        ? popup.topicNumber
+        : 0;
+
   // Reset local interactive state whenever popup kind/topic changes
   useEffect(() => {
     setSelectedOption(null);
+    setWrittenDraft("");
+    setShowWrittenHint(false);
     setMicNote(null);
-    if (popup.kind !== "pause_and_ask") {
-      dictationRef.current?.stop();
-      dictationRef.current = null;
-      setListening(false);
-    } else if (!popup.asking && !popup.latestQa) {
+    dictationRef.current?.stop();
+    dictationRef.current = null;
+    setListening(false);
+
+    if (popup.kind === "guided_check") {
+      setCheckTab(popup.mcq ? "mcq" : "written");
+    } else if (popup.kind === "pause_and_ask" && !popup.asking && !popup.latestQa) {
       setQuestionDraft("");
     }
-  }, [popup.kind, popup.kind === "pop_check" ? popup.topicNumber : 0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [popup.kind, popupTopicKey]);
 
   useEffect(() => {
     return () => {
@@ -183,7 +208,7 @@ export function AlmyTutorPopup({
     setListening(false);
   };
 
-  const toggleMic = () => {
+  const startMicForField = (target: "ask" | "written") => {
     if (listening) {
       stopMic();
       return;
@@ -191,16 +216,14 @@ export function AlmyTutorPopup({
     setMicNote(null);
     const handle = startVoiceDictation({
       onStart: () => setListening(true),
-      onInterim: (interim) => {
-        setQuestionDraft((prev) => {
-          const base = prev.replace(/\s*\[listening\.\.\.\]$/, "").trim();
-          return base ? `${base} ${interim}` : interim;
-        });
-      },
       onFinal: (finalChunk) => {
-        setQuestionDraft((prev) =>
-          prev.trim() ? `${prev.trim()} ${finalChunk}` : finalChunk
-        );
+        const clean = finalChunk.trim();
+        if (!clean) return;
+        if (target === "ask") {
+          setQuestionDraft((prev) => (prev.trim() ? `${prev.trim()} ${clean}` : clean));
+        } else {
+          setWrittenDraft((prev) => (prev.trim() ? `${prev.trim()} ${clean}` : clean));
+        }
       },
       onError: (msg) => {
         setMicNote(msg);
@@ -220,6 +243,15 @@ export function AlmyTutorPopup({
     const cleaned = questionDraft.trim();
     if (!cleaned) return;
     onSubmitQuestion(cleaned);
+  };
+
+  const handleWrittenSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (popup.kind !== "guided_check") return;
+    stopMic();
+    const cleaned = writtenDraft.trim();
+    if (!cleaned) return;
+    onSubmitWrittenCheck(cleaned, popup.written.question);
   };
 
   return (
@@ -242,126 +274,350 @@ export function AlmyTutorPopup({
           role="dialog"
           aria-modal="false"
           data-testid={`almy-popup-${popup.kind}`}
-          className="pointer-events-auto absolute right-3 bottom-3 left-3 z-30 mx-auto max-h-[calc(100%-2rem)] w-auto max-w-lg overflow-y-auto sm:right-5 sm:bottom-5 sm:left-auto sm:w-[460px]"
+          className="pointer-events-auto absolute right-3 bottom-3 left-3 z-30 mx-auto max-h-[calc(100%-2rem)] w-auto max-w-lg overflow-y-auto sm:right-5 sm:bottom-5 sm:left-auto sm:w-[480px]"
         >
-          {/* ---------------- 1. MID-LESSON BRAIN-CHECK POP-UP ---------------- */}
-          {popup.kind === "pop_check" ? (
+          {/* ---------------- 1. GUIDED CHECK POP-UP (MCQ + WRITTEN) ---------------- */}
+          {popup.kind === "guided_check" ? (
             <div className="relative rounded-[3px] border-2 border-[#18181B] bg-[#FFFDF8] p-4 shadow-[4px_4px_0px_#18181B]">
-              {selectedOption !== null &&
-              selectedOption === popup.check.correctIndex ? (
+              {(checkTab === "mcq" &&
+                popup.mcq &&
+                selectedOption !== null &&
+                selectedOption === popup.mcq.correctIndex) ||
+              (checkTab === "written" && popup.writtenGrade?.passed) ? (
                 <PixelConfettiBurst
-                  triggerKey={`pop_${popup.topicNumber}_${selectedOption}`}
+                  triggerKey={`gc_${popup.topicNumber}_${checkTab}_${selectedOption ?? popup.writtenGrade?.gradedAt ?? ""}`}
                 />
               ) : null}
 
               {/* Retro RPG Window Header */}
               <div className="flex items-center justify-between gap-2 border-b-[1.5px] border-[#E8E0D0] pb-2">
                 <div className="flex items-center gap-2">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-[3px] border-[1.5px] border-[#18181B] bg-[#E86F51] font-mono text-xs font-extrabold text-[#FFFDF8]">
-                    !
+                  <span className="flex h-6 w-6 items-center justify-center rounded-[3px] border-[1.5px] border-[#18181B] bg-[#B8E0A8] font-mono text-xs font-extrabold text-[#18181B]">
+                    ?
                   </span>
                   <span className="font-mono text-[11px] font-bold tracking-wider text-[#18181B]">
-                    QUICK BRAIN CHECK · TOPIC{" "}
+                    GUIDED CHECK · TOPIC{" "}
                     {String(popup.topicNumber).padStart(2, "0")}
                   </span>
                 </div>
                 <button
                   type="button"
-                  onClick={onDismiss}
-                  aria-label="Skip quick brain check"
+                  onClick={() => {
+                    stopMic();
+                    onDismiss();
+                  }}
+                  aria-label="Close guided check"
                   className="cursor-pointer rounded p-0.5 text-[#57534E] hover:bg-[#FAF6EE] hover:text-[#18181B]"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
-              <div className="mt-3 flex items-start gap-3">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border-2 border-[#18181B] bg-[#F4D37B]">
-                  <AlmyPixelSprite
-                    size={38}
-                    mood={
-                      selectedOption === null
-                        ? "booped"
-                        : selectedOption === popup.check.correctIndex
-                          ? "cheering"
-                          : "coffee"
-                    }
-                  />
-                </div>
-                <p className="font-display text-sm leading-snug font-bold text-[#18181B]">
-                  <TypewriterText text={popup.check.question} />
-                </p>
-              </div>
+              {/* MCQ vs Written Question Switcher */}
+              <div className="mt-2.5 flex items-center gap-1.5 rounded-lg border-[1.5px] border-[#18181B] bg-[#FAF6EE] p-1">
+                {popup.mcq ? (
+                  <button
+                    type="button"
+                    data-testid="guided-check-tab-mcq"
+                    onClick={() => {
+                      stopMic();
+                      setCheckTab("mcq");
+                    }}
+                    className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 font-mono text-[11px] font-bold transition-colors ${
+                      checkTab === "mcq"
+                        ? "border border-[#18181B] bg-[#F4D37B] text-[#18181B] shadow-[1.5px_1.5px_0px_#18181B]"
+                        : "text-[#57534E] hover:text-[#18181B]"
+                    }`}
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    <span>1. Quick MCQ</span>
+                    {selectedOption !== null ? (
+                      <Check className="h-3 w-3 text-[#15803D]" />
+                    ) : null}
+                  </button>
+                ) : null}
 
-              {/* 2-Option [A] / [B] Intuition Chips */}
-              <div className="mt-3.5 grid gap-2">
-                {popup.check.options.map((opt, idx) => {
-                  const optIdx = idx as 0 | 1;
-                  const chosen = selectedOption === optIdx;
-                  const isCorrect = optIdx === popup.check.correctIndex;
-                  const answered = selectedOption !== null;
-
-                  let bgClass =
-                    "bg-[#FAF6EE] hover:bg-[#F4D37B]/45 text-[#18181B]";
-                  if (answered && isCorrect) {
-                    bgClass = "bg-[#B8E0A8] text-[#18181B]";
-                  } else if (answered && chosen && !isCorrect) {
-                    bgClass = "bg-[#F09AA0]/70 text-[#18181B]";
-                  }
-
-                  return (
-                    <button
-                      key={optIdx}
-                      type="button"
-                      data-testid={`pop-check-option-${optIdx}`}
-                      disabled={answered}
-                      onClick={() => setSelectedOption(optIdx)}
-                      className={`btn-tactile w-full justify-start rounded-[3px] px-3 py-2 text-left text-xs font-semibold ${bgClass}`}
-                    >
-                      <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] border border-[#18181B] bg-[#FFFDF8] font-mono text-[10px] font-bold text-[#18181B]">
-                        {optIdx === 0 ? "A" : "B"}
-                      </span>
-                      <span className="flex-1">{opt}</span>
-                      {answered && isCorrect ? (
-                        <Check className="h-4 w-4 shrink-0 text-[#18181B]" />
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Instant $0 Reaction */}
-              {selectedOption !== null ? (
-                <motion.div
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className={`mt-3 rounded-lg border-[1.5px] border-[#18181B] p-2.5 text-xs leading-relaxed text-[#18181B] ${
-                    selectedOption === popup.check.correctIndex
-                      ? "bg-[#B8E0A8]/45"
-                      : "bg-[#F4D37B]/45"
+                <button
+                  type="button"
+                  data-testid="guided-check-tab-written"
+                  onClick={() => setCheckTab("written")}
+                  className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 font-mono text-[11px] font-bold transition-colors ${
+                    checkTab === "written"
+                      ? "border border-[#18181B] bg-[#B8E0A8] text-[#18181B] shadow-[1.5px_1.5px_0px_#18181B]"
+                      : "text-[#57534E] hover:text-[#18181B]"
                   }`}
                 >
-                  {selectedOption === popup.check.correctIndex
-                    ? popup.check.reactionRight
-                    : popup.check.reactionWrong}
-                </motion.div>
-              ) : null}
+                  <PenLine className="h-3 w-3" />
+                  <span>{popup.mcq ? "2. Written Question" : "Written Question"}</span>
+                  {popup.writtenGrade ? (
+                    <span className="rounded bg-[#18181B] px-1 text-[9px] text-[#FAF6EE]">
+                      {popup.writtenGrade.score}
+                    </span>
+                  ) : null}
+                </button>
+              </div>
+
+              {/* TAB 1: QUICK MCQ */}
+              {checkTab === "mcq" && popup.mcq ? (
+                <>
+                  <div className="mt-3 flex items-start gap-3">
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border-2 border-[#18181B] bg-[#F4D37B]">
+                      <AlmyPixelSprite
+                        size={38}
+                        mood={
+                          selectedOption === null
+                            ? "booped"
+                            : selectedOption === popup.mcq.correctIndex
+                              ? "cheering"
+                              : "coffee"
+                        }
+                      />
+                    </div>
+                    <p className="font-display text-sm leading-snug font-bold text-[#18181B]">
+                      <TypewriterText text={popup.mcq.question} />
+                    </p>
+                  </div>
+
+                  <div className="mt-3.5 grid gap-2">
+                    {popup.mcq.options.map((opt, idx) => {
+                      const optIdx = idx as 0 | 1;
+                      const chosen = selectedOption === optIdx;
+                      const isCorrect = optIdx === popup.mcq!.correctIndex;
+                      const answered = selectedOption !== null;
+
+                      let bgClass =
+                        "bg-[#FAF6EE] hover:bg-[#F4D37B]/45 text-[#18181B]";
+                      if (answered && isCorrect) {
+                        bgClass = "bg-[#B8E0A8] text-[#18181B]";
+                      } else if (answered && chosen && !isCorrect) {
+                        bgClass = "bg-[#F09AA0]/70 text-[#18181B]";
+                      }
+
+                      return (
+                        <button
+                          key={optIdx}
+                          type="button"
+                          data-testid={`pop-check-option-${optIdx}`}
+                          disabled={answered}
+                          onClick={() => setSelectedOption(optIdx)}
+                          className={`btn-tactile w-full justify-start rounded-[3px] px-3 py-2 text-left text-xs font-semibold ${bgClass}`}
+                        >
+                          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] border border-[#18181B] bg-[#FFFDF8] font-mono text-[10px] font-bold text-[#18181B]">
+                            {optIdx === 0 ? "A" : "B"}
+                          </span>
+                          <span className="flex-1">{opt}</span>
+                          {answered && isCorrect ? (
+                            <Check className="h-4 w-4 shrink-0 text-[#18181B]" />
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {selectedOption !== null ? (
+                    <motion.div
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className={`mt-3 rounded-lg border-[1.5px] border-[#18181B] p-2.5 text-xs leading-relaxed text-[#18181B] ${
+                        selectedOption === popup.mcq.correctIndex
+                          ? "bg-[#B8E0A8]/45"
+                          : "bg-[#F4D37B]/45"
+                      }`}
+                    >
+                      <p>
+                        {selectedOption === popup.mcq.correctIndex
+                          ? popup.mcq.reactionRight
+                          : popup.mcq.reactionWrong}
+                      </p>
+                      <button
+                        type="button"
+                        data-testid="guided-check-go-written"
+                        onClick={() => setCheckTab("written")}
+                        className="btn-tactile mt-2.5 rounded-md bg-[#FFFDF8] px-3 py-1 font-mono text-[11px] font-bold text-[#18181B]"
+                      >
+                        <PenLine className="h-3 w-3" />
+                        <span>Now Try Written Question</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+                    </motion.div>
+                  ) : null}
+                </>
+              ) : (
+                /* TAB 2: WRITTEN QUESTION (MIC WITH LIVE GREEN METER + TYPE + AI GRADE) */
+                <div className="mt-3">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border-2 border-[#18181B] bg-[#B8E0A8]">
+                      <AlmyPixelSprite
+                        size={38}
+                        mood={
+                          popup.gradingWritten
+                            ? "thinking"
+                            : popup.writtenGrade
+                              ? popup.writtenGrade.passed
+                                ? "cheering"
+                                : "coffee"
+                              : "studying"
+                        }
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-display text-sm leading-snug font-bold text-[#18181B]">
+                        {popup.written.question}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setShowWrittenHint((h) => !h)}
+                        className="mt-1 inline-flex cursor-pointer items-center gap-1 font-mono text-[10.5px] font-bold text-[#E86F51] hover:underline"
+                      >
+                        <HelpCircle className="h-3 w-3" />
+                        <span>{showWrittenHint ? "Hide Hint" : "Need a Hint?"}</span>
+                      </button>
+                      {showWrittenHint ? (
+                        <p className="mt-1 rounded-md border border-[#18181B]/30 bg-[#F4D37B]/35 px-2.5 py-1.5 text-[11px] text-[#18181B]">
+                          {popup.written.hint}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {popup.gradingWritten ? (
+                    <div className="mt-3 flex flex-col items-center gap-2 rounded-lg border-[1.5px] border-[#18181B] bg-[#FAF6EE] px-4 py-4 text-center">
+                      <AlmyInlineLoader
+                        sentence="3almny is reading your written answer..."
+                        size="md"
+                        className="font-mono text-xs font-bold text-[#18181B]"
+                      />
+                    </div>
+                  ) : popup.writtenGrade ? (
+                    <motion.div
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      data-testid="guided-written-result"
+                      className="mt-3 space-y-2.5 rounded-lg border-[1.5px] border-[#18181B] bg-[#FAF6EE] p-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`rounded border border-[#18181B] px-2 py-0.5 font-mono text-[10px] font-bold ${
+                            popup.writtenGrade.passed
+                              ? "bg-[#B8E0A8] text-[#18181B]"
+                              : "bg-[#F4D37B] text-[#18181B]"
+                          }`}
+                        >
+                          {popup.writtenGrade.passed
+                            ? "GREAT EXPLANATION!"
+                            : "KEEP BUILDING!"}
+                        </span>
+                        <span className="font-display text-lg font-bold text-[#18181B]">
+                          {popup.writtenGrade.score}
+                          <span className="text-xs text-[#57534E]">/100</span>
+                        </span>
+                      </div>
+                      <p className="text-xs leading-relaxed text-[#18181B]">
+                        {popup.writtenGrade.spokenFeedback}
+                      </p>
+                      {popup.writtenGrade.gentleHint ? (
+                        <p className="rounded border border-[#18181B]/25 bg-[#FFFDF8] px-2.5 py-1.5 text-[11px] text-[#18181B]">
+                          <strong className="font-mono text-[10px] text-[#E86F51]">
+                            TIP:{" "}
+                          </strong>
+                          {popup.writtenGrade.gentleHint}
+                        </p>
+                      ) : null}
+                    </motion.div>
+                  ) : (
+                    <form onSubmit={handleWrittenSubmit} className="mt-3 space-y-2.5">
+                      <textarea
+                        data-testid="guided-written-input"
+                        value={writtenDraft}
+                        onChange={(e) => setWrittenDraft(e.target.value)}
+                        rows={3}
+                        maxLength={2000}
+                        placeholder="Write or speak your answer in 1–3 simple sentences..."
+                        className="input-tactile resize-none text-xs"
+                      />
+
+                      {listening ? (
+                        <LiveMicIndicator active={listening} />
+                      ) : null}
+
+                      {micNote ? (
+                        <p className="font-mono text-[11px] text-[#B45309]">
+                          {micNote}
+                        </p>
+                      ) : null}
+
+                      {popup.writtenError ? (
+                        <p className="rounded-md border border-[#18181B] bg-[#F09AA0]/35 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-[#991B1B]">
+                          {popup.writtenError}
+                        </p>
+                      ) : null}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {sttAvailable ? (
+                          <button
+                            type="button"
+                            data-testid="guided-written-mic"
+                            onClick={() => startMicForField("written")}
+                            className={`btn-tactile rounded-md px-3 py-1.5 font-mono text-[11px] font-bold ${
+                              listening
+                                ? "bg-[#22C55E] text-[#FFFDF8]"
+                                : "bg-[#FAF6EE] text-[#18181B]"
+                            }`}
+                          >
+                            {listening ? (
+                              <>
+                                <MicOff className="h-3.5 w-3.5" />
+                                <span>Mic Live — Tap to Stop</span>
+                              </>
+                            ) : (
+                              <>
+                                <Mic className="h-3.5 w-3.5" />
+                                <span>Speak Answer</span>
+                              </>
+                            )}
+                          </button>
+                        ) : (
+                          <span className="font-mono text-[10px] text-[#57534E]">
+                            Type your answer above
+                          </span>
+                        )}
+
+                        <button
+                          type="submit"
+                          data-testid="guided-written-submit"
+                          disabled={!writtenDraft.trim()}
+                          className="btn-tactile rounded-md bg-[#E86F51] px-3.5 py-1.5 font-mono text-xs font-bold text-[#FFFDF8]"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          <span>Check My Answer</span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              )}
 
               {/* Footer Actions */}
               <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#E8E0D0] pt-3">
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={onReplayTopic}
-                    className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-[#D8CFC0] bg-[#FAF6EE] px-2.5 py-1.5 font-mono text-[11px] font-bold text-[#57534E] hover:border-[#18181B] hover:text-[#18181B]"
+                    onClick={() => {
+                      stopMic();
+                      onReplayTopic();
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#D8CFC0] bg-[#FAF6EE] px-2.5 py-1.5 font-mono text-[11px] font-bold text-[#57534E] hover:border-[#18181B] hover:text-[#18181B]"
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>Replay Topic</span>
                   </button>
                   <button
                     type="button"
-                    onClick={onOpenAskFromPopCheck}
-                    className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-[#D8CFC0] bg-[#DDD6FE]/50 px-2.5 py-1.5 font-mono text-[11px] font-bold text-[#18181B] hover:border-[#18181B]"
+                    onClick={() => {
+                      stopMic();
+                      onOpenAskFromPopCheck();
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#D8CFC0] bg-[#DDD6FE]/50 px-2.5 py-1.5 font-mono text-[11px] font-bold text-[#18181B] hover:border-[#18181B]"
                   >
                     <Mic className="h-3 w-3" />
                     <span>Ask 3almny</span>
@@ -371,7 +627,10 @@ export function AlmyTutorPopup({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={onDismiss}
+                    onClick={() => {
+                      stopMic();
+                      onDismiss();
+                    }}
                     className="cursor-pointer px-2 py-1 font-mono text-[11px] font-bold text-[#57534E] hover:text-[#18181B]"
                   >
                     Skip
@@ -380,7 +639,10 @@ export function AlmyTutorPopup({
                     <button
                       type="button"
                       data-testid="pop-check-next-topic"
-                      onClick={onNextTopic}
+                      onClick={() => {
+                        stopMic();
+                        onNextTopic();
+                      }}
                       className="btn-tactile rounded-md bg-[#B8E0A8] px-3 py-1.5 font-mono text-[11px] font-bold text-[#18181B]"
                     >
                       <span>Next Topic</span>
@@ -389,7 +651,10 @@ export function AlmyTutorPopup({
                   ) : (
                     <button
                       type="button"
-                      onClick={onDismiss}
+                      onClick={() => {
+                        stopMic();
+                        onDismiss();
+                      }}
                       className="btn-tactile rounded-md bg-[#F4D37B] px-3 py-1.5 font-mono text-[11px] font-bold text-[#18181B]"
                     >
                       <span>Done!</span>
@@ -415,7 +680,10 @@ export function AlmyTutorPopup({
                 </div>
                 <button
                   type="button"
-                  onClick={onDismiss}
+                  onClick={() => {
+                    stopMic();
+                    onDismiss();
+                  }}
                   aria-label="Close Pause and Ask dialog"
                   className="cursor-pointer rounded p-0.5 text-[#57534E] hover:bg-[#FAF6EE] hover:text-[#18181B]"
                 >
@@ -445,14 +713,6 @@ export function AlmyTutorPopup({
                     </p>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setQuestionDraft("");
-                        onSubmitQuestion("");
-                      }}
-                      className="hidden"
-                    />
                     <button
                       type="button"
                       onClick={onDismiss}
@@ -495,9 +755,12 @@ export function AlmyTutorPopup({
                     onChange={(e) => setQuestionDraft(e.target.value)}
                     rows={2}
                     maxLength={500}
-                    placeholder="e.g. Why does this step work that way? What happens on an exam edge case?"
+                    placeholder="e.g. Why does this step work that way? Can you give a simple example?"
                     className="input-tactile resize-none text-xs"
                   />
+
+                  {/* Live Green Mic Signal & Sound Meter */}
+                  {listening ? <LiveMicIndicator active={listening} /> : null}
 
                   {micNote ? (
                     <p className="font-mono text-[11px] text-[#B45309]">
@@ -516,17 +779,17 @@ export function AlmyTutorPopup({
                       <button
                         type="button"
                         data-testid="pause-ask-mic"
-                        onClick={toggleMic}
+                        onClick={() => startMicForField("ask")}
                         className={`btn-tactile rounded-md px-3 py-1.5 font-mono text-[11px] font-bold ${
                           listening
-                            ? "bg-[#E86F51] text-[#FFFDF8]"
+                            ? "bg-[#22C55E] text-[#FFFDF8]"
                             : "bg-[#FAF6EE] text-[#18181B]"
                         }`}
                       >
                         {listening ? (
                           <>
                             <MicOff className="h-3.5 w-3.5" />
-                            <span>Listening... Tap to Stop</span>
+                            <span>Mic Live — Tap to Stop</span>
                           </>
                         ) : (
                           <>
@@ -544,7 +807,10 @@ export function AlmyTutorPopup({
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={onResumeLesson}
+                        onClick={() => {
+                          stopMic();
+                          onResumeLesson();
+                        }}
                         className="cursor-pointer font-mono text-[11px] font-bold text-[#57534E] hover:text-[#18181B]"
                       >
                         Resume
@@ -628,9 +894,11 @@ export function AlmyTutorPopup({
                       </span>
                     </span>
                     <span className="font-mono text-[10px] font-bold text-[#57534E]">
-                      {popup.grade.mode === "TEACH_BACK"
-                        ? "TEACH IT BACK"
-                        : "GUIDED CHECK"}
+                      {popup.grade.scope === "whole_lecture"
+                        ? "WHOLE LECTURE"
+                        : popup.grade.mode === "TEACH_BACK"
+                          ? "TEACH IT BACK"
+                          : "GUIDED CHECK"}
                     </span>
                   </div>
                   <div className="mt-1.5 h-3 w-full overflow-hidden rounded-[3px] border-[1.5px] border-[#18181B] bg-[#FAF6EE]">
@@ -731,7 +999,7 @@ export function AlmyTutorPopup({
                     onClick={onDismiss}
                     className="btn-tactile rounded-md bg-[#E86F51] px-3.5 py-1.5 font-mono text-[11px] font-bold text-[#FFFDF8]"
                   >
-                    <span>Keep Sketching</span>
+                    <span>Done</span>
                   </button>
                 )}
               </div>

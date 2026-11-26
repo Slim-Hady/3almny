@@ -453,7 +453,7 @@ async function main(): Promise<void> {
         userPrompt: buildExcalidrawGradeUserPrompt({
           mode: "GUIDED_CHECK",
           lectureTitle: "Markov Decision Processes (3-Slide Probe)",
-          topic: gradingTopic,
+          topics: [gradingTopic],
           transcript: "idk something moves",
           elementSummary: [{ type: "freedraw" }],
           hasBoardImage: true,
@@ -487,7 +487,7 @@ async function main(): Promise<void> {
         userPrompt: buildExcalidrawGradeUserPrompt({
           mode: "GUIDED_CHECK",
           lectureTitle: "Markov Decision Processes (3-Slide Probe)",
-          topic: gradingTopic,
+          topics: [gradingTopic],
           transcript:
             "Agent picks action A_t, Environment transitions to S_{t+1} and emits reward R_{t+1} depending only on current state and action",
           elementSummary: [

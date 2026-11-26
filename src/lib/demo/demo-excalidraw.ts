@@ -863,6 +863,7 @@ function compileDemoTeachingPlan(
       visualPattern: topic.visualPattern,
       keyTakeaway: topic.keyTakeaway,
       quickPopCheck: topic.quickPopCheck ?? null,
+      writtenCheck: topic.writtenCheck ?? null,
       guidedCheckPrompt: topic.guidedCheckPrompt,
       teachBackPrompt: topic.teachBackPrompt,
       keyCriteria: topic.keyCriteria,
@@ -908,7 +909,7 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
         keyTakeaway:
           "Every variable lives inside a numbered RAM box; &x reads its street address, never its value.",
         guidedCheckPrompt:
-          "Draw two stack cells: put int x = 42 at address 102, and show what &x evaluates to.",
+          "Explain the difference between writing x and writing &x when int x = 42 lives at address 102.",
         teachBackPrompt:
           "Explain from scratch why RAM needs numeric addresses and the difference between x and &x.",
         keyCriteria: [
@@ -926,11 +927,21 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
           reactionWrong:
             "Close! x gives you 42, while &x asks for x's street address — which is 102.",
         },
+        writtenCheck: {
+          question:
+            "In your own words, suppose int x = 42 is stored at memory slot 102. What is the difference between using x vs. &x in your program, and why does RAM need street addresses?",
+          idealPoints: [
+            "x reads the stored value inside the box (42)",
+            "&x reads the fixed memory address of the box (102)",
+            "Addresses let the CPU locate and share variables cleanly in RAM",
+          ],
+          hint: "Picture an apartment mailbox: what's inside the box vs. the number printed on the front door?",
+        },
         steps: [
           {
             stepId: "cs201_t1_s1",
             spokenLine:
-              "Picture RAM as a tidy row of numbered apartment mailboxes. Every slot has a fixed street address like 101, 102, and 103.",
+              "Let's start with the simplest picture of computer memory. Imagine RAM as a long, tidy row of numbered apartment mailboxes sitting side by side. When you write int x equals 42, the computer picks an open mailbox — say slot 102 — and drops the number 42 inside it. The name x is just a friendly nickname so you do not have to memorize 102.",
             almyMood: "explaining",
             nodes: [
               {
@@ -961,7 +972,7 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
           {
             stepId: "cs201_t1_s2",
             spokenLine:
-              "Exam gold right here: x reads what is inside the mailbox, while ampersand x reads the number printed on the outside.",
+              "Here is the exam-gold distinction that unlocks every pointer question you will ever see. Writing plain x opens the mailbox and hands you what is sitting inside, which is 42. Putting the ampersand in front — &x — asks a completely different question: where does x live? It never opens the box; it just reads the street address 0x102 printed on the door.",
             almyMood: "formula_gold",
             nodes: [
               {
@@ -992,7 +1003,7 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
         keyTakeaway:
           "A pointer p stores another box's address; writing *p walks down that arrow to read or edit the target.",
         guidedCheckPrompt:
-          "Sketch pointer p at slot 105 storing 102, draw the arrow to x = 42, and show what *p = 99 changes.",
+          "Explain how int* p = &x links two memory boxes and what changes when you execute *p = 99.",
         teachBackPrompt:
           "Teach 3almny how int* p = &x works in memory and what dereferencing *p actually does.",
         keyCriteria: [
@@ -1009,11 +1020,21 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
           reactionWrong:
             "Not quite — *p follows the address stored in p straight to x's box, so x itself changes to 99!",
         },
+        writtenCheck: {
+          question:
+            "Suppose int* p = &x; and then you write *p = 99;. Why does x change to 99 even though we never typed the letter x on that second line?",
+          idealPoints: [
+            "p stores the memory address of x (not a separate copy of 42)",
+            "Dereferencing *p follows that address arrow directly to x's mailbox",
+            "Assigning *p = 99 overwrites the value stored inside x's memory slot",
+          ],
+          hint: "Think about what is stored inside p's box vs. what the star operator * tells the CPU to do!",
+        },
         steps: [
           {
             stepId: "cs201_t2_s1",
             spokenLine:
-              "Now we create a pointer p in slot 105. Instead of storing a regular number, p stores x's address: 102.",
+              "Now let's bring a real pointer onto the board. A pointer is nothing mysterious — it is just another mailbox in RAM, say at slot 105, whose job is to hold someone else's street address instead of a regular number. When we write int* p = &x, slot 105 stores 0x102, creating a direct arrow pointing straight to x's box.",
             almyMood: "explaining",
             nodes: [
               {
@@ -1044,7 +1065,7 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
           {
             stepId: "cs201_t2_s2",
             spokenLine:
-              "Notice the star rule: in a declaration int star p declares a pointer, while in an expression star p dereferences it!",
+              "Watch out for the star symbol because it plays two totally different roles in C. On line one, int* p simply declares that p is a pointer type capable of holding an integer's address. Later, on line two, writing *p = 99 dereferences p — it walks down the arrow to slot 102 and replaces 42 with 99 directly inside x.",
             almyMood: "formula_gold",
             nodes: [
               {
@@ -1081,7 +1102,7 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
         keyTakeaway:
           "After free(p), always set p = NULL so your code can never follow an address to recycled heap memory.",
         guidedCheckPrompt:
-          "Draw a safe vs. dangling pointer after free(p) and label why setting p = NULL prevents crashes.",
+          "Explain why calling free(p) without setting p = NULL creates a dangerous dangling pointer.",
         teachBackPrompt:
           "Explain what a dangling pointer is, why it causes mysterious bugs, and the one-line habit that prevents it.",
         keyCriteria: [
@@ -1098,11 +1119,21 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
           reactionWrong:
             "Careful! Calling free(p) twice is a classic double-free crash — set p = NULL right away instead.",
         },
+        writtenCheck: {
+          question:
+            "What is a dangling pointer, why doesn't free(p) erase it automatically, and how does writing p = NULL protect your program?",
+          idealPoints: [
+            "free(p) gives the heap block back to the OS, but p still holds the old address",
+            "Dereferencing a dangling pointer reads garbage or crashes because memory may be reused",
+            "Setting p = NULL makes it safe to check with if (p != NULL) before using it",
+          ],
+          hint: "Think of the 'key to a sold house' analogy — what happens if you forget to throw away the old key?",
+        },
         steps: [
           {
             stepId: "cs201_t3_s1",
             spokenLine:
-              "When you call free on p, the heap reclaims that box — yet p still remembers the old address like a key to a sold house.",
+              "Here is one of the most famous bugs in systems programming: the dangling pointer. When you call free(p), you hand that heap memory back to the operating system so another part of your program can reuse it. The sneaky trap is that p itself still remembers the old street address, just like keeping a house key after selling the house — if you follow it later, you crash or corrupt someone else's data.",
             almyMood: "explaining",
             nodes: [
               {
@@ -1135,7 +1166,7 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
           {
             stepId: "cs201_t3_s2",
             spokenLine:
-              "The fix takes one tiny line: immediately set p equal to NULL, and check for NULL before you ever dereference.",
+              "Thankfully, the professional fix takes just one tiny habit every single time you release memory. Immediately after calling free(p), write p = NULL to wipe out that stale address. Now your code can always run a clean safety check — if p is not NULL, use it — preventing both use-after-free bugs and accidental double-free crashes.",
             almyMood: "formula_gold",
             nodes: [
               {
@@ -1184,7 +1215,7 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
         keyTakeaway:
           "SYN, SYN-ACK, and ACK synchronize both sides' starting sequence numbers before any real payload leaves.",
         guidedCheckPrompt:
-          "Draw Client and Server exchanging SYN, SYN-ACK, and ACK with sequence/ack numbers.",
+          "Explain what SYN, SYN-ACK, and ACK each accomplish and why TCP cannot stop at just two messages.",
         teachBackPrompt:
           "Explain why TCP needs 3 packets instead of 2 to open a reliable connection.",
         keyCriteria: [
@@ -1205,11 +1236,21 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
           reactionWrong:
             "Remember both sides need confirmation — without the 3rd ACK, the server never knows if its SYN-ACK arrived.",
         },
+        writtenCheck: {
+          question:
+            "Walk through the 3 packets of the TCP handshake and explain why the 3rd packet (ACK) is essential for reliability.",
+          idealPoints: [
+            "Client sends SYN with its initial sequence number",
+            "Server replies SYN-ACK confirming client's sequence + sending its own sequence number",
+            "Client sends final ACK so the server knows its own sequence number arrived safely",
+          ],
+          hint: "Ask yourself: after the server sends SYN-ACK, how does the server know the client actually heard it?",
+        },
         steps: [
           {
             stepId: "cs304_t1_s1",
             spokenLine:
-              "Before sending a single web page byte, the client knocks with a SYN packet carrying its random starting sequence number.",
+              "Before a single byte of a webpage or API call travels over TCP, both computers need to agree on how they will number every byte so nothing gets lost or scrambled. First, the client knocks on the server's door with a SYN packet carrying its random starting sequence number — let's say 100. Think of it like calling a friend and saying, 'Hey, can you hear me? I'm starting my count at 100.'",
             almyMood: "explaining",
             nodes: [
               {
@@ -1240,7 +1281,7 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
           {
             stepId: "cs304_t1_s2",
             spokenLine:
-              "Server echoes back SYN-ACK with ack 101, and Client locks it in with ACK 501. Now the reliable pipe is officially open!",
+              "Next, the server sends back a combined SYN-ACK: it acknowledges the client's 100 by asking for byte 101 next, and shares its own starting number, 500. Finally, the client replies with ACK 501 so the server knows its message arrived too. Only after all three steps finish do both sides know the channel works reliably in both directions.",
             almyMood: "formula_gold",
             nodes: [
               {
@@ -1277,7 +1318,7 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
         keyTakeaway:
           "L4 routes fast using IP/Port headers only; L7 inspects HTTP paths & cookies for smarter routing.",
         guidedCheckPrompt:
-          "Sketch a load balancer splitting traffic and contrast one strength of L4 vs. L7 routing.",
+          "Contrast what a Layer 4 vs. Layer 7 load balancer inspects and give one real scenario where you must pick Layer 7.",
         teachBackPrompt:
           "Compare L4 and L7 load balancers: what layer info each reads, and when you'd pick one over the other.",
         keyCriteria: [
@@ -1295,11 +1336,21 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
           reactionWrong:
             "Layer 4 never peeks inside the HTTP URL path — you need Layer 7 to route by `/api/video` vs `/api/auth`.",
         },
+        writtenCheck: {
+          question:
+            "Explain the trade-off between a Layer 4 load balancer and a Layer 7 load balancer. When is Layer 4 better, and when do you need Layer 7?",
+          idealPoints: [
+            "L4 only inspects IP and port — super fast with low CPU overhead and no TLS decryption required",
+            "L7 reads HTTP URLs, cookies, and headers for smart content-based routing",
+            "Use L4 for raw throughput/TCP traffic, and L7 for microservice path routing or sticky sessions",
+          ],
+          hint: "Compare reading only the address on the outside of an envelope vs. opening the letter inside!",
+        },
         steps: [
           {
             stepId: "cs304_t2_s1",
             spokenLine:
-              "Layer 4 load balancers look only at the envelope: IP address and TCP port. Super fast, minimal CPU cost.",
+              "When millions of users hit your site at once, a load balancer stands at the front door spreading requests across healthy backend servers. A Layer 4 load balancer works like a blazing-fast postal sorter: it glances only at the outside of the envelope — the IP address and TCP port — and forwards the packets straight through without ever decrypting or reading the HTTP content inside.",
             almyMood: "explaining",
             nodes: [
               {
@@ -1332,7 +1383,7 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
           {
             stepId: "cs304_t2_s2",
             spokenLine:
-              "Layer 7 opens the letter: it reads HTTP paths, cookies, and headers so it can route `/video` and `/login` to specialized pools.",
+              "A Layer 7 load balancer, on the other hand, actually opens the letter and reads the HTTP request. Because it can see the URL path, headers, and cookies, it can send requests for /video to your GPU cluster while sending /login to your authentication servers. You pay a small bit of extra CPU work, and in return you get smart, application-aware routing.",
             almyMood: "explaining",
             nodes: [
               {
@@ -1382,7 +1433,7 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
         keyTakeaway:
           "The gradient ∇L points steepest uphill, so we subtract η·∇L to roll smoothly downhill toward minimum loss.",
         guidedCheckPrompt:
-          "Write the gradient descent update rule θ_new = θ_old − η·∇L(θ) and label what the minus sign does.",
+          "Explain each piece of θₜ₊₁ = θₜ − η·∇L(θₜ) and why the minus sign is critical.",
         teachBackPrompt:
           "Explain intuitively what the gradient vector tells you and why we multiply it by a negative learning rate.",
         keyCriteria: [
@@ -1403,11 +1454,21 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
           reactionWrong:
             "Weights can be positive or negative — the minus sign simply flips the uphill gradient so we walk downhill!",
         },
+        writtenCheck: {
+          question:
+            "Imagine you are blindfolded on a foggy mountain trying to reach the lowest valley. How does each part of θₜ₊₁ = θₜ − η·∇L(θₜ) guide your next footstep?",
+          idealPoints: [
+            "∇L(θₜ) measures the steepest uphill slope under your feet",
+            "The minus sign flips that direction so you step downhill toward lower loss",
+            "η (learning rate) controls how big a stride you take each step",
+          ],
+          hint: "Break it into three pieces: direction of slope, minus sign, and stride length!",
+        },
         steps: [
           {
             stepId: "m210_t1_s1",
             spokenLine:
-              "Here is the single most tested equation in machine learning: update theta by stepping opposite the gradient times learning rate eta.",
+              "Here is the single most famous equation in all of machine learning: the gradient descent update rule. Picture standing blindfolded on a foggy mountainside where altitude equals your model's error, and your goal is to walk down to the very bottom of the valley. Every training iteration updates your parameters theta by stepping in the exact opposite direction of the slope.",
             almyMood: "formula_gold",
             nodes: [
               {
@@ -1423,7 +1484,7 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
           {
             stepId: "m210_t1_s2",
             spokenLine:
-              "Each piece has one crystal-clear job: ∇L measures the steepness, the minus flips it downhill, and eta sets how big a stride you take.",
+              "Let's unpack each piece so it feels completely intuitive. First, the gradient ∇L(θₜ) is a compass that always points straight uphill — the direction where error grows fastest. Next, the minus sign flips that compass 180 degrees so we head downhill instead. Finally, the learning rate η scales our stride length so we neither freeze in place nor leap past the valley floor.",
             almyMood: "explaining",
             nodes: [
               {
@@ -1475,7 +1536,7 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
         keyTakeaway:
           "Tiny η crawls forever; huge η bounces across the valley walls and diverges — tune η to land smoothly.",
         guidedCheckPrompt:
-          "Draw a U-shaped loss bowl showing a huge learning rate bouncing out versus a good learning rate settling in.",
+          "Explain what happens to training loss if η is way too small compared to when η is way too large.",
         teachBackPrompt:
           "Describe what happens to training loss when the learning rate is way too small versus way too large.",
         keyCriteria: [
@@ -1493,11 +1554,21 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
           reactionWrong:
             "Making η larger will bounce even harder out of the bowl — lowering η brings those steps back under control.",
         },
+        writtenCheck: {
+          question:
+            "Your neural network's loss curve is either barely moving after 50 epochs OR suddenly skyrocketing to NaN. Diagnose what η is doing in both cases!",
+          idealPoints: [
+            "Barely moving loss usually means η is too small, taking microscopic steps",
+            "Skyrocketing or NaN loss means η is too large, overshooting the valley walls and diverging",
+            "Tuning η (or using a scheduler) balances speed with stability",
+          ],
+          hint: "Picture walking down a U-shaped bowl with tiny baby steps versus giant kangaroo leaps!",
+        },
         steps: [
           {
             stepId: "m210_t2_s1",
             spokenLine:
-              "If eta is tiny like 0.00001, every step moves millimeters — safe, yes, yet training drags on forever.",
+              "Choosing the learning rate η is a classic Goldilocks problem. On the left, if you pick a tiny η like 0.00001, every update nudges your weights by a microscopic fraction of a millimeter. Your loss will technically go down safely, yet training will crawl so slowly that you could burn hours of GPU time and still stop nowhere near the minimum.",
             almyMood: "explaining",
             nodes: [
               {
@@ -1529,7 +1600,7 @@ const DEMO_PLANS: Record<string, ExcalidrawTeachingPlan> = {
           {
             stepId: "m210_t2_s2",
             spokenLine:
-              "Crank eta too high and you leap clear over the bottom of the valley, bouncing higher and higher until loss explodes!",
+              "On the right, cranking η way too high causes the exact opposite disaster. Your stride is so huge that you jump right past the bottom of the valley and land even higher up on the opposite wall. Every step bounces wider and higher in a wild zigzag until the numbers overflow into NaN and training completely diverges!",
             almyMood: "explaining",
             nodes: [
               {
@@ -1781,10 +1852,24 @@ export function gradeDemoExcalidrawSubmission(
   req: ExcalidrawGradeRequest
 ): ExcalidrawGradeResponse {
   const plan = DEMO_PLANS[lectureId];
-  const topicSpec =
-    plan?.topics.find((t) => t.topicNumber === req.topicNumber) ??
-    plan?.topics[0];
+  const resolvedScope =
+    req.scope ??
+    (req.topicNumbers && req.topicNumbers.length > 1
+      ? "selected_topics"
+      : "single_topic");
 
+  let targetTopics = plan?.topics ?? [];
+  if (resolvedScope === "whole_lecture") {
+    targetTopics = plan?.topics ?? [];
+  } else if (req.topicNumbers && req.topicNumbers.length > 0) {
+    const wanted = new Set(req.topicNumbers);
+    targetTopics = (plan?.topics ?? []).filter((t) => wanted.has(t.topicNumber));
+  } else {
+    const single = plan?.topics.find((t) => t.topicNumber === req.topicNumber);
+    targetTopics = single ? [single] : plan?.topics.slice(0, 1) ?? [];
+  }
+
+  const primaryTopic = targetTopics[0];
   const combinedText = [
     req.transcript ?? "",
     ...(req.elementSummary ?? []).map((e) => e.text ?? ""),
@@ -1795,34 +1880,46 @@ export function gradeDemoExcalidrawSubmission(
   const elementCount = req.elementSummary?.length ?? 0;
   const wordCount = combinedText.trim().split(/\s+/).filter(Boolean).length;
 
-  const criteria = topicSpec?.keyCriteria ?? [
-    "Shows the core concept clearly",
-    "Connects cause and effect",
-  ];
+  const criteria =
+    req.mode === "GUIDED_CHECK" && primaryTopic?.writtenCheck?.idealPoints?.length
+      ? primaryTopic.writtenCheck.idealPoints
+      : targetTopics.flatMap((t) =>
+          targetTopics.length > 1
+            ? t.keyCriteria.slice(0, 2).map((c) => `${t.title}: ${c}`)
+            : t.keyCriteria
+        );
 
-  // Score based on keyword overlap with keyCriteria + sketch richness
+  const effectiveCriteria =
+    criteria.length > 0
+      ? criteria
+      : ["Shows the core concept clearly", "Connects cause and effect"];
+
+  // Score based on keyword overlap with criteria + explanation depth + sketch bonus
   const matchedStrengths: string[] = [];
   const missingLinks: string[] = [];
 
-  for (const criterion of criteria) {
+  for (const criterion of effectiveCriteria) {
     const tokens = criterion
       .toLowerCase()
       .replace(/[^a-z0-9\s]/g, " ")
       .split(/\s+/)
       .filter((t) => t.length >= 4);
     const hits = tokens.filter((t) => combinedText.includes(t)).length;
-    if (hits >= 1 || (elementCount >= 3 && wordCount >= 12)) {
+    if (hits >= 1 || (elementCount >= 3 && wordCount >= 14)) {
       matchedStrengths.push(criterion);
     } else {
       missingLinks.push(criterion);
     }
   }
 
-  const ratio = criteria.length > 0 ? matchedStrengths.length / criteria.length : 0.75;
-  const sketchBonus = Math.min(24, elementCount * 6);
-  const lengthBonus = Math.min(18, Math.floor(wordCount * 1.1));
-  const rawScore = Math.round(32 + ratio * 42 + sketchBonus + lengthBonus);
-  const score = Math.max(40, Math.min(96, rawScore));
+  const ratio =
+    effectiveCriteria.length > 0
+      ? matchedStrengths.length / effectiveCriteria.length
+      : 0.75;
+  const sketchBonus = Math.min(18, elementCount * 5);
+  const lengthBonus = Math.min(24, Math.floor(wordCount * 1.15));
+  const rawScore = Math.round(34 + ratio * 44 + sketchBonus + lengthBonus);
+  const score = Math.max(42, Math.min(97, rawScore));
 
   const passed = score >= EXCALIDRAW_LIMITS.GUIDED_CHECK_PASS_SCORE;
   const examReady =
@@ -1830,28 +1927,37 @@ export function gradeDemoExcalidrawSubmission(
       ? score >= EXCALIDRAW_LIMITS.TEACH_BACK_EXAM_READY_SCORE
       : passed;
 
+  const scopeLabel =
+    resolvedScope === "whole_lecture"
+      ? "the whole lecture"
+      : targetTopics.length > 1
+        ? `your ${targetTopics.length} selected parts`
+        : primaryTopic?.title ?? "this topic";
+
   const strengths =
     matchedStrengths.length > 0
-      ? matchedStrengths
-      : ["Great start putting your thoughts onto the board!"];
+      ? matchedStrengths.slice(0, 4)
+      : ["Great start putting your understanding into your own words!"];
 
   const gentleHint =
     missingLinks.length > 0
-      ? `Try adding one quick label or arrow showing: ${missingLinks[0]}.`
+      ? `Try weaving in one clear sentence about: ${missingLinks[0]}.`
       : "Super clean intuition! You connected the core pieces like a pro.";
 
   const spokenFeedback = passed
-    ? `Awesome work! You scored ${score} out of 100 — your sketch and explanation hit the core intuition cleanly.`
-    : `Nice effort! You're at ${score} out of 100. Add one more quick label for ${missingLinks[0] ?? "the key connection"} and give it another shot!`;
+    ? `Awesome work on ${scopeLabel}! You scored ${score} out of 100 — your explanation hit the core intuition cleanly.`
+    : `Nice effort on ${scopeLabel}! You're at ${score} out of 100. Add one more clear detail about ${missingLinks[0] ?? "the key connection"} and give it another shot!`;
 
   const grade = {
     mode: req.mode,
-    topicNumber: req.topicNumber,
+    topicNumber: primaryTopic?.topicNumber ?? req.topicNumber,
+    topicNumbers: targetTopics.map((t) => t.topicNumber),
+    scope: resolvedScope,
     score,
     passed,
     examReady,
     strengths,
-    missingLinks,
+    missingLinks: missingLinks.slice(0, 4),
     gentleHint,
     spokenFeedback,
     almyMood: (passed ? "cheering" : "hint") as "cheering" | "hint",

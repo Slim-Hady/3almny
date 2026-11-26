@@ -383,36 +383,9 @@ export default function LectureWorkspacePage() {
 
   async function handleTabSelect(tabId: string) {
     if (tabId === "excalidraw") {
+      // Open Excalidraw Studio directly so the user chooses their mode FIRST & confirms inside!
       setShowExcalidrawReadyToast(false);
-
-      if (
-        isDemoLecture ||
-        isPreparing ||
-        !lectureReady ||
-        excalidrawPhase === "ready" ||
-        excalidrawPhase === "generating"
-      ) {
-        setActiveTab("excalidraw");
-        return;
-      }
-
-      if (excalidrawPhase === "checking") {
-        try {
-          const res = await fetchExcalidrawTutor(lectureId);
-          if (res.status === "ready") {
-            setExcalidrawData(res);
-            setExcalidrawPhase("ready");
-            setActiveTab("excalidraw");
-            return;
-          }
-          setExcalidrawPhase("not_generated");
-        } catch {
-          setExcalidrawPhase("not_generated");
-        }
-      }
-
-      // Not generated yet — show 3almny Pixel confirmation pop-up before starting!
-      setConfirmAction("generate_excalidraw");
+      setActiveTab("excalidraw");
       return;
     }
 
@@ -914,7 +887,7 @@ export default function LectureWorkspacePage() {
                   sessionData={excalidrawData}
                   sessionError={excalidrawError}
                   regenerating={excalidrawRegenerating}
-                  onRequestBuild={() => setConfirmAction("generate_excalidraw")}
+                  onRequestBuild={() => void runExcalidrawGeneration(false)}
                   onRequestRebuild={() =>
                     setConfirmAction("rebuild_excalidraw")
                   }

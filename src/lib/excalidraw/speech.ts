@@ -2,10 +2,53 @@
 
 export type SpeechPlaybackRate = 0.75 | 1 | 1.25;
 
+export type TutorVoiceId = "andrew" | "emma" | "brian" | "ava";
+
+export const TUTOR_VOICES: ReadonlyArray<{
+  id: TutorVoiceId;
+  label: string;
+  tagline: string;
+}> = [
+  { id: "andrew", label: "Andrew", tagline: "Warm & Natural" },
+  { id: "emma", label: "Emma", tagline: "Clear & Friendly" },
+  { id: "brian", label: "Brian", tagline: "Calm Professor" },
+  { id: "ava", label: "Ava", tagline: "Upbeat & Crisp" },
+];
+
+const VOICE_STORAGE_KEY = "3almny_tutor_voice_v1";
+
+export function getSavedTutorVoice(): TutorVoiceId {
+  if (typeof window === "undefined") return "andrew";
+  try {
+    const saved = window.localStorage.getItem(VOICE_STORAGE_KEY);
+    if (
+      saved === "andrew" ||
+      saved === "emma" ||
+      saved === "brian" ||
+      saved === "ava"
+    ) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage privacy restrictions
+  }
+  return "andrew";
+}
+
+export function saveTutorVoice(voice: TutorVoiceId): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(VOICE_STORAGE_KEY, voice);
+  } catch {
+    // Ignore storage privacy restrictions
+  }
+}
+
 export interface SpeakOptions {
   text: string;
   rate?: SpeechPlaybackRate;
   muted?: boolean;
+  voice?: TutorVoiceId;
   onStart?: () => void;
   onWordBoundary?: (wordIndex: number, charIndex: number) => void;
   onEnd?: () => void;
@@ -13,6 +56,7 @@ export interface SpeakOptions {
 
 export interface SpeechController {
   stop: () => void;
+  setRate: (rate: SpeechPlaybackRate) => void;
 }
 
 interface SpeechRecognitionResultAlternativeLike {
@@ -74,6 +118,87 @@ export function isSttSupported(): boolean {
   return Boolean(win.SpeechRecognition || win.webkitSpeechRecognition);
 }
 
+// Client-side Blob URL cache & in-flight deduplication for Neural TTS MP3s
+const MAX_CLIENT_AUDIO_CACHE = 40;
+const clientAudioCache = new Map<string, string>();
+const inFlightAudioFetches = new Map<string, Promise<string | null>>();
+let activeAudioEl: HTMLAudioElement | null = null;
+
+function buildAudioCacheKey(voice: TutorVoiceId, text: string): string {
+  return `${voice}::${text.trim()}`;
+}
+
+async function fetchNeuralAudioUrl(
+  text: string,
+  voice: TutorVoiceId,
+  signal?: AbortSignal
+): Promise<string | null> {
+  const clean = text.trim();
+  if (!clean) return null;
+  const key = buildAudioCacheKey(voice, clean);
+
+  const cached = clientAudioCache.get(key);
+  if (cached) {
+    return cached;
+  }
+
+  const existing = inFlightAudioFetches.get(key);
+  if (existing) {
+    return existing;
+  }
+
+  const promise = (async (): Promise<string | null> => {
+    try {
+      const res = await fetch("/api/v1/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: clean, voice }),
+        signal,
+      });
+      if (!res.ok) return null;
+      const contentType = res.headers.get("content-type") ?? "";
+      if (!contentType.includes("audio")) return null;
+      const blob = await res.blob();
+      if (blob.size < 128) return null;
+      const objectUrl = URL.createObjectURL(blob);
+
+      if (clientAudioCache.size >= MAX_CLIENT_AUDIO_CACHE) {
+        const oldestKey = clientAudioCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          const oldUrl = clientAudioCache.get(oldestKey);
+          clientAudioCache.delete(oldestKey);
+          if (oldUrl) URL.revokeObjectURL(oldUrl);
+        }
+      }
+      clientAudioCache.set(key, objectUrl);
+      return objectUrl;
+    } catch {
+      return null;
+    } finally {
+      inFlightAudioFetches.delete(key);
+    }
+  })();
+
+  inFlightAudioFetches.set(key, promise);
+  return promise;
+}
+
+/**
+ * Quietly pre-warms the next step's Neural MP3 audio while the current step plays,
+ * making transitions between Excalidraw steps instantaneous (0ms).
+ */
+export function prefetchTutorSpeech(
+  text: string,
+  voice: TutorVoiceId = "andrew"
+): void {
+  if (typeof window === "undefined") return;
+  const clean = text.trim();
+  if (!clean) return;
+  const key = buildAudioCacheKey(voice, clean);
+  if (clientAudioCache.has(key) || inFlightAudioFetches.has(key)) return;
+  void fetchNeuralAudioUrl(clean, voice);
+}
+
 let cachedPreferredVoice: SpeechSynthesisVoice | null = null;
 
 function pickNaturalEnglishVoice(): SpeechSynthesisVoice | null {
@@ -88,7 +213,7 @@ function pickNaturalEnglishVoice(): SpeechSynthesisVoice | null {
 
   const ranked =
     englishVoices.find((v) =>
-      /google us english|samantha|aria|jenny|natural|enhanced|daniel/i.test(
+      /google us english|samantha|aria|jenny|natural|enhanced|andrew|emma/i.test(
         v.name
       )
     ) ??
@@ -100,6 +225,16 @@ function pickNaturalEnglishVoice(): SpeechSynthesisVoice | null {
 }
 
 export function cancelTutorSpeech(): void {
+  if (activeAudioEl) {
+    try {
+      activeAudioEl.pause();
+      activeAudioEl.src = "";
+      activeAudioEl.load();
+    } catch {
+      // Ignore audio element cleanup errors
+    }
+    activeAudioEl = null;
+  }
   if (isTtsSupported()) {
     try {
       window.speechSynthesis.cancel();
@@ -110,15 +245,16 @@ export function cancelTutorSpeech(): void {
 }
 
 /**
- * Speaks a line with browser Web Speech TTS when unmuted & available,
- * or runs a deterministic silent CC reading-pace timer (~150 wpm scaled by rate)
- * when muted or when speech synthesis is unavailable.
+ * Speaks a tutor line using our studio-quality Neural TTS endpoint (`/api/v1/tts`)
+ * with instant Blob caching + live playbackRate control, gracefully falling back
+ * to browser Web Speech TTS or silent CC reading pace when muted or offline.
  */
 export function speakTutorLine(options: SpeakOptions): SpeechController {
   const {
     text,
     rate = 1,
     muted = false,
+    voice = getSavedTutorVoice(),
     onStart,
     onWordBoundary,
     onEnd,
@@ -127,18 +263,21 @@ export function speakTutorLine(options: SpeakOptions): SpeechController {
   const cleanText = text.trim();
   if (!cleanText) {
     onEnd?.();
-    return { stop: () => {} };
+    return { stop: () => {}, setRate: () => {} };
   }
 
   let stopped = false;
-  let fallbackInterval: number | null = null;
+  let currentRate: SpeechPlaybackRate = rate;
+  let audioEl: HTMLAudioElement | null = null;
+  let abortController: AbortController | null = null;
+  let beatInterval: number | null = null;
   let fallbackEndTimer: number | null = null;
   let safetyTimer: number | null = null;
 
   const cleanupTimers = () => {
-    if (fallbackInterval !== null) {
-      window.clearInterval(fallbackInterval);
-      fallbackInterval = null;
+    if (beatInterval !== null) {
+      window.clearInterval(beatInterval);
+      beatInterval = null;
     }
     if (fallbackEndTimer !== null) {
       window.clearTimeout(fallbackEndTimer);
@@ -150,17 +289,37 @@ export function speakTutorLine(options: SpeakOptions): SpeechController {
     }
   };
 
+  const cleanupAudio = () => {
+    if (audioEl) {
+      try {
+        audioEl.onplay = null;
+        audioEl.onended = null;
+        audioEl.onerror = null;
+        audioEl.pause();
+        audioEl.removeAttribute("src");
+        audioEl.load();
+      } catch {
+        // Ignore cleanup errors
+      }
+      if (activeAudioEl === audioEl) {
+        activeAudioEl = null;
+      }
+      audioEl = null;
+    }
+  };
+
   const finishOnce = () => {
     if (stopped) return;
     stopped = true;
     cleanupTimers();
+    cleanupAudio();
     onEnd?.();
   };
 
   const words = cleanText.split(/\s+/).filter(Boolean);
-  const wpm = 150 * rate;
-  const msPerWord = Math.max(170, Math.round((60_000 / wpm)));
-  const estimatedDurationMs = Math.max(2000, words.length * msPerWord + 600);
+  const wpm = 155 * currentRate;
+  const msPerWord = Math.max(165, Math.round(60_000 / wpm));
+  const estimatedDurationMs = Math.max(2400, words.length * msPerWord + 700);
 
   const startSilentCaptionTimer = () => {
     if (stopped) return;
@@ -170,7 +329,7 @@ export function speakTutorLine(options: SpeakOptions): SpeechController {
 
     onWordBoundary?.(0, 0);
 
-    fallbackInterval = window.setInterval(() => {
+    beatInterval = window.setInterval(() => {
       if (stopped) return;
       wordIdx += 1;
       if (wordIdx < words.length) {
@@ -184,77 +343,163 @@ export function speakTutorLine(options: SpeakOptions): SpeechController {
     }, estimatedDurationMs);
   };
 
-  if (muted || !isTtsSupported()) {
+  const startBrowserWebSpeechFallback = () => {
+    if (stopped) return;
+    if (!isTtsSupported()) {
+      startSilentCaptionTimer();
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const utterance = new window.SpeechSynthesisUtterance(
+        cleanText.replace(/\b3almny\b/gi, "Allimni")
+      );
+      utterance.rate = currentRate;
+      utterance.pitch = 1.02;
+      utterance.lang = "en-US";
+
+      const browserVoice = pickNaturalEnglishVoice();
+      if (browserVoice) {
+        utterance.voice = browserVoice;
+      }
+
+      let boundaryFired = false;
+      let wordCounter = 0;
+
+      utterance.onstart = () => {
+        if (stopped) return;
+        onStart?.();
+        beatInterval = window.setInterval(() => {
+          if (stopped || boundaryFired) return;
+          wordCounter += 1;
+          onWordBoundary?.(wordCounter, 0);
+        }, Math.max(240, msPerWord));
+      };
+
+      utterance.onboundary = (event) => {
+        if (stopped) return;
+        boundaryFired = true;
+        wordCounter += 1;
+        onWordBoundary?.(wordCounter, event.charIndex ?? 0);
+      };
+
+      utterance.onend = () => finishOnce();
+      utterance.onerror = () => {
+        if (stopped) return;
+        cleanupTimers();
+        startSilentCaptionTimer();
+      };
+
+      safetyTimer = window.setTimeout(() => {
+        if (!stopped) finishOnce();
+      }, Math.max(estimatedDurationMs * 2.4, 15_000));
+
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      startSilentCaptionTimer();
+    }
+  };
+
+  if (muted) {
     startSilentCaptionTimer();
     return {
       stop: () => {
         stopped = true;
         cleanupTimers();
       },
+      setRate: (nextRate) => {
+        currentRate = nextRate;
+      },
     };
   }
 
-  try {
-    window.speechSynthesis.cancel();
-    const utterance = new window.SpeechSynthesisUtterance(cleanText);
-    utterance.rate = rate;
-    utterance.pitch = 1.03;
-    utterance.lang = "en-US";
+  // Stop any prior speech cleanly before fetching/playing new Neural audio
+  cancelTutorSpeech();
+  abortController = new AbortController();
 
-    const voice = pickNaturalEnglishVoice();
-    if (voice) {
-      utterance.voice = voice;
+  void (async () => {
+    const audioUrl = await fetchNeuralAudioUrl(
+      cleanText,
+      voice,
+      abortController?.signal
+    );
+    if (stopped) return;
+
+    if (!audioUrl || typeof Audio === "undefined") {
+      startBrowserWebSpeechFallback();
+      return;
     }
 
-    let boundaryFired = false;
-    let wordCounter = 0;
+    try {
+      const el = new Audio(audioUrl);
+      el.playbackRate = currentRate;
+      el.preload = "auto";
+      audioEl = el;
+      activeAudioEl = el;
 
-    utterance.onstart = () => {
-      if (stopped) return;
-      onStart?.();
-      // Gentle synthetic beat fallback if a browser voice doesn't emit onboundary
-      fallbackInterval = window.setInterval(() => {
-        if (stopped || boundaryFired) return;
-        wordCounter += 1;
-        onWordBoundary?.(wordCounter, 0);
-      }, Math.max(260, msPerWord));
-    };
+      let beatCounter = 0;
+      el.onplay = () => {
+        if (stopped) return;
+        onStart?.();
+        onWordBoundary?.(0, 0);
+        cleanupTimers();
+        beatInterval = window.setInterval(() => {
+          if (stopped || el.paused) return;
+          beatCounter += 1;
+          const progress =
+            el.duration && Number.isFinite(el.duration) && el.duration > 0
+              ? Math.min(1, el.currentTime / el.duration)
+              : 0;
+          const approxWord = Math.min(
+            words.length - 1,
+            Math.floor(progress * words.length)
+          );
+          onWordBoundary?.(Math.max(beatCounter, approxWord), 0);
+        }, Math.max(210, Math.round(msPerWord * 0.95)));
+      };
 
-    utterance.onboundary = (event) => {
-      if (stopped) return;
-      boundaryFired = true;
-      wordCounter += 1;
-      onWordBoundary?.(wordCounter, event.charIndex ?? 0);
-    };
+      el.onended = () => {
+        finishOnce();
+      };
 
-    utterance.onend = () => {
-      finishOnce();
-    };
+      el.onerror = () => {
+        if (stopped) return;
+        cleanupTimers();
+        cleanupAudio();
+        startBrowserWebSpeechFallback();
+      };
 
-    utterance.onerror = () => {
-      // Fall back gracefully to silent CC pace if browser blocks autoplay TTS
+      safetyTimer = window.setTimeout(() => {
+        if (!stopped) finishOnce();
+      }, Math.max(estimatedDurationMs * 3, 45_000));
+
+      await el.play();
+    } catch {
       if (stopped) return;
       cleanupTimers();
+      cleanupAudio();
+      // Browser autoplay restriction or decode failure -> silent CC pace
       startSilentCaptionTimer();
-    };
-
-    // Safety net in case speechSynthesis hangs silently on a headless or locked tab
-    safetyTimer = window.setTimeout(() => {
-      if (!stopped) {
-        finishOnce();
-      }
-    }, Math.max(estimatedDurationMs * 2.4, 10_000));
-
-    window.speechSynthesis.speak(utterance);
-  } catch {
-    startSilentCaptionTimer();
-  }
+    }
+  })();
 
   return {
     stop: () => {
       stopped = true;
+      abortController?.abort();
       cleanupTimers();
+      cleanupAudio();
       cancelTutorSpeech();
+    },
+    setRate: (nextRate) => {
+      currentRate = nextRate;
+      if (audioEl) {
+        try {
+          audioEl.playbackRate = nextRate;
+        } catch {
+          // Ignore unsupported playbackRate changes
+        }
+      }
     },
   };
 }
@@ -327,7 +572,10 @@ export function startVoiceDictation(
       if (event.error === "no-speech" || event.error === "aborted") {
         return;
       }
-      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+      if (
+        event.error === "not-allowed" ||
+        event.error === "service-not-allowed"
+      ) {
         callbacks.onError?.(
           "Mic access was blocked. Allow microphone permission or type your answer below."
         );

@@ -883,24 +883,47 @@ export async function gradeExcalidrawSubmissionForUser(
   }
 
   const { plan } = extractPlanAndCompiled(planRecord.planJson);
-  const topic = plan.topics.find((t) => t.topicNumber === body.topicNumber);
 
-  if (!topic) {
+  // Resolve target topic(s) based on scope / topicNumbers (supports Whole Lecture & Specific Parts)
+  const resolvedScope =
+    body.scope ??
+    (body.topicNumbers && body.topicNumbers.length > 1
+      ? "selected_topics"
+      : "single_topic");
+
+  let targetTopics = plan.topics;
+  if (resolvedScope === "whole_lecture") {
+    targetTopics = plan.topics;
+  } else if (body.topicNumbers && body.topicNumbers.length > 0) {
+    const wantedSet = new Set(body.topicNumbers);
+    targetTopics = plan.topics.filter((t) => wantedSet.has(t.topicNumber));
+  } else {
+    targetTopics = plan.topics.filter((t) => t.topicNumber === body.topicNumber);
+  }
+
+  if (targetTopics.length === 0) {
     throw new NotFoundError(
       `Topic ${body.topicNumber} was not found in this lecture plan.`
     );
   }
 
+  const primaryTopic = targetTopics[0]!;
+  const allTopicSlides = Array.from(
+    new Set(targetTopics.flatMap((t) => t.slideNumbers))
+  ).sort((a, b) => a - b);
+
   const relevantSlidesPayload = selectRelevantSlides(
     lecture.slides,
     lecture.id,
-    topic.slideNumbers
+    allTopicSlides
   );
 
   const userPrompt = buildExcalidrawGradeUserPrompt({
     mode: body.mode,
+    scope: resolvedScope,
+    checkQuestion: body.checkQuestion,
     lectureTitle: lecture.title,
-    topic,
+    topics: targetTopics,
     transcript: trimmedTranscript,
     elementSummary: body.elementSummary,
     hasBoardImage: Boolean(cleanedPngBase64),
@@ -928,6 +951,12 @@ export async function gradeExcalidrawSubmissionForUser(
       ? score >= EXCALIDRAW_LIMITS.TEACH_BACK_EXAM_READY_SCORE
       : passed;
   const almyMood: "cheering" | "hint" = passed ? "cheering" : "hint";
+  const scopeTitle =
+    resolvedScope === "whole_lecture"
+      ? lecture.title
+      : targetTopics.length > 1
+        ? `${targetTopics.length} selected topics`
+        : primaryTopic.title;
 
   const strengths = (aiResult.data.strengths ?? [])
     .map((s) => sanitizeHandwrittenMath(s))
@@ -940,17 +969,19 @@ export async function gradeExcalidrawSubmissionForUser(
   const gentleHint =
     sanitizeHandwrittenMath(aiResult.data.gentleHint || "") ||
     (passed
-      ? "Great work! Try adding one quick example value next to your labels to lock it in."
-      : `Revisit how ${topic.title} connects its key parts and add labeled arrows between them.`);
+      ? "Great work! Try adding one quick example next to your explanation to lock it in."
+      : `Revisit how ${scopeTitle} connects its key parts and explain the main cause-and-effect link.`);
   const spokenFeedback =
     sanitizeHandwrittenMath(aiResult.data.spokenFeedback) ||
     (passed
-      ? `Awesome job on ${topic.title}! Your diagram and explanation captured the core mechanism.`
-      : `Good start on ${topic.title}! Check the hint to connect the missing link.`);
+      ? `Awesome job on ${scopeTitle}! Your explanation captured the core intuition clearly.`
+      : `Good start on ${scopeTitle}! Check the hint below to fill in the missing link.`);
 
   const grade: ExcalidrawGradeResult = {
     mode: body.mode,
-    topicNumber: body.topicNumber,
+    topicNumber: primaryTopic.topicNumber,
+    topicNumbers: targetTopics.map((t) => t.topicNumber),
+    scope: resolvedScope,
     score,
     passed,
     examReady,

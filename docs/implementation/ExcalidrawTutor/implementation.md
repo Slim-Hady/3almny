@@ -1,6 +1,6 @@
 # FR-4 (`04-excalidraw-tutor`) — Implementation Guide
 
-This document summarizes how **Excalidraw Tutor** (all 3 modes, the deterministic 3-Column Master Whiteboard Compiler, the creative 3almny Pixel Live Presenter, and the multimodal `AIHarness` upgraded to Gemini 3.5 + Gemma 4) is built in **3almny**.
+This document summarizes how **Excalidraw Tutor** (the Mode-First chooser, all 3 distinct study modes, the deterministic 3-Column Master Whiteboard Compiler, interactive on-board roaming **3almny Pixel**, studio-quality **Edge Neural TTS**, live microphone sound meter, and multimodal `AIHarness` powered by Gemini 3.5 + Gemma 4) is built in **3almny**.
 
 ---
 
@@ -9,65 +9,48 @@ This document summarizes how **Excalidraw Tutor** (all 3 modes, the deterministi
 | Layer | Files | Responsibility |
 | :--- | :--- | :--- |
 | **Database** | [`prisma/schema.prisma`](../../../prisma/schema.prisma), [`src/lib/db.ts`](../../../src/lib/db.ts) | `enum ExcalidrawMode`, `model ExcalidrawPlan` (`@unique lectureId` — `$0` repeat loads), `model ExcalidrawSession` (`@@unique([lectureId, userId, mode])` — strict 3-mode board isolation). |
-| **Shared Contract** | [`src/lib/excalidraw/types.ts`](../../../src/lib/excalidraw/types.ts), [`api-contract.md`](./api-contract.md) | Locked TypeScript DTOs, Warm Paper + Neo-Brutalist palette constants, 3-column lane coordinates, and limit constants shared by backend and frontend. |
-| **Multimodal AI Harness** | [`src/lib/ai/types.ts`](../../../src/lib/ai/types.ts), [`src/lib/ai/routes.ts`](../../../src/lib/ai/routes.ts), [`src/lib/ai/harness.ts`](../../../src/lib/ai/harness.ts), [`src/lib/ai/providers/gemini-free.ts`](../../../src/lib/ai/providers/gemini-free.ts), [`src/lib/ai/providers/opencode-go.ts`](../../../src/lib/ai/providers/opencode-go.ts), [`src/lib/ai/ocr-slide.ts`](../../../src/lib/ai/ocr-slide.ts) | Added multimodal `images?: AiInlineImage[]`, 3 tasks (`excalidraw_plan`, `excalidraw_qa`, `excalidraw_grade`), and migrated 100% of removed `gemini-2.5-*` routes to **`gemini-3.5-flash-lite`**, **`gemma-4-31b-it` / `gemma-4-26b-a4b-it`**, and **`gemini-3.5-flash`** (with OpenCode Go `gemini-4-argon` / `deepseek-v4.1-flash` in prod). |
-| **Excalidraw Backend** | [`src/lib/excalidraw/schema.ts`](../../../src/lib/excalidraw/schema.ts), [`guards.ts`](../../../src/lib/excalidraw/guards.ts), [`layout.ts`](../../../src/lib/excalidraw/layout.ts), [`prompts.ts`](../../../src/lib/excalidraw/prompts.ts), [`service.ts`](../../../src/lib/excalidraw/service.ts) | Zod schemas, slide hygiene & logistics filtering, deterministic 3-Column Master Whiteboard Compiler, right-margin Q&A slot allocator, compact-JSON prompts, DB-first caching, and Vision grading orchestration. |
+| **Shared Contract** | [`src/lib/excalidraw/types.ts`](../../../src/lib/excalidraw/types.ts), [`api-contract.md`](./api-contract.md) | Locked TypeScript DTOs (`excalidraw_plan_v2`, `WrittenCheck`, scope-aware grading), Warm Paper + Neo-Brutalist palette constants, 3-column lane coordinates, and limit constants. |
+| **Neural TTS & Live Mic** | [`src/app/api/v1/tts/route.ts`](../../../src/app/api/v1/tts/route.ts), [`src/lib/excalidraw/speech.ts`](../../../src/lib/excalidraw/speech.ts), [`src/lib/excalidraw/mic-meter.ts`](../../../src/lib/excalidraw/mic-meter.ts), [`src/components/excalidraw/LiveMicIndicator.tsx`](../../../src/components/excalidraw/LiveMicIndicator.tsx), [`next.config.ts`](../../../next.config.ts) | Free studio-quality **Microsoft Edge Neural TTS** (`msedge-tts` + `ws` externalized in `serverExternalPackages`), 4 voices (`andrew`, `emma`, `brian`, `ava`), 120-clip LRU MP3 cache (`<25ms` hits), math/`3almny -> Allimni` normalization, next-step audio prefetching, Web Speech fallback, and real-time Web Audio API 7-bar green mic equalizer (`<LiveMicIndicator />`). |
+| **Multimodal AI Harness** | [`src/lib/ai/types.ts`](../../../src/lib/ai/types.ts), [`src/lib/ai/routes.ts`](../../../src/lib/ai/routes.ts), [`src/lib/ai/harness.ts`](../../../src/lib/ai/harness.ts), [`src/lib/ai/providers/gemini-free.ts`](../../../src/lib/ai/providers/gemini-free.ts), [`src/lib/ai/providers/opencode-go.ts`](../../../src/lib/ai/providers/opencode-go.ts), [`src/lib/ai/ocr-slide.ts`](../../../src/lib/ai/ocr-slide.ts) | Multimodal `images?: AiInlineImage[]`, 3 tasks (`excalidraw_plan`, `excalidraw_qa`, `excalidraw_grade`), and 100% migration off removed `gemini-2.5-*` to **`gemini-3.5-flash-lite`**, **`gemma-4-31b-it` / `gemma-4-26b-a4b-it`**, and **`gemini-3.5-flash`**. |
+| **Excalidraw Backend** | [`src/lib/excalidraw/schema.ts`](../../../src/lib/excalidraw/schema.ts), [`guards.ts`](../../../src/lib/excalidraw/guards.ts), [`layout.ts`](../../../src/lib/excalidraw/layout.ts), [`prompts.ts`](../../../src/lib/excalidraw/prompts.ts), [`service.ts`](../../../src/lib/excalidraw/service.ts) | Zod schemas (`spokenLine` up to 1200 chars, `WrittenCheckSchema`, multi-topic/whole-lecture grading), deterministic 3-Column Compiler, `normalizeWrittenCheck()` fallback guarantee, right-margin Q&A allocator, and DB-first caching. |
 | **REST API** | [`src/app/api/v1/lectures/[id]/excalidraw/route.ts`](../../../src/app/api/v1/lectures/%5Bid%5D/excalidraw/route.ts), [`plan/route.ts`](../../../src/app/api/v1/lectures/%5Bid%5D/excalidraw/plan/route.ts), [`qa/route.ts`](../../../src/app/api/v1/lectures/%5Bid%5D/excalidraw/qa/route.ts), [`grade/route.ts`](../../../src/app/api/v1/lectures/%5Bid%5D/excalidraw/grade/route.ts), [`session/route.ts`](../../../src/app/api/v1/lectures/%5Bid%5D/excalidraw/session/route.ts) | Authenticated, lecture-scoped endpoints (`GET` state, `POST /plan`, `POST /qa`, `POST /grade`, `PUT /session`). |
-| **Frontend Studio & 3almny Presenter** | [`src/lib/excalidraw/client.ts`](../../../src/lib/excalidraw/client.ts), [`speech.ts`](../../../src/lib/excalidraw/speech.ts), [`src/lib/demo/demo-excalidraw.ts`](../../../src/lib/demo/demo-excalidraw.ts), [`src/components/excalidraw/ExcalidrawCanvasInner.tsx`](../../../src/components/excalidraw/ExcalidrawCanvasInner.tsx), [`ExcalidrawCanvas.tsx`](../../../src/components/excalidraw/ExcalidrawCanvas.tsx), [`AlmyLiveTutorOverlay.tsx`](../../../src/components/excalidraw/AlmyLiveTutorOverlay.tsx), [`AlmyTutorPopup.tsx`](../../../src/components/excalidraw/AlmyTutorPopup.tsx), [`ExcalidrawCaptionBar.tsx`](../../../src/components/excalidraw/ExcalidrawCaptionBar.tsx), [`ExcalidrawStudio.tsx`](../../../src/components/excalidraw/ExcalidrawStudio.tsx), [`src/app/lectures/[id]/page.tsx`](../../../src/app/lectures/%5Bid%5D/page.tsx) | SSR-safe `@excalidraw/excalidraw@0.18.1` whiteboard, 3-mode workspace, progressive micro-drawing + Web Speech TTS/STT (`$0`), Bird's-Eye Map, 3almny Pixel Chalk-Ledge Presenter, and Retro 8-Bit Comic Pop-Up Windows. |
+| **Frontend Studio & Roaming 3almny** | [`src/lib/excalidraw/client.ts`](../../../src/lib/excalidraw/client.ts), [`src/lib/demo/demo-excalidraw.ts`](../../../src/lib/demo/demo-excalidraw.ts), [`src/components/excalidraw/ExcalidrawCanvasInner.tsx`](../../../src/components/excalidraw/ExcalidrawCanvasInner.tsx), [`ExcalidrawCanvas.tsx`](../../../src/components/excalidraw/ExcalidrawCanvas.tsx), [`AlmyLiveTutorOverlay.tsx`](../../../src/components/excalidraw/AlmyLiveTutorOverlay.tsx), [`AlmyTutorPopup.tsx`](../../../src/components/excalidraw/AlmyTutorPopup.tsx), [`ExcalidrawCaptionBar.tsx`](../../../src/components/excalidraw/ExcalidrawCaptionBar.tsx), [`ExcalidrawStudio.tsx`](../../../src/components/excalidraw/ExcalidrawStudio.tsx), [`src/app/lectures/[id]/page.tsx`](../../../src/app/lectures/%5Bid%5D/page.tsx) | Mode-First Chooser + Confirm flow, SSR-safe `@excalidraw/excalidraw@0.18.1` canvas with `getElementsStageAnchor()`, roaming 3almny Pixel presenter, Voice Picker, Guided Check MCQ+Written popup, and Teach It Back Scope Picker. |
 
 ---
 
-## 2. How the Super-Organized 3-Column Whiteboard Works
+## 2. Mode-First Chooser & Exact Separation of All 3 Modes
 
-Rather than letting an LLM guess raw pixel coordinates (which causes overlapping boxes and tangled arrows), the LLM outputs a compact **Semantic Teaching Plan** (`ExcalidrawTeachingPlan`), and our deterministic compiler ([`layout.ts`](../../../src/lib/excalidraw/layout.ts)) lays out every element mathematically across three locked lanes:
-
-1. **Column 1 — Chapter Index Spine (`x: 0..140`):** Numbered Butter pill (`01`, `02`, …) + slide range label (`Slides 2–6`), connected vertically by a dashed ochre spine rail so Bird's-Eye Map reads like a clean study roadmap.
-2. **Column 2 — Main Teaching Lane (`x: 180..1360`, fixed `1180px`):**
-   - Each topic lives inside a softly tinted Topic Section Frame (`72px` padding, `220px` vertical gap between topics) with a clean header (`01 · Topic Title` + `Slides X–Y`) and a dedicated Warm Butter **`★ Key Takeaway`** strip pinned at the bottom.
-   - Supports **8 distinct visual patterns** (`flow`, `fan_out`, `convergence`, `compare`, `timeline`, `tree`, `cycle`, `formula_breakdown`) — never a monotonous vertical list.
-   - Keeps `<30%` boxed text via free-floating `Virgil` annotations, highlights key formulas in Dark Chalkboard (`#232326`) cards with crisp Unicode math (`sanitizeHandwrittenMath` turns `S_{t+1}` → `Sₜ₊₁`, `\gamma` → `γ`, `->` → `→`), runs a deterministic repulsion pass guaranteeing **0 overlaps**, and attaches valid `startBinding`/`endBinding` IDs to every arrow.
-3. **Column 3 — Right-Margin Q&A Lane (`x: 1480..1920`, `+120px` gutter):**
-   - Every **Pause & Ask** response spawns a lavender `Q&A · Topic 0N` card (plus optional 1–3 mini-nodes) via `allocateQaMarginSlot()`, stacked vertically below prior Q&As (`+40px` gap) with a dashed lavender arrow pointing back to the active diagram node—guaranteed never to collide with Column 2.
-
----
-
-## 3. All 3 Modes & Board Isolation
+Clicking **`2. Excalidraw Tutor`** opens the **Mode Chooser + Confirm** screen first (`excalidraw-mode-chooser`) so learners choose *how* they want to study before launching (or building once & saving permanently if un-generated):
 
 - **`2.1 Live Tutor` (`LIVE_TUTOR`):**
-  - Progressive step-by-step micro-drawing (`180ms` batches) synced with Browser Web Speech TTS (`window.speechSynthesis` at `0.75× / 1× / 1.25×`), live YouTube-style `CC` bar (default ON), **Bird's-Eye Map** zoom toggle, and **Pause & Ask** (Mic or Type → Col 3 lavender margin card).
-  - Non-destructive canvas updates preserve student doodles (`source: "student" | "student_voice"`) across AI steps.
+  - Pure progressive step-by-step whiteboard walkthrough with warm, simple 3–4 sentence Neural TTS narrations (45–85 words), scrollable dark `CC` bar, Neural Voice Picker, Bird's-Eye Map, roaming 3almny Pixel, and **Pause & Ask** anytime (Col 3 lavender margin card).
+  - **Zero interrupting quiz pop-ups** — advances smoothly topic-to-topic.
 - **`2.2 Guided Check` (`GUIDED_CHECK`):**
-  - Seeds the topic's starting frame on an isolated canvas; students sketch directly on Excalidraw and optionally click **Speak Sticky Note** (Web Speech STT drops live Virgil sticky notes straight onto the board) or **Type Explanation**, then click **Check My Work** for Multimodal Vision grading (`score/100`, Strengths, Missing Links, 3almny Hint).
+  - Same live whiteboard walkthrough + Neural TTS + Pause & Ask anytime, **PLUS** an interactive retro comic pop-up (`guided_check`) automatically after each explained topic (and on-demand via **`Pop Question`** / **`Check Topic Now`**).
+  - Contains **BOTH** `1. Quick MCQ` (`[A]/[B]` instant reaction + confetti) **AND** `2. Written Question` (voice with live green mic meter or typed, graded inline by 3almny with `score/100` + actionable tip).
 - **`2.3 Teach It Back` (`TEACH_BACK`):**
-  - Opens a strictly isolated **blank Warm Paper canvas** (`@@unique([lectureId, userId, mode])`) so Mode 2.1 notes are never touched. Grades the student's exported board PNG + explanation into an **Exam Readiness Score (`0–100`)**.
+  - Strictly isolated **blank Warm Paper whiteboard** with an explicit **Scope Picker** (`Whole Lecture (All N Topics)` vs `Specific Part(s)` multi-select topic chips).
+  - Prominent **`Open Mic & Teach`** button with real-time **`<LiveMicIndicator />`** (vivid green pulse + 7-bar audio equalizer + muted-mic amber warning) that drops Virgil sticky notes straight onto the canvas, optional typing/sketching, and AI **Exam Readiness Score (`0–100`)**.
 
 ---
 
-## 4. Creative 3almny Pixel Live Presenter & Comic Pop-Ups (`$0` Extra Tokens)
+## 3. Studio-Quality Neural Voice (`POST /api/v1/tts`)
 
-- **Chalk-Ledge Presenter ([`AlmyLiveTutorOverlay.tsx`](../../../src/components/excalidraw/AlmyLiveTutorOverlay.tsx)):** Docked bottom-left on a warm ochre chalk ledge with pixel chalk sticks. Bobs rhythmically on speech word boundaries, bursts pixel chalk-dust sparkles when new diagram steps land, flashes an **`★ EXAM GOLD`** sign on dark chalkboard formula beats, and opens a cheeky **Boop Menu** on click (Pause & Ask, Replay Step, Speed, Minimize). While `ExcalidrawStudio` is open, `body[data-almy-stage-presenter="active"]` cleanly hides the global bottom-right `AlmyMascot` so controls stay 100% unobstructed.
-- **Retro 8-Bit Comic Pop-Up Windows ([`AlmyTutorPopup.tsx`](../../../src/components/excalidraw/AlmyTutorPopup.tsx)):**
-  1. **Mid-Lesson Brain Check (`pop_check`):** Pops automatically at the end of a topic with typewriter question text, `[A]`/`[B]` intuition chips, instant pixel confetti burst on right answer, or gentle hint + **Replay Topic** / **Ask 3almny** on wrong answer (`$0` — pre-baked in the plan!).
-  2. **Pause & Ask Window (`pause_and_ask`):** Mic + Type input, thinking sprite, instant lavender Col 3 pin confirmation, **Stay on Margin Note** / **Resume Lesson**.
-  3. **Exam Readiness & Grade Cut-In (`grade_feedback`):** Animated score meter, pixel confetti burst on pass, Mint **Strengths**, Butter **Missing Links**, and **3almny Hint**.
+- Replaces robotic browser `eSpeak` with free **Microsoft Edge Neural TTS** (`en-US-AndrewMultilingualNeural`, `Emma`, `Brian`, `Ava`) via IPv4-forced `https.Agent`.
+- Normalizes whiteboard notation (`3almny -> Allimni`, `Sₜ₊₁ -> S of t plus 1`, `∇L -> the gradient of L`, `&x -> address of x`, `*p -> dereference p`, Greek symbols).
+- Bounded 120-clip server LRU cache returns replays in **`~21ms`**; client prefetches the upcoming step (`prefetchTutorSpeech`) so step-to-step transitions have **0ms audio wait**; live `playbackRate` (`0.75× / 1× / 1.25×`) adjusts smoothly mid-sentence without restarting.
 
 ---
 
-## 5. Multimodal `AIHarness` & Gemini 3.5 / Gemma 4 Routing
+## 4. Super-Organized 3-Column Whiteboard & Roaming 3almny Pixel
 
-All Excalidraw AI calls flow through `AIHarness.run()` with SSE streaming (`:streamGenerateContent?alt=sse`), IPv4-forced HTTPS, Zod validation + self-healing retry, and `AiTelemetry` logging:
-
-- **Gemini 3.5 & Gemma 4 Compatibility (`gemini-free.ts` & `ocr-slide.ts`):**
-  - `gemini-3.5-*` requires `thinkingConfig: { thinkingLevel: "minimal" }` (legacy `thinkingBudget: 0` returns HTTP 400 `INVALID_ARGUMENT`).
-  - `gemma-4-*` (`gemma-4-31b-it`, `gemma-4-26b-a4b-it`) folds system instructions into the user prompt, omits `responseMimeType`, and strips `part.thought === true` chunks before JSON extraction.
-- **Empirical Dev-Free Routing (`routes.ts`):**
-  - Live Gate 1 probing showed `gemini-3.5-flash-lite` responds in **`1.1–6.4s`** with zero retries and strong multimodal Vision accuracy, whereas `gemini-3.5-flash` hit 30s idle timeouts on free tier. Ordering `gemini:gemini-3.5-flash-lite` → `gemini:gemma-4-*` → `gemini:gemini-3.5-flash` cut dev-free latency by **6×** while preserving full failover.
+- **3 Locked Columns:** Col 1 Chapter Index Spine (`x: 0..140`), Col 2 Main Teaching Lane (`x: 180..1360`, 8 visual patterns, dark chalkboard `#232326` formulas, bottom `★ Key Takeaway` strip, 0 overlaps), Col 3 Right-Margin Q&A Lane (`x: 1480..1920`, lavender cards with dashed anchor arrows).
+- **Roaming 3almny Pixel (`AlmyLiveTutorOverlay.tsx`):** `ExcalidrawCanvasInner.getElementsStageAnchor(ids)` projects the active step's scene bounding box into stage pixels so 3almny physically glides beside the active diagram/formula with a coral pointer arrow (`←`/`→`), chalk sparkles, and `★ EXAM GOLD` sign on desktop/tablet (`>= 640px`), automatically parking cleanly at bottom-left on mobile (`< 640px`) or whenever the user toggles **"Park in Corner"**.
 
 ---
 
-## 6. Key Real-World Fixes Caught & Resolved During QA
+## 5. Key Real-World Fixes Caught & Resolved During QA
 
-1. **Cached `POST /plan` Query Optimization ([`service.ts`](../../../src/lib/excalidraw/service.ts)):** Deferred loading `prisma.slide.findMany()` until *after* checking `prisma.excalidrawPlan.findUnique()`, cutting repeat `POST /plan` cache hit latency from **`80ms` → `17ms`** (`$0`).
-2. **Motion v12 3-Keyframe Spring Crash ([`AlmyLiveTutorOverlay.tsx`](../../../src/components/excalidraw/AlmyLiveTutorOverlay.tsx)):** Playwright QA caught an uncaught `Error: Only two keyframes currently supported with spring and inertia animations` when `mood === "cheering"` animated `y: [0, -6, 0]` with `type: "spring"`. Switched `cheering` to `type: "tween"` (`0.5s`, `easeInOut`) — eliminating the crash completely.
-3. **Bottom-Right Global Mascot Overlap ([`AlmyMascot.tsx`](../../../src/components/mascot/AlmyMascot.tsx), [`globals.css`](../../../src/app/globals.css), [`ExcalidrawStudio.tsx`](../../../src/components/excalidraw/ExcalidrawStudio.tsx)):** Hid the global bottom-right floating mascot whenever the Excalidraw stage is active so the `Pause & Ask` button and caption bar are 100% clear.
-4. **Confirm-Before-Generate UX ([`ExcalidrawStudio.tsx`](../../../src/components/excalidraw/ExcalidrawStudio.tsx)):** Switching to Tab 2 on an un-generated real lecture opens an `AlmyConfirmModal` (previewing the 3 modes & slide count) instead of auto-spending AI tokens, while cached plans open instantaneously (`~20ms`, `$0`).
+1. **Next.js `ws` Bundling Fix for Edge Neural TTS ([`next.config.ts`](../../../next.config.ts)):** Live `/api/v1/tts` testing caught `TypeError: bufferUtil.mask is not a function` when Turbopack bundled `ws` inside `msedge-tts`. Adding `"msedge-tts"` and `"ws"` to `serverExternalPackages` resolved it immediately (`HTTP 200 audio/mpeg`, `36KB` valid 48kbps/24kHz MP3, `21ms` LRU cache hits).
+2. **Mobile `<640px` Roaming Auto-Park ([`ExcalidrawCanvasInner.tsx`](../../../src/components/excalidraw/ExcalidrawCanvasInner.tsx)):** Visual screenshot QA on `390×844` spotted that the roaming 3almny card sat over the right half of small scaled-down mobile cards. Returning `null` from `getElementsStageAnchor` when `rect.width < 640` cleanly parks 3almny on the bottom-left chalk ledge on phones while preserving full roaming on tablet/desktop.
+3. **Cached `POST /plan` Query Optimization & Motion v12 Safety:** Deferred `prisma.slide.findMany()` until after cache lookup (`17–45ms` cache hits), and used `type: "tween"` for all 3-keyframe mascot animations.

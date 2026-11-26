@@ -1,5 +1,5 @@
 export const EXCALIDRAW_SCHEMA_VERSION = "1.0" as const;
-export const EXCALIDRAW_PLAN_PROMPT_VERSION = "excalidraw_plan_v1" as const;
+export const EXCALIDRAW_PLAN_PROMPT_VERSION = "excalidraw_plan_v2" as const;
 export const EXCALIDRAW_QA_PROMPT_VERSION = "excalidraw_qa_v1" as const;
 export const EXCALIDRAW_GRADE_PROMPT_VERSION = "excalidraw_grade_v1" as const;
 
@@ -29,10 +29,10 @@ export const EXCALIDRAW_LIMITS = {
   MAX_NODE_LABEL_LENGTH: 48,
   MAX_NODE_SUBLABEL_LENGTH: 72,
   MAX_EDGE_LABEL_LENGTH: 28,
-  MAX_SPOKEN_LINE_LENGTH: 320,
+  MAX_SPOKEN_LINE_LENGTH: 900,
   MAX_KEY_TAKEAWAY_LENGTH: 200,
   MAX_QUESTION_LENGTH: 600,
-  MAX_TRANSCRIPT_LENGTH: 4000,
+  MAX_TRANSCRIPT_LENGTH: 10000,
   MAX_TRANSCRIPT_ENTRIES: 200,
   MAX_BOARD_PNG_BYTES: 4 * 1024 * 1024,
   CHUNK_STUDY_SLIDE_THRESHOLD: 22,
@@ -219,6 +219,12 @@ export interface QuickPopCheck {
   reactionWrong: string;
 }
 
+export interface WrittenCheck {
+  question: string;
+  idealPoints: string[];
+  hint: string;
+}
+
 export interface ExcalidrawTopicSpec {
   topicNumber: number;
   title: string;
@@ -229,6 +235,7 @@ export interface ExcalidrawTopicSpec {
   teachBackPrompt: string;
   keyCriteria: string[];
   quickPopCheck?: QuickPopCheck | null;
+  writtenCheck?: WrittenCheck | null;
   steps: ExcalidrawStepSpec[];
 }
 
@@ -356,6 +363,7 @@ export interface CompiledTopicLayout {
   visualPattern: VisualPattern;
   keyTakeaway: string;
   quickPopCheck?: QuickPopCheck | null;
+  writtenCheck?: WrittenCheck | null;
   guidedCheckPrompt: string;
   teachBackPrompt: string;
   keyCriteria: string[];
@@ -390,6 +398,8 @@ export interface ExcalidrawQaEntry {
 export interface ExcalidrawGradeResult {
   mode: ExcalidrawGradeMode;
   topicNumber: number;
+  topicNumbers?: number[];
+  scope?: "single_topic" | "selected_topics" | "whole_lecture";
   score: number;
   passed: boolean;
   examReady: boolean;
@@ -526,6 +536,12 @@ export interface ExcalidrawGradeElementSummary {
 export interface ExcalidrawGradeRequest {
   mode: ExcalidrawGradeMode;
   topicNumber: number;
+  /** Optional list of topics to grade (e.g. Teach It Back multi-part or whole lecture). */
+  topicNumbers?: number[];
+  /** Evaluation scope for Teach It Back or Guided Check. */
+  scope?: "single_topic" | "selected_topics" | "whole_lecture";
+  /** Specific written question asked in Guided Check pop-up. */
+  checkQuestion?: string;
   /** Base64 PNG string (raw base64 or data:image/png;base64,... prefix tolerated & stripped server-side). */
   boardPngBase64?: string;
   transcript: string;

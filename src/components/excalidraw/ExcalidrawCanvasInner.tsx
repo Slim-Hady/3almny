@@ -20,6 +20,12 @@ export interface ExcalidrawSceneSnapshot {
   appState: SerializedExcalidrawAppState;
 }
 
+export interface StageAnchorPoint {
+  x: number;
+  y: number;
+  side: "left" | "right";
+}
+
 export interface ExcalidrawCanvasHandle {
   updateSceneNonDestructive: (aiElements: CompiledExcalidrawElement[]) => void;
   replaceSceneElements: (
@@ -28,6 +34,7 @@ export interface ExcalidrawCanvasHandle {
   ) => void;
   scrollToElements: (ids: string[], animate?: boolean) => void;
   scrollToOverview: (animate?: boolean) => void;
+  getElementsStageAnchor: (ids: string[]) => StageAnchorPoint | null;
   dropVoiceStickyNote: (
     text: string,
     topicBounds?: BoardBounds,
@@ -45,6 +52,7 @@ export interface ExcalidrawCanvasInnerProps {
   initialAppState?: SerializedExcalidrawAppState;
   onApiReady?: () => void;
   onSceneChange?: (snapshot: ExcalidrawSceneSnapshot) => void;
+  onViewportChange?: () => void;
 }
 
 function wrapStickyText(text: string, maxChars = 28): string {
@@ -104,15 +112,20 @@ export default function ExcalidrawCanvasInner({
   initialAppState,
   onApiReady,
   onSceneChange,
+  onViewportChange,
 }: ExcalidrawCanvasInnerProps) {
   const [excalidrawAPI, setExcalidrawAPI] =
     useState<ExcalidrawImperativeAPI | null>(null);
+  const hostRef = useRef<HTMLDivElement | null>(null);
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const isProgrammaticRef = useRef(false);
   const lastFingerprintRef = useRef<string>("");
+  const lastViewportKeyRef = useRef<string>("");
+  const viewportRafRef = useRef<number | null>(null);
   const stickyCountRef = useRef(0);
   const onSceneChangeRef = useRef(onSceneChange);
   const onApiReadyRef = useRef(onApiReady);
+  const onViewportChangeRef = useRef(onViewportChange);
 
   useEffect(() => {
     onSceneChangeRef.current = onSceneChange;
@@ -121,6 +134,18 @@ export default function ExcalidrawCanvasInner({
   useEffect(() => {
     onApiReadyRef.current = onApiReady;
   }, [onApiReady]);
+
+  useEffect(() => {
+    onViewportChangeRef.current = onViewportChange;
+  }, [onViewportChange]);
+
+  useEffect(() => {
+    return () => {
+      if (viewportRafRef.current !== null) {
+        window.cancelAnimationFrame(viewportRafRef.current);
+      }
+    };
+  }, []);
 
   const handleApiMount = useCallback((api: ExcalidrawImperativeAPI) => {
     apiRef.current = api;
@@ -218,6 +243,81 @@ export default function ExcalidrawCanvasInner({
         } catch {
           api.scrollToContent(scene, { fitToViewport: true, animate });
         }
+      },
+
+      getElementsStageAnchor: (ids) => {
+        const api = apiRef.current;
+        const host = hostRef.current;
+        if (!api || !host || ids.length === 0) return null;
+
+        const rect = host.getBoundingClientRect();
+        if (rect.width < 320 || rect.height < 260) return null;
+
+        const idSet = new Set(ids);
+        const scene = api.getSceneElements().filter((el) => !el.isDeleted && idSet.has(el.id));
+        if (scene.length === 0) return null;
+
+        // Prefer primary diagram nodes/boxes over connector arrows so 3almny stands beside the concept!
+        const nonArrowTargets = scene.filter(
+          (el) => el.type !== "arrow" && el.type !== "line"
+        );
+        const targets = nonArrowTargets.length > 0 ? nonArrowTargets : scene;
+
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const el of targets) {
+          minX = Math.min(minX, el.x);
+          minY = Math.min(minY, el.y);
+          maxX = Math.max(maxX, el.x + Math.max(20, el.width));
+          maxY = Math.max(maxY, el.y + Math.max(20, el.height));
+        }
+
+        const appState = api.getAppState() as unknown as {
+          scrollX?: number;
+          scrollY?: number;
+          zoom?: { value?: number };
+        };
+        const scrollX = typeof appState.scrollX === "number" ? appState.scrollX : 0;
+        const scrollY = typeof appState.scrollY === "number" ? appState.scrollY : 0;
+        const zoom = typeof appState.zoom?.value === "number" ? appState.zoom.value : 1;
+
+        const screenMinX = (minX + scrollX) * zoom;
+        const screenMaxX = (maxX + scrollX) * zoom;
+        const screenMidY = ((minY + maxY) / 2 + scrollY) * zoom;
+
+        // On narrow mobile screens (<640px), let 3almny park neatly in the corner so small diagrams stay unobstructed
+        if (rect.width < 640) return null;
+
+        const badgeW = 196;
+        const badgeH = 98;
+        const padX = 16;
+        const topSafe = 74;
+        const bottomSafe = rect.height - badgeH - 18;
+
+        // Place beside the active node: prefer right side pointing left; else left side pointing right
+        let x: number;
+        let side: "left" | "right";
+        if (screenMaxX + 18 + badgeW <= rect.width - padX) {
+          x = Math.max(padX, screenMaxX + 16);
+          side = "right";
+        } else if (screenMinX - 18 - badgeW >= padX) {
+          x = Math.min(rect.width - badgeW - padX, screenMinX - badgeW - 16);
+          side = "left";
+        } else {
+          // Safe edge anchor near node's vertical level without covering the center
+          x = rect.width - badgeW - padX;
+          side = "right";
+        }
+
+        const y = Math.max(topSafe, Math.min(bottomSafe, screenMidY - badgeH / 2));
+
+        return {
+          x: Math.round(x),
+          y: Math.round(y),
+          side,
+        };
       },
 
       dropVoiceStickyNote: (text, topicBounds, topicNumber = 1) => {
@@ -493,6 +593,7 @@ export default function ExcalidrawCanvasInner({
 
   return (
     <div
+      ref={hostRef}
       data-testid="excalidraw-canvas-host"
       className="h-full w-full [&_.excalidraw]:!font-sans [&_.excalidraw_.App-menu_top]:!z-10 [&_.excalidraw_.HintViewer]:!hidden [&_.excalidraw_.library-menu-control-button]:!hidden"
     >
@@ -523,6 +624,22 @@ export default function ExcalidrawCanvasInner({
           },
         }}
         onChange={(elements, appState) => {
+          const stateRec = appState as unknown as {
+            scrollX?: number;
+            scrollY?: number;
+            zoom?: { value?: number };
+          };
+          const vpKey = `${Math.round(stateRec.scrollX ?? 0)}:${Math.round(stateRec.scrollY ?? 0)}:${Math.round((stateRec.zoom?.value ?? 1) * 100)}`;
+          if (vpKey !== lastViewportKeyRef.current) {
+            lastViewportKeyRef.current = vpKey;
+            if (viewportRafRef.current === null) {
+              viewportRafRef.current = window.requestAnimationFrame(() => {
+                viewportRafRef.current = null;
+                onViewportChangeRef.current?.();
+              });
+            }
+          }
+
           if (isProgrammaticRef.current) return;
           const typedElements =
             elements as unknown as CompiledExcalidrawElement[];

@@ -58,7 +58,7 @@ export const ExcalidrawEdgeSpecSchema = z.object({
 
 export const ExcalidrawStepSpecSchema = z.object({
   stepId: z.string().trim().min(1).max(64),
-  spokenLine: z.string().trim().min(1).max(600),
+  spokenLine: z.string().trim().min(1).max(1200),
   almyMood: z
     .enum(["explaining", "formula_gold", "question", "pop_quiz"])
     .catch("explaining")
@@ -93,6 +93,17 @@ export const QuickPopCheckSchema = z.object({
     .default("Close! Trace the diagram arrows once more to see why."),
 });
 
+export const WrittenCheckSchema = z.object({
+  question: z.string().trim().min(1).max(320),
+  idealPoints: z.array(z.string().trim().min(1).max(180)).max(4).default([]),
+  hint: z
+    .string()
+    .trim()
+    .max(240)
+    .catch("Think about the main arrow connecting the two boxes on the board.")
+    .default("Think about the main arrow connecting the two boxes on the board."),
+});
+
 export const ExcalidrawTopicSpecSchema = z.object({
   topicNumber: z.coerce.number().int().min(1).default(1),
   title: z.string().trim().min(1).max(140),
@@ -111,15 +122,16 @@ export const ExcalidrawTopicSpecSchema = z.object({
     .trim()
     .min(1)
     .max(360)
-    .default("Sketch the core components and arrows, then explain how they connect."),
+    .default("Explain the core mechanism and how the key parts connect in your own words."),
   teachBackPrompt: z
     .string()
     .trim()
     .min(1)
     .max(360)
-    .default("Teach this concept from scratch on the blank board with a clear diagram."),
+    .default("Teach this concept from scratch in your own words with a clear sketch if helpful."),
   keyCriteria: z.array(z.string().trim().min(1).max(200)).default([]),
   quickPopCheck: QuickPopCheckSchema.nullable().optional().catch(null).default(null),
+  writtenCheck: WrittenCheckSchema.nullable().optional().catch(null).default(null),
   steps: z.array(ExcalidrawStepSpecSchema).min(1).max(12),
 });
 
@@ -209,6 +221,11 @@ export const ExcalidrawGradeElementSummarySchema = z.object({
 export const ExcalidrawGradeRequestSchema = z.object({
   mode: z.enum(["GUIDED_CHECK", "TEACH_BACK"]),
   topicNumber: z.coerce.number().int().min(1),
+  topicNumbers: z.array(z.coerce.number().int().min(1)).max(12).optional(),
+  scope: z
+    .enum(["single_topic", "selected_topics", "whole_lecture"])
+    .optional(),
+  checkQuestion: z.string().trim().max(400).optional(),
   boardPngBase64: z.string().max(6_500_000).optional(),
   transcript: z
     .string()

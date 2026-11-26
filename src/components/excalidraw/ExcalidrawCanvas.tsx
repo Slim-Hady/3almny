@@ -6,9 +6,14 @@ import type {
   ExcalidrawCanvasHandle,
   ExcalidrawCanvasInnerProps,
   ExcalidrawSceneSnapshot,
+  StageAnchorPoint,
 } from "@/components/excalidraw/ExcalidrawCanvasInner";
 
-export type { ExcalidrawCanvasHandle, ExcalidrawSceneSnapshot };
+export type {
+  ExcalidrawCanvasHandle,
+  ExcalidrawSceneSnapshot,
+  StageAnchorPoint,
+};
 
 const ExcalidrawCanvasInner = dynamic(
   () => import("@/components/excalidraw/ExcalidrawCanvasInner"),
