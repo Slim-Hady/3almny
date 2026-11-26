@@ -1,112 +1,141 @@
-# Deploy 3almny for Free (GitHub Student Developer Pack)
+# Deploy 3almny for Free (GitHub Student Developer Pack — 2026)
 
-Deploy **3almny** 24/7 with automatic HTTPS, a custom `.me` domain, PostgreSQL, `pdftoppm`, and headless Chromium PDF export for **\$0 for 12 months** using the **GitHub Student Developer Pack**.
+Deploy **3almny** 24/7 with automatic HTTPS, a custom `.me` domain, PostgreSQL, `pdftoppm`, and headless Chromium PDF export for **\$0** with **no credit card required** using the **GitHub Student Developer Pack**.
+
+*(Note: DigitalOcean left the GitHub Student Developer Pack on July 31, 2026 — **Microsoft Azure for Students** is now the best VPS perk in the pack and needs no credit card.)*
 
 ---
 
-## Stack (\$0 Total)
+## Stack (\$0 Total, No Credit Card)
 
-| Service | Pack Benefit | Cost |
+| Service | Student Pack Benefit | Cost |
 |---|---|---|
-| **DigitalOcean Droplet** (Ubuntu 24.04 · 2 GB RAM / 1 vCPU) | **\$200 credit** (valid 1 year) — `\$12/mo × 12 = \$144` | **\$0** |
-| **Namecheap `.me` Domain** (e.g. `3almny.me`) | **Free 1-year `.me` domain + SSL** | **\$0** |
-| **PostgreSQL 16 + Caddy HTTPS** | Runs inside Docker on your Droplet via `compose.prod.yaml` | **\$0** |
+| **Microsoft Azure for Students** (Ubuntu 24.04 Linux VM) | **\$100/year credit** + **750 free hrs/mo** for `Standard_B2ats_v2` | **\$0** |
+| **Namecheap (`nc.me`)** | **Free 1-year `.me` domain** *(no organization needed)* | **\$0** |
+| **PostgreSQL 16 + Caddy HTTPS** | Runs in Docker on your Azure VM via `compose.prod.yaml` | **\$0** |
 | **Cloudflare R2** | 10 GB free forever + \$0 egress | **\$0** |
 | **AI & Voice** | Gemini + OpenCode (`DEV_FREE_MODELS="true"`) + Edge TTS / Web Speech | **\$0** |
 
-> Want zero lag when multiple people export PDFs at once? Pick the **4 GB RAM / 2 vCPU Droplet (`\$24/mo`)** — your \$200 credit still covers **8+ months free**.
+---
+
+## Step 1 — Activate Microsoft Azure for Students (3 minutes, No Card)
+
+1. Open **[education.github.com/pack](https://education.github.com/pack)**, find **Microsoft Azure**, and click **Get access by connecting your GitHub account on Microsoft Azure** (or go to **[azure.microsoft.com/free/students](https://azure.microsoft.com/free/students)**).
+2. Click **Start free** and sign in with a Microsoft account (or create one).
+3. Verify using your **GitHub Student account** or **university email** — **no credit card is asked**.
+4. Once activated, you have **\$100 credit** + **12 months of free services**.
 
 ---
 
-## Step 1 — Claim Your 2 Student Pack Perks (3 minutes)
+## Step 2 — Claim Your Free `.me` Domain on Namecheap (No Organization Needed)
 
-1. Go to **[education.github.com/pack](https://education.github.com/pack)** and claim:
-   - **DigitalOcean:** Copy your \$200 promo code and redeem it on a new DigitalOcean account.
-   - **Namecheap:** Claim your free 1-year `.me` domain (example: `3almny.me`).
-
----
-
-## Step 2 — Create Your DigitalOcean Droplet (2 minutes)
-
-1. In DigitalOcean, click **Create → Droplets**:
-   - **Region:** Pick the closest region to you (e.g. **Frankfurt** or **Amsterdam** for Egypt/EU, **New York** for US).
-   - **Image:** **Marketplace → Docker on Ubuntu 24.04** *(Docker + Docker Compose come pre-installed!)*.
-   - **Size:** **Basic → Regular → \$12/mo (2 GB RAM / 1 vCPU / 50 GB SSD)** *(or \$24/mo for 4 GB RAM)*.
-   - **Authentication:** Add your SSH key (or set a strong root password).
-2. Click **Create Droplet** and copy its **IPv4 address** (e.g. `164.92.xxx.xxx`).
+1. Go directly to **[nc.me](https://nc.me)** (or click **Namecheap** in your GitHub Student Pack → `nc.me/github/auth`).
+2. Search for an available `.me` domain (e.g. `3almny.me`) and click **Add**.
+3. Choose **GitHub Student Developer Pack** to verify:
+   - On GitHub's `Authorize namecheapedu` screen, you do **NOT** need an Organization — ignore the organization section and click **Authorize**.
+4. Create/sign in to a **personal** Namecheap account:
+   - Leave **"registering on behalf of a company/organization"** **unchecked**.
+   - Finish checkout for **\$0.00**.
+   - *(Tip: Turn off auto-renew later so you're never billed in year 2.)*
+   - *(Backup: If Namecheap gives any trouble, the pack also includes free 1-year domains from **Name.com** and **`.TECH`**.)*
 
 ---
 
-## Step 3 — Point Your Free Namecheap Domain to the Droplet (2 minutes)
+## Step 3 — Create Your Ubuntu VM on Azure (3 minutes)
 
-In **Namecheap → Domain List → Manage → Advanced DNS**, delete any default parking/redirect records and add **2 `A` records**:
+In **[portal.azure.com](https://portal.azure.com)** → **Virtual machines → Create → Azure virtual machine**:
+
+1. **Basics tab:**
+   - **Subscription:** `Azure for Students`
+   - **Resource group:** Create new → `almny-rg`
+   - **Virtual machine name:** `almny-vm`
+   - **Region:** Pick the closest region (e.g. `West Europe`, `Germany West Central`, or `East US`)
+   - **Image:** `Ubuntu Server 24.04 LTS - x64 Gen2`
+   - **Size:** Pick **one**:
+     - **Recommended (fast builds & smooth Chromium PDFs):** `Standard_B2als_v2` (2 vCPU, **4 GB RAM** — ~\$12–15/mo from your \$100 credit = **6–8 months free**).
+     - **Longest free runtime (12 full months without touching \$100 credit):** `Standard_B2ats_v2` (2 vCPU, 1 GB RAM — **750 free hrs/mo**; make sure to add the 4 GB swap in Step 5).
+   - **Authentication type:** `SSH public key` (click *Generate new key pair* and download the `.pem` file — or choose `Password`).
+   - **Public inbound ports:** Check **HTTP (80)**, **HTTPS (443)**, and **SSH (22)**.
+2. **Disks tab:**
+   - Set OS disk size to **64 GiB (P6)** *(free tier includes two 64 GiB P6 SSDs!)*.
+3. Click **Review + create → Create**.
+4. After deployment finishes (~1 min), click **Go to resource** and copy the **Public IP address** (e.g. `20.xxx.xxx.xxx`).
+   - *(Optional but good: click the Public IP → **Configuration** → confirm Assignment is **Static** so your IP never changes on reboot.)*
+
+---
+
+## Step 4 — Point Your `.me` Domain to Your Azure VM (2 minutes)
+
+In **Namecheap → Domain List → Manage → Advanced DNS**, delete any default parking/redirect records and add **2 `A` Records**:
 
 | Type | Host | Value | TTL |
 |---|---|---|---|
-| `A Record` | `@` | `<YOUR_DROPLET_IP>` | Automatic |
-| `A Record` | `www` | `<YOUR_DROPLET_IP>` | Automatic |
+| `A Record` | `@` | `<YOUR_AZURE_PUBLIC_IP>` | Automatic |
+| `A Record` | `www` | `<YOUR_AZURE_PUBLIC_IP>` | Automatic |
 
-*(Auth cookies use `Secure` in production, so HTTPS via your domain is required — Caddy automatically fetches a free Let's Encrypt certificate the moment DNS points to your Droplet.)*
+*(Production auth cookies require `Secure` HTTPS — Caddy automatically fetches a free Let's Encrypt SSL certificate as soon as DNS points to your VM.)*
 
 ---
 
-## Step 4 — SSH In & Deploy 3almny (5 minutes)
+## Step 5 — SSH In, Install Docker & Launch 3almny (5 minutes)
 
-SSH into your Droplet:
+Connect to your Azure VM:
 
 ```bash
-ssh root@<YOUR_DROPLET_IP>
+# If you downloaded an SSH key (.pem):
+chmod 400 ~/Downloads/almny-vm_key.pem
+ssh -i ~/Downloads/almny-vm_key.pem azureuser@<YOUR_AZURE_PUBLIC_IP>
+
+# Or if you chose password login:
+ssh azureuser@<YOUR_AZURE_PUBLIC_IP>
 ```
 
-### 4.1 Add 2 GB Swap (keeps Chromium PDF export rock-solid on 2 GB RAM)
+### 5.1 Install Docker + Docker Compose Plugin
 
 ```bash
-fallocate -l 2G /swapfile
-chmod 600 /swapfile
-mkswap /swapfile
-swapon /swapfile
-echo '/swapfile none swap sw 0 0' >> /etc/fstab
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker $USER
+newgrp docker
 ```
 
-### 4.2 Open HTTP/HTTPS Firewall Ports
+### 5.2 Add Swap Space (4 GB for 1 GB VM, or 2 GB for 4 GB VM)
 
 ```bash
-ufw allow OpenSSH
-ufw allow 80/tcp
-ufw allow 443/tcp
-ufw allow 443/udp
-ufw --force enable
+sudo fallocate -l 4G /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ```
 
-### 4.3 Clone & Configure `.env`
+### 5.3 Clone 3almny & Fill `.env`
 
 ```bash
+sudo mkdir -p /opt/3almny && sudo chown $USER:$USER /opt/3almny
 git clone https://github.com/Slim-Hady/3almny.git /opt/3almny
 cd /opt/3almny
 cp .env.example .env
 nano .env
 ```
 
-Fill in `.env` with your production values:
+Fill in `.env`:
 
 ```env
-# PostgreSQL (Docker internal DB)
 POSTGRES_USER=almny
 POSTGRES_PASSWORD=<pick-a-strong-random-password>
 POSTGRES_DB=almny
 
-# Domain & Public URL (replace with your real .me domain)
 DOMAIN="yourdomain.me"
 APP_URL="https://yourdomain.me"
 
-# Fresh random 48-char secret (run: openssl rand -hex 24)
+# Generate one with: openssl rand -hex 24
 JWT_SECRET="<paste-48-char-hex-secret>"
 
-# Optional: Google OAuth (leave empty to hide Google button)
+# Optional Google OAuth
 GOOGLE_CLIENT_ID=""
 GOOGLE_CLIENT_SECRET=""
 
-# Cloudflare R2 (same keys as your local .env)
+# Cloudflare R2 (same keys as local .env)
 CLOUD_FLARE_R2_ID="<your-r2-id>"
 S3_API="https://<account-id>.r2.cloudflarestorage.com"
 R2_BUCKET_NAME="3almny-lectures"
@@ -119,21 +148,14 @@ OPENCODE_API_KEY="<your-opencode-api-key>"
 DEV_FREE_MODELS="true"
 ```
 
-*(Note: `compose.prod.yaml` automatically wires `DATABASE_URL` inside the container to `db:5432`, so you don't have to worry about hostnames.)*
-
-### 4.4 Build, Start & Push Database Schema
+### 5.4 Build, Start & Push Database Tables
 
 ```bash
 docker compose -f compose.prod.yaml up -d --build
-```
-
-Wait ~2–4 minutes for the first build, then create the PostgreSQL tables:
-
-```bash
 docker compose -f compose.prod.yaml exec web npx prisma db push
 ```
 
-Verify everything is healthy:
+Verify health:
 
 ```bash
 docker compose -f compose.prod.yaml ps
@@ -144,30 +166,16 @@ Open **`https://yourdomain.me`** — you're live!
 
 ---
 
-## Step 5 — Update Cloudflare R2 CORS & Google OAuth
+## Step 6 — Update Cloudflare R2 CORS & Google OAuth
 
-1. **Cloudflare R2 → Your Bucket → Settings → CORS Policy:** Add `https://yourdomain.me` to `AllowedOrigins`:
-   ```json
-   [
-     {
-       "AllowedOrigins": ["https://yourdomain.me", "http://localhost:3000"],
-       "AllowedMethods": ["GET", "PUT", "HEAD"],
-       "AllowedHeaders": ["*"],
-       "ExposeHeaders": ["ETag"],
-       "MaxAgeSeconds": 3600
-     }
-   ]
-   ```
-2. **Google Cloud Console (only if using Google Sign-In):** Add `https://yourdomain.me/api/v1/auth/google/callback` under **Authorized redirect URIs**.
+1. **Cloudflare R2 → Bucket → Settings → CORS Policy:** Add `"https://yourdomain.me"` to `AllowedOrigins` (`GET`, `PUT`, `HEAD`).
+2. **Google Cloud Console** *(only if using Google Sign-In)*: Add `https://yourdomain.me/api/v1/auth/google/callback` to **Authorized redirect URIs**.
 
 ---
 
-## Deploying Future Updates (30 seconds)
-
-Whenever you push new commits to `main`:
+## Deploying Future Updates
 
 ```bash
-ssh root@<YOUR_DROPLET_IP>
 cd /opt/3almny
 git pull origin main
 docker compose -f compose.prod.yaml up -d --build
@@ -175,4 +183,4 @@ docker compose -f compose.prod.yaml up -d --build
 docker compose -f compose.prod.yaml exec web npx prisma db push
 ```
 
-*(Never run `docker compose down -v` in production — the `-v` flag deletes your PostgreSQL volume.)*
+*(Never run `docker compose down -v` in production — `-v` deletes your PostgreSQL volume.)*
