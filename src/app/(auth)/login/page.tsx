@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
-import { AlertCircle, ArrowRight, Sparkles } from "lucide-react";
+import { AlertCircle, ArrowRight } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AlmyInlineLoader } from "@/components/mascot/AlmyPixelLoader";
 import { AuthShell } from "@/components/auth/AuthShell";
@@ -12,7 +12,7 @@ import { loginSchema } from "@/lib/auth/validation";
 
 const OAUTH_QUERY_MESSAGES: Record<string, string> = {
   oauth_not_configured:
-    "Google sign-in is not configured right now. Use email login or Try Demo Mode.",
+    "Google sign-in is not configured right now. Please sign in with email and password.",
   oauth_cancelled:
     "Google sign-in was cancelled or denied. If your Google app is in Testing mode, add your email under Test users in Google Cloud Console.",
   oauth_failed: "Google sign-in could not be completed. Please try again.",
@@ -21,7 +21,7 @@ const OAUTH_QUERY_MESSAGES: Record<string, string> = {
 function LoginFormContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { status, login, enterDemoMode } = useAuth();
+  const { status, login } = useAuth();
   const navigatingRef = useRef(false);
 
   const [email, setEmail] = useState("");
@@ -75,11 +75,6 @@ function LoginFormContent() {
     navigatingRef.current = true;
     router.replace("/library");
     router.refresh();
-  }
-
-  function handleTryDemo() {
-    enterDemoMode();
-    router.push("/library");
   }
 
   const emailError = fieldErrors.email?.[0];
@@ -213,17 +208,6 @@ function LoginFormContent() {
 
       <div className="space-y-3">
         <GoogleOAuthButton disabled={submitting} />
-
-        <button
-          type="button"
-          onClick={handleTryDemo}
-          disabled={submitting}
-          data-testid="login-try-demo-button"
-          className="btn-tactile w-full rounded-lg bg-[#F4D37B] px-4 py-2.5 text-sm font-bold text-[#18181B]"
-        >
-          <Sparkles className="h-4 w-4" />
-          <span>Try Demo Mode</span>
-        </button>
       </div>
 
       <p className="mt-6 text-center text-sm text-[#57534E]">

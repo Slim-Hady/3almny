@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { AlertCircle, ArrowRight, Sparkles } from "lucide-react";
+import { AlertCircle, ArrowRight } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AlmyInlineLoader } from "@/components/mascot/AlmyPixelLoader";
 import { AuthShell } from "@/components/auth/AuthShell";
@@ -12,7 +12,7 @@ import { registerSchema } from "@/lib/auth/validation";
 
 export default function SignupPage() {
   const router = useRouter();
-  const { status, register, enterDemoMode } = useAuth();
+  const { status, register } = useAuth();
   const navigatingRef = useRef(false);
 
   const [username, setUsername] = useState("");
@@ -63,11 +63,6 @@ export default function SignupPage() {
     navigatingRef.current = true;
     router.replace("/library");
     router.refresh();
-  }
-
-  function handleTryDemo() {
-    enterDemoMode();
-    router.push("/library");
   }
 
   const usernameError = fieldErrors.username?.[0];
@@ -237,17 +232,6 @@ export default function SignupPage() {
 
       <div className="space-y-3">
         <GoogleOAuthButton disabled={submitting} />
-
-        <button
-          type="button"
-          onClick={handleTryDemo}
-          disabled={submitting}
-          data-testid="signup-try-demo-button"
-          className="btn-tactile w-full rounded-lg bg-[#F4D37B] px-4 py-2.5 text-sm font-bold text-[#18181B]"
-        >
-          <Sparkles className="h-4 w-4" />
-          <span>Try Demo Mode</span>
-        </button>
       </div>
 
       <p className="mt-6 text-center text-sm text-[#57534E]">
