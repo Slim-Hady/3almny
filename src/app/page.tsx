@@ -161,7 +161,7 @@ export default function LandingPage() {
       <main className="mx-auto w-full max-w-[1480px] flex-1 px-4 pt-8 pb-20 sm:px-6 lg:px-10 lg:pt-12 xl:px-12">
         {/* Hero Split */}
         <section className="grid items-center gap-10 lg:grid-cols-12 lg:gap-10 xl:gap-14">
-          {/* Left: Voice, Headline, Auth-Aware CTAs & Tactile Proof Strip */}
+          {/* Left: Voice, Headline & Auth-Aware CTAs */}
           <div className="lg:col-span-5">
             <div className="inline-flex items-center gap-2 rounded-full border-2 border-[#18181B] bg-[#FFFDF8] px-3 py-1 font-mono text-xs font-bold text-[#18181B] shadow-[2px_2px_0px_#18181B]">
               <span className="h-2 w-2 rounded-full bg-[#E86F51]" />
@@ -231,34 +231,6 @@ export default function LandingPage() {
                   </Link>
                 </>
               ) : null}
-            </div>
-
-            {/* Compact Studio Highlights Strip (balances hero column height cleanly) */}
-            <div className="mt-8 grid grid-cols-3 gap-2.5 sm:gap-3">
-              <div className="rounded-xl border-[1.5px] border-[#18181B] bg-[#FFFDF8] px-3 py-2.5 shadow-[2px_2px_0px_#18181B]">
-                <p className="font-display text-lg font-bold text-[#18181B] sm:text-xl">
-                  1 PDF → 5
-                </p>
-                <p className="mt-0.5 font-mono text-[10px] font-bold text-[#57534E]">
-                  Study tools unlocked
-                </p>
-              </div>
-              <div className="rounded-xl border-[1.5px] border-[#18181B] bg-[#FFFDF8] px-3 py-2.5 shadow-[2px_2px_0px_#18181B]">
-                <p className="font-display text-lg font-bold text-[#E86F51] sm:text-xl">
-                  Private TA
-                </p>
-                <p className="mt-0.5 font-mono text-[10px] font-bold text-[#57534E]">
-                  Plain English + pencil
-                </p>
-              </div>
-              <div className="rounded-xl border-[1.5px] border-[#18181B] bg-[#FFFDF8] px-3 py-2.5 shadow-[2px_2px_0px_#18181B]">
-                <p className="font-display text-lg font-bold text-[#18181B] sm:text-xl">
-                  Zero Fluff
-                </p>
-                <p className="mt-0.5 font-mono text-[10px] font-bold text-[#57534E]">
-                  Admin slides filtered
-                </p>
-              </div>
             </div>
           </div>
 
