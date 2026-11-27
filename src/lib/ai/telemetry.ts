@@ -1,13 +1,17 @@
 import { prisma } from "@/lib/db";
 import type { AiTelemetryEntry } from "@/lib/ai/types";
+import { normalizeTokenUsage, emptyTokenUsage } from "@/lib/ai/usage";
 
 /**
  * Non-blocking AiTelemetry writer. Telemetry failures are intentionally
  * swallowed so database hiccups never block or fail a student study action.
+ * Token counts and reported cost are persisted for the admin AI dashboard.
  */
 export async function recordAiTelemetry(
   entry: AiTelemetryEntry
 ): Promise<void> {
+  const usage = normalizeTokenUsage(entry.usage ?? emptyTokenUsage());
+
   try {
     await prisma.aiTelemetry.create({
       data: {
@@ -22,6 +26,11 @@ export async function recordAiTelemetry(
         latencyMs: Math.max(0, Math.round(entry.latencyMs)),
         success: entry.success,
         errorCode: entry.errorCode ?? null,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        cachedInputTokens: usage.cachedInputTokens,
+        costUsd: usage.costUsd,
+        usageEstimated: usage.estimated,
       },
     });
   } catch {

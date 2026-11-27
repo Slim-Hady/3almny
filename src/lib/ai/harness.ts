@@ -7,6 +7,7 @@ import {
 } from "@/lib/ai/providers/opencode-go";
 import { resolveTaskRoute } from "@/lib/ai/routes";
 import { recordAiTelemetryNonBlocking } from "@/lib/ai/telemetry";
+import { addTokenUsage, emptyTokenUsage } from "@/lib/ai/usage";
 import type {
   AiInlineImage,
   HarnessResult,
@@ -14,6 +15,7 @@ import type {
   ParsedModelSpec,
   ProviderCallRequest,
   ProviderCallResult,
+  TokenUsage,
 } from "@/lib/ai/types";
 import { AppError } from "@/lib/errors";
 
@@ -77,13 +79,27 @@ async function invokeWithFailover(params: {
   sessionId?: string;
   timeoutMs?: number;
 }): Promise<
-  | { ok: true; text: string; model: string; provider: "opencode" | "gemini" }
-  | { ok: false; lastErrorCode: string; lastMessage: string; model: string; provider: string }
+  | {
+      ok: true;
+      text: string;
+      model: string;
+      provider: "opencode" | "gemini";
+      usage: TokenUsage;
+    }
+  | {
+      ok: false;
+      lastErrorCode: string;
+      lastMessage: string;
+      model: string;
+      provider: string;
+      usage: TokenUsage;
+    }
 > {
   let lastErrorCode = "PROVIDER_UNAVAILABLE";
   let lastMessage = "All configured AI providers failed.";
   let lastModel = params.candidates[0]?.model ?? "unknown";
   let lastProvider = params.candidates[0]?.provider ?? "unknown";
+  let accumulatedUsage = emptyTokenUsage();
 
   for (const candidate of params.candidates) {
     lastModel = candidate.model;
@@ -101,11 +117,15 @@ async function invokeWithFailover(params: {
       timeoutMs: params.timeoutMs,
     });
 
+    if (reply.usage) {
+      accumulatedUsage = addTokenUsage(accumulatedUsage, reply.usage);
+    }
+
     if (reply.ok) {
       console.info(
-        `[AIHarness] OK ${candidate.provider}:${candidate.model} (${Date.now() - callStart}ms, ${reply.text.length} chars)`
+        `[AIHarness] OK ${candidate.provider}:${candidate.model} (${Date.now() - callStart}ms, ${reply.text.length} chars, ${accumulatedUsage.inputTokens} in / ${accumulatedUsage.outputTokens} out, $${accumulatedUsage.costUsd.toFixed(6)})`
       );
-      return reply;
+      return { ...reply, usage: accumulatedUsage };
     }
 
     console.warn(
@@ -124,6 +144,7 @@ async function invokeWithFailover(params: {
     lastMessage,
     model: lastModel,
     provider: lastProvider,
+    usage: accumulatedUsage,
   };
 }
 
@@ -148,6 +169,7 @@ export const AIHarness = {
     let lastErrorCode = "AI_UPSTREAM_ERROR";
 
     let attemptCandidates = [...route.candidates];
+    let accumulatedUsage = emptyTokenUsage();
 
     for (let attempt = 0; attempt <= 1; attempt++) {
       const reply = await invokeWithFailover({
@@ -160,6 +182,8 @@ export const AIHarness = {
         sessionId,
         timeoutMs: options.timeoutMs,
       });
+
+      accumulatedUsage = addTokenUsage(accumulatedUsage, reply.usage);
 
       if (!reply.ok) {
         lastModel = reply.model;
@@ -178,6 +202,7 @@ export const AIHarness = {
           latencyMs: Date.now() - startedAt,
           success: false,
           errorCode: lastErrorCode,
+          usage: accumulatedUsage,
         });
 
         throw new AppError({
@@ -243,6 +268,7 @@ export const AIHarness = {
           latencyMs: Date.now() - startedAt,
           success: false,
           errorCode: lastErrorCode,
+          usage: accumulatedUsage,
         });
 
         throw new AppError({
@@ -277,6 +303,7 @@ export const AIHarness = {
           retries,
           latencyMs,
           success: true,
+          usage: accumulatedUsage,
         });
 
         return {
@@ -286,6 +313,7 @@ export const AIHarness = {
           retries,
           latencyMs,
           invariantViolations: [],
+          usage: accumulatedUsage,
         };
       }
 
@@ -313,6 +341,7 @@ export const AIHarness = {
           latencyMs,
           success: true,
           errorCode: "SANITIZED_AFTER_RETRY",
+          usage: accumulatedUsage,
         });
 
         return {
@@ -322,6 +351,7 @@ export const AIHarness = {
           retries,
           latencyMs,
           invariantViolations: violations,
+          usage: accumulatedUsage,
         };
       }
 
@@ -337,6 +367,7 @@ export const AIHarness = {
         latencyMs: Date.now() - startedAt,
         success: false,
         errorCode: "INVARIANT_VALIDATION_FAILED",
+        usage: accumulatedUsage,
       });
 
       throw new AppError({

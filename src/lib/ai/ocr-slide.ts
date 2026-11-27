@@ -1,6 +1,17 @@
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { ipv4HttpsRequest } from "@/lib/http/ipv4-https";
+import {
+  parseGoogleSseOrJson,
+  parseOpenAiSseOrJson,
+} from "@/lib/ai/providers/sse-parse";
+import {
+  addTokenUsage,
+  emptyTokenUsage,
+  estimateTokenUsage,
+  splitTokenUsage,
+} from "@/lib/ai/usage";
+import type { TokenUsage } from "@/lib/ai/types";
 
 export const OCR_PROMPT_VERSION = "ocr_slide_v4" as const;
 
@@ -155,7 +166,7 @@ async function callGeminiVisionParts(params: {
   parts: GeminiPart[];
   timeoutMs?: number;
 }): Promise<
-  | { ok: true; text: string }
+  | { ok: true; text: string; usage: TokenUsage }
   | { ok: false; status: number; retryAfterMs?: number; error: string }
 > {
   const isGemma = params.model.toLowerCase().startsWith("gemma-");
@@ -209,59 +220,30 @@ async function callGeminiVisionParts(params: {
     };
   }
 
-  const text = parseGoogleVisionSseOrJson(response.text);
+  const parsedReply = parseGoogleSseOrJson(response.text);
+  const text = parsedReply?.text.trim() ?? "";
 
   if (!text) {
     return { ok: false, status: 502, error: "Gemini returned empty text." };
   }
 
-  return { ok: true, text };
-}
+  const promptText = params.parts
+    .filter((part): part is { text: string } => "text" in part)
+    .map((part) => part.text)
+    .join("\n");
+  const imageCount = params.parts.filter((part) => "inline_data" in part).length;
 
-function parseGoogleVisionSseOrJson(bodyText: string): string {
-  const trimmed = bodyText.trim();
-  if (!trimmed) return "";
-
-  if (trimmed.startsWith("data:") || trimmed.includes("\ndata:")) {
-    const parts: string[] = [];
-    for (const rawLine of trimmed.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line.startsWith("data:")) continue;
-      const payload = line.slice(5).trim();
-      if (!payload || payload === "[DONE]") continue;
-      try {
-        const parsed = JSON.parse(payload) as {
-          candidates?: Array<{
-            content?: { parts?: Array<{ text?: string; thought?: boolean }> };
-          }>;
-        };
-        for (const part of parsed.candidates?.[0]?.content?.parts ?? []) {
-          if (part.thought) continue;
-          if (typeof part.text === "string") parts.push(part.text);
-        }
-      } catch {
-        // Ignore non-JSON keepalive frames
-      }
-    }
-    return parts.join("").trim();
-  }
-
-  try {
-    const parsed = JSON.parse(trimmed) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string; thought?: boolean }> };
-      }>;
-    };
-    return (
-      parsed.candidates?.[0]?.content?.parts
-        ?.filter((p) => !p.thought)
-        .map((p) => p.text ?? "")
-        .join("")
-        .trim() ?? ""
-    );
-  } catch {
-    return "";
-  }
+  return {
+    ok: true,
+    text,
+    usage:
+      parsedReply?.usage ??
+      estimateTokenUsage({
+        userPrompt: promptText,
+        imageCount,
+        outputText: text,
+      }),
+  };
 }
 
 // In-memory cooldown when Gemini Free daily/minute quota is exhausted
@@ -273,47 +255,6 @@ function isDevFreeModelsForOcr(): boolean {
   return raw === "true" || raw === "1" || raw === "yes";
 }
 
-function extractOpenAiVisionSseOrJsonText(bodyText: string): string {
-  const trimmed = bodyText.trim();
-  if (!trimmed) return "";
-
-  if (trimmed.startsWith("data:") || trimmed.includes("\ndata:")) {
-    const out: string[] = [];
-    for (const rawLine of trimmed.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line.startsWith("data:")) continue;
-      const payload = line.slice(5).trim();
-      if (!payload || payload === "[DONE]") continue;
-      try {
-        const parsed = JSON.parse(payload) as {
-          choices?: Array<{
-            delta?: { content?: string | null };
-            message?: { content?: string | null };
-          }>;
-        };
-        const delta = parsed.choices?.[0]?.delta?.content;
-        const msg = parsed.choices?.[0]?.message?.content;
-        if (typeof delta === "string") out.push(delta);
-        else if (typeof msg === "string") out.push(msg);
-      } catch {
-        // Ignore partial keepalive lines
-      }
-    }
-    return out.join("").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
-  }
-
-  try {
-    const parsed = JSON.parse(trimmed) as {
-      choices?: Array<{ message?: { content?: string | null } }>;
-    };
-    return (parsed.choices?.[0]?.message?.content ?? "")
-      .replace(/<think>[\s\S]*?<\/think>/gi, "")
-      .trim();
-  } catch {
-    return "";
-  }
-}
-
 async function callOpenCodeOpenAiVision(params: {
   apiKey: string;
   model: string;
@@ -321,7 +262,8 @@ async function callOpenCodeOpenAiVision(params: {
   images: Array<{ label: string; base64: string }>;
   timeoutMs?: number;
 }): Promise<
-  { ok: true; text: string; model: string } | { ok: false; error: string }
+  | { ok: true; text: string; model: string; usage: TokenUsage }
+  | { ok: false; error: string }
 > {
   const url = "https://opencode.ai/inference/go/openai/v1/chat/completions";
   const contentParts: Array<
@@ -341,6 +283,7 @@ async function callOpenCodeOpenAiVision(params: {
     model: params.model,
     temperature: 0.15,
     stream: true,
+    stream_options: { include_usage: true },
     response_format: { type: "json_object" },
     messages: [{ role: "user", content: contentParts }],
   };
@@ -366,12 +309,29 @@ async function callOpenCodeOpenAiVision(params: {
     return { ok: false, error: `OpenCode OpenAI HTTP ${response.status}` };
   }
 
-  const text = extractOpenAiVisionSseOrJsonText(response.text);
+  const parsedReply = parseOpenAiSseOrJson(response.text);
+  const text = (parsedReply?.text ?? "")
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .trim();
+
   if (!text) {
     return { ok: false, error: "OpenCode OpenAI returned empty content." };
   }
 
-  return { ok: true, text, model: params.model };
+  return {
+    ok: true,
+    text,
+    model: params.model,
+    usage:
+      parsedReply?.usage ??
+      estimateTokenUsage({
+        userPrompt: [params.prompt, ...params.images.map((img) => img.label)].join(
+          "\n"
+        ),
+        imageCount: params.images.length,
+        outputText: text,
+      }),
+  };
 }
 
 async function callOpenCodeGoogleVision(params: {
@@ -379,7 +339,8 @@ async function callOpenCodeGoogleVision(params: {
   geminiParts: GeminiPart[];
   timeoutMs?: number;
 }): Promise<
-  { ok: true; text: string; model: string } | { ok: false; error: string }
+  | { ok: true; text: string; model: string; usage: TokenUsage }
+  | { ok: false; error: string }
 > {
   const model = (
     process.env.OPENCODE_OCR_MODEL ?? "gemini-4-argon"
@@ -423,12 +384,33 @@ async function callOpenCodeGoogleVision(params: {
     return { ok: false, error: `OpenCode HTTP ${response.status}` };
   }
 
-  const text = parseGoogleVisionSseOrJson(response.text);
+  const parsedReply = parseGoogleSseOrJson(response.text);
+  const text = parsedReply?.text.trim() ?? "";
+
   if (!text) {
     return { ok: false, error: "OpenCode returned empty content." };
   }
 
-  return { ok: true, text, model };
+  const promptText = params.geminiParts
+    .filter((part): part is { text: string } => "text" in part)
+    .map((part) => part.text)
+    .join("\n");
+  const imageCount = params.geminiParts.filter(
+    (part) => "inline_data" in part
+  ).length;
+
+  return {
+    ok: true,
+    text,
+    model,
+    usage:
+      parsedReply?.usage ??
+      estimateTokenUsage({
+        userPrompt: promptText,
+        imageCount,
+        outputText: text,
+      }),
+  };
 }
 
 async function tryOpenCodeVisionPrimary(params: {
@@ -437,7 +419,12 @@ async function tryOpenCodeVisionPrimary(params: {
   openCodePrompt: string;
   openCodeImages: Array<{ label: string; base64: string }>;
   timeoutMs?: number;
-}): Promise<{ text: string; model: string; provider: string } | null> {
+}): Promise<{
+  text: string;
+  model: string;
+  provider: string;
+  usage: TokenUsage;
+} | null> {
   const primaryModel = (
     process.env.OPENCODE_PRIMARY_MODEL ?? "gpt-6-luna"
   )
@@ -458,6 +445,7 @@ async function tryOpenCodeVisionPrimary(params: {
         text: lunaResult.text,
         model: lunaResult.model,
         provider: "opencode",
+        usage: lunaResult.usage,
       };
     }
   } catch {
@@ -476,6 +464,7 @@ async function tryOpenCodeVisionPrimary(params: {
         text: argonResult.text,
         model: argonResult.model,
         provider: "opencode",
+        usage: argonResult.usage,
       };
     }
   } catch {
@@ -490,7 +479,12 @@ async function tryGeminiFreeVision(params: {
   hasOpenCode: boolean;
   geminiParts: GeminiPart[];
   timeoutMs?: number;
-}): Promise<{ text: string; model: string; provider: string } | null> {
+}): Promise<{
+  text: string;
+  model: string;
+  provider: string;
+  usage: TokenUsage;
+} | null> {
   const candidateModels = getGeminiCandidateModels();
   const skipGeminiForCooldown =
     params.hasOpenCode && Date.now() < geminiQuotaCooldownUntil;
@@ -521,6 +515,7 @@ async function tryGeminiFreeVision(params: {
             text: result.text,
             model: candidateModel,
             provider: "gemini",
+            usage: result.usage,
           };
         }
 
@@ -566,7 +561,12 @@ async function invokeVisionWithFailover(params: {
   openCodePrompt: string;
   openCodeImages: Array<{ label: string; base64: string }>;
   timeoutMs?: number;
-}): Promise<{ text: string; model: string; provider: string } | null> {
+}): Promise<{
+  text: string;
+  model: string;
+  provider: string;
+  usage: TokenUsage;
+} | null> {
   const geminiKey = (process.env.GEMINI_API_KEY ?? "").trim();
   const openCodeKey = (process.env.OPENCODE_API_KEY ?? "").trim();
   const devFree = isDevFreeModelsForOcr();
@@ -627,7 +627,10 @@ async function recordOcrTelemetry(entry: {
   latencyMs: number;
   success: boolean;
   errorCode?: string;
+  usage?: TokenUsage;
 }): Promise<void> {
+  const usage = entry.usage ?? emptyTokenUsage();
+
   try {
     await prisma.aiTelemetry.create({
       data: {
@@ -642,6 +645,11 @@ async function recordOcrTelemetry(entry: {
         latencyMs: entry.latencyMs,
         success: entry.success,
         errorCode: entry.errorCode ?? null,
+        inputTokens: Math.max(0, Math.round(usage.inputTokens)),
+        outputTokens: Math.max(0, Math.round(usage.outputTokens)),
+        cachedInputTokens: Math.max(0, Math.round(usage.cachedInputTokens)),
+        costUsd: Number.isFinite(usage.costUsd) ? Math.max(0, usage.costUsd) : 0,
+        usageEstimated: usage.estimated,
       },
     });
   } catch {
@@ -711,6 +719,7 @@ export async function runSlideBatchVisionOcr(params: {
 
   let promptIntro = baseIntro;
   let retries = 0;
+  let accumulatedUsage = emptyTokenUsage();
 
   for (let attempt = 0; attempt <= 1; attempt++) {
     const providerReply = await invokeVisionWithFailover({
@@ -723,7 +732,15 @@ export async function runSlideBatchVisionOcr(params: {
       timeoutMs: 120_000,
     });
 
+    if (providerReply) {
+      accumulatedUsage = addTokenUsage(accumulatedUsage, providerReply.usage);
+    }
+
     if (!providerReply) {
+      const perSlideUsage = splitTokenUsage(
+        accumulatedUsage,
+        params.slides.length
+      );
       for (const slide of params.slides) {
         await recordOcrTelemetry({
           lectureId: params.lectureId,
@@ -734,6 +751,7 @@ export async function runSlideBatchVisionOcr(params: {
           latencyMs: Date.now() - startedAt,
           success: false,
           errorCode: "PROVIDER_UNAVAILABLE",
+          usage: perSlideUsage,
         });
       }
       return {
@@ -773,6 +791,10 @@ export async function runSlideBatchVisionOcr(params: {
       }
 
       const elapsedMs = Date.now() - startedAt;
+      const perSlideUsage = splitTokenUsage(
+        accumulatedUsage,
+        params.slides.length
+      );
       for (const slide of params.slides) {
         const hit = resultMap.has(slide.slideNumber);
         await recordOcrTelemetry({
@@ -784,6 +806,7 @@ export async function runSlideBatchVisionOcr(params: {
           latencyMs: elapsedMs,
           success: hit,
           errorCode: hit ? undefined : "BATCH_SLIDE_OMITTED",
+          usage: perSlideUsage,
         });
       }
 
@@ -804,6 +827,10 @@ export async function runSlideBatchVisionOcr(params: {
         continue;
       }
 
+      const perSlideUsage = splitTokenUsage(
+        accumulatedUsage,
+        params.slides.length
+      );
       for (const slide of params.slides) {
         await recordOcrTelemetry({
           lectureId: params.lectureId,
@@ -814,6 +841,7 @@ export async function runSlideBatchVisionOcr(params: {
           latencyMs: Date.now() - startedAt,
           success: false,
           errorCode: "SCHEMA_VALIDATION_FAILED",
+          usage: perSlideUsage,
         });
       }
 
@@ -860,6 +888,7 @@ export async function runSlideVisionOcr(params: {
 
   let prompt = basePrompt;
   let retries = 0;
+  let accumulatedUsage = emptyTokenUsage();
 
   for (let attempt = 0; attempt <= 1; attempt++) {
     const providerReply = await invokeVisionWithFailover({
@@ -879,6 +908,10 @@ export async function runSlideVisionOcr(params: {
       timeoutMs: 45_000,
     });
 
+    if (providerReply) {
+      accumulatedUsage = addTokenUsage(accumulatedUsage, providerReply.usage);
+    }
+
     if (!providerReply) {
       await recordOcrTelemetry({
         lectureId: params.lectureId,
@@ -889,6 +922,7 @@ export async function runSlideVisionOcr(params: {
         latencyMs: Date.now() - startedAt,
         success: false,
         errorCode: "PROVIDER_UNAVAILABLE",
+        usage: accumulatedUsage,
       });
       return { ok: false, reason: "PROVIDER_UNAVAILABLE" };
     }
@@ -905,6 +939,7 @@ export async function runSlideVisionOcr(params: {
         retries,
         latencyMs: Date.now() - startedAt,
         success: true,
+        usage: accumulatedUsage,
       });
 
       return {
@@ -933,6 +968,7 @@ export async function runSlideVisionOcr(params: {
         latencyMs: Date.now() - startedAt,
         success: false,
         errorCode: "SCHEMA_VALIDATION_FAILED",
+        usage: accumulatedUsage,
       });
 
       return { ok: false, reason: "SCHEMA_VALIDATION_FAILED" };

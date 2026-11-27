@@ -24,4 +24,6 @@ Each requirement has its own folder with 5 short files (`1-how-it-works.md`, `2-
 | **6** | Colorful Cheat Sheet (`FR-6`) | [06-cheat-sheet/](file:///home/mohamedhady/coding/AI_eduaction/docs/decision/06-cheat-sheet/1-how-it-works.md) | Yes (Structured JSON) | `deepseek-v4.1-flash` (OpenCode Go) |
 | **7** | Slide Chatbot (`FR-7`) | [07-slide-chatbot/](file:///home/mohamedhady/coding/AI_eduaction/docs/decision/07-slide-chatbot/1-how-it-works.md) | Yes (Fast Stream + Vision) | `deepseek-v4.1-flash` (OpenCode Go) |
 
+> **Ops feature (`FR-8`):** The admin-only AI Control Room at `/admin` reads `AiTelemetry` and shows per-feature generations, tokens, and spend. See [Observability → Admin AI Control Room](file:///home/mohamedhady/coding/AI_eduaction/docs/ai/6-observability-and-feedback-loop.md#admin-ai-control-room-admin).
+
 > **Backup rule:** Every AI feature automatically falls back to **Gemini Free** (`gemini-3.5-flash-lite` or `gemini-4-hydrogen`) if OpenCode Go hits a rate limit.

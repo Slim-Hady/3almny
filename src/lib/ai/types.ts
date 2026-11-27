@@ -51,12 +51,23 @@ export interface ProviderCallRequest {
   timeoutMs?: number;
 }
 
+export interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens: number;
+  /** Actual upstream cost when the provider reports it, otherwise 0. */
+  costUsd: number;
+  /** True when token counts were approximated locally from text length. */
+  estimated: boolean;
+}
+
 export type ProviderCallResult =
   | {
       ok: true;
       text: string;
       model: string;
       provider: AiProviderKind;
+      usage: TokenUsage;
     }
   | {
       ok: false;
@@ -65,6 +76,7 @@ export type ProviderCallResult =
       retryAfterMs?: number;
       errorCode: string;
       message: string;
+      usage?: TokenUsage;
     };
 
 export type InvariantCheck<T> = (value: T) => string[];
@@ -104,6 +116,7 @@ export interface HarnessResult<T> {
   retries: number;
   latencyMs: number;
   invariantViolations: string[];
+  usage: TokenUsage;
 }
 
 export interface AiTelemetryEntry {
@@ -118,4 +131,5 @@ export interface AiTelemetryEntry {
   latencyMs: number;
   success: boolean;
   errorCode?: string | null;
+  usage?: TokenUsage;
 }

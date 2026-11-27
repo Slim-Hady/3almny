@@ -109,6 +109,7 @@ cp .env.example .env
 | `DEV_FREE_MODELS` | Optional | Set `"true"` for \$0 free models during development |
 | `APP_URL` | Optional | Public origin (default `http://localhost:3000`) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional | Leave empty to use Email/Password sign-in only |
+| `ADMIN_EMAILS` | Optional | Comma-separated account emails allowed into the `/admin` AI Control Room (leave empty to disable) |
 
 ### 4. Start PostgreSQL & Push the Database Schema
 ```bash
@@ -123,6 +124,8 @@ npm run dev
 ```
 
 Open **[http://localhost:3000](http://localhost:3000)** — sign up, upload a lecture PDF, and study with **3almny Pixel**!
+
+> **Admin AI Control Room:** add your account email to `ADMIN_EMAILS` (comma-separated), sign in, and open **[/admin](http://localhost:3000/admin)** to see per-feature generations, token consumption, model spend, cache savings, and all-time library outputs in the same 3almny visual style.
 
 > **Production / Free Deployment:** Ready-to-use [`Dockerfile`](./Dockerfile), [`compose.prod.yaml`](./compose.prod.yaml), and [`Caddyfile`](./Caddyfile) are included. See [`docs/implementation/deploy-student-pack.md`](./docs/implementation/deploy-student-pack.md) for the step-by-step free deployment walkthrough.
 

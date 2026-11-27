@@ -1,4 +1,9 @@
 import { ipv4HttpsRequest } from "@/lib/http/ipv4-https";
+import {
+  parseGoogleSseOrJson,
+  parseOpenAiSseOrJson,
+} from "@/lib/ai/providers/sse-parse";
+import { estimateTokenUsage } from "@/lib/ai/usage";
 import type {
   ProviderCallRequest,
   ProviderCallResult,
@@ -42,101 +47,6 @@ function extractNetworkErrorCode(err: unknown): string {
   }
   return "NETWORK_ERROR";
 }
-
-interface GoogleGenerateEnvelope {
-  candidates?: Array<{
-    content?: { parts?: Array<{ text?: string; thought?: boolean }> };
-  }>;
-}
-
-interface OpenAiChatChunkEnvelope {
-  choices?: Array<{
-    delta?: { content?: string | null };
-    message?: { content?: string | null };
-  }>;
-}
-
-function parseSseDataLines(sseText: string): string[] {
-  const payloads: string[] = [];
-  for (const rawLine of sseText.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line.startsWith("data:")) continue;
-    const data = line.slice(5).trim();
-    if (!data || data === "[DONE]") continue;
-    payloads.push(data);
-  }
-  return payloads;
-}
-
-function extractGoogleSseOrJsonText(bodyText: string): string | null {
-  const trimmed = bodyText.trim();
-  if (!trimmed) return "";
-
-  if (trimmed.startsWith("data:") || trimmed.includes("\ndata:")) {
-    const chunks = parseSseDataLines(trimmed);
-    const parts: string[] = [];
-    for (const chunk of chunks) {
-      try {
-        const parsed = JSON.parse(chunk) as GoogleGenerateEnvelope;
-        const candidateParts = parsed.candidates?.[0]?.content?.parts ?? [];
-        for (const part of candidateParts) {
-          if (part.thought) continue;
-          if (typeof part.text === "string") {
-            parts.push(part.text);
-          }
-        }
-      } catch {
-        // Skip malformed partial keepalive frame
-      }
-    }
-    return parts.join("");
-  }
-
-  try {
-    const parsed = JSON.parse(trimmed) as GoogleGenerateEnvelope;
-    return (
-      parsed.candidates?.[0]?.content?.parts
-        ?.filter((part) => !part.thought)
-        .map((part) => part.text ?? "")
-        .join("") ?? ""
-    );
-  } catch {
-    return null;
-  }
-}
-
-function extractOpenAiSseOrJsonText(bodyText: string): string | null {
-  const trimmed = bodyText.trim();
-  if (!trimmed) return "";
-
-  if (trimmed.startsWith("data:") || trimmed.includes("\ndata:")) {
-    const chunks = parseSseDataLines(trimmed);
-    const parts: string[] = [];
-    for (const chunk of chunks) {
-      try {
-        const parsed = JSON.parse(chunk) as OpenAiChatChunkEnvelope;
-        const delta = parsed.choices?.[0]?.delta?.content;
-        const msg = parsed.choices?.[0]?.message?.content;
-        if (typeof delta === "string") {
-          parts.push(delta);
-        } else if (typeof msg === "string") {
-          parts.push(msg);
-        }
-      } catch {
-        // Skip malformed partial keepalive frame
-      }
-    }
-    return parts.join("");
-  }
-
-  try {
-    const parsed = JSON.parse(trimmed) as OpenAiChatChunkEnvelope;
-    return parsed.choices?.[0]?.message?.content ?? "";
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Canonical OpenCode Go Google v1beta SSE adapter (e.g., `go:gemini-4-argon`).
  * Uses `:streamGenerateContent?alt=sse` + `responseMimeType: "application/json"`
@@ -226,8 +136,8 @@ export async function callOpenCodeGoogle(
       };
     }
 
-    const rawText = extractGoogleSseOrJsonText(response.text);
-    if (rawText === null) {
+    const parsedReply = parseGoogleSseOrJson(response.text);
+    if (parsedReply === null) {
       return {
         ok: false,
         status: 502,
@@ -237,7 +147,16 @@ export async function callOpenCodeGoogle(
       };
     }
 
-    const cleaned = stripThinkBlocks(rawText);
+    const cleaned = stripThinkBlocks(parsedReply.text);
+    const usage =
+      parsedReply.usage ??
+      estimateTokenUsage({
+        systemPrompt: request.systemPrompt,
+        userPrompt: request.userPrompt,
+        images: request.images,
+        outputText: cleaned,
+      });
+
     if (!cleaned) {
       return {
         ok: false,
@@ -245,6 +164,7 @@ export async function callOpenCodeGoogle(
         retryable: true,
         errorCode: "OPENCODE_EMPTY_RESPONSE",
         message: "OpenCode Google endpoint returned empty text.",
+        usage,
       };
     }
 
@@ -253,6 +173,7 @@ export async function callOpenCodeGoogle(
       text: cleaned,
       model: request.model,
       provider: "opencode",
+      usage,
     };
   } catch (err) {
     const code = extractNetworkErrorCode(err);
@@ -304,6 +225,7 @@ export async function callOpenCodeOpenAI(
     model: request.model,
     temperature: request.temperature ?? 0.05,
     stream: true,
+    stream_options: { include_usage: true },
     response_format: { type: "json_object" },
     ...(request.maxOutputTokens
       ? { max_tokens: request.maxOutputTokens }
@@ -345,8 +267,8 @@ export async function callOpenCodeOpenAI(
       };
     }
 
-    const rawText = extractOpenAiSseOrJsonText(response.text);
-    if (rawText === null) {
+    const parsedReply = parseOpenAiSseOrJson(response.text);
+    if (parsedReply === null) {
       return {
         ok: false,
         status: 502,
@@ -356,7 +278,16 @@ export async function callOpenCodeOpenAI(
       };
     }
 
-    const cleaned = stripThinkBlocks(rawText);
+    const cleaned = stripThinkBlocks(parsedReply.text);
+    const usage =
+      parsedReply.usage ??
+      estimateTokenUsage({
+        systemPrompt: request.systemPrompt,
+        userPrompt: request.userPrompt,
+        images: request.images,
+        outputText: cleaned,
+      });
+
     if (!cleaned) {
       return {
         ok: false,
@@ -364,6 +295,7 @@ export async function callOpenCodeOpenAI(
         retryable: true,
         errorCode: "OPENCODE_EMPTY_RESPONSE",
         message: "OpenCode OpenAI endpoint returned empty or whitespace-only content.",
+        usage,
       };
     }
 
@@ -372,6 +304,7 @@ export async function callOpenCodeOpenAI(
       text: cleaned,
       model: request.model,
       provider: "opencode",
+      usage,
     };
   } catch (err) {
     const code = extractNetworkErrorCode(err);

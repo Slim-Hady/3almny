@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { ZodError } from "zod";
+import { isAdminEmail } from "@/lib/auth/admin-emails";
 import type {
   AuthErrorCode,
   AuthErrorResponse,
@@ -24,6 +25,7 @@ export function serializeUser(user: SerializableUser): AuthUser {
     avatarUrl: user.avatarUrl ?? null,
     provider: user.provider,
     createdAt: user.createdAt.toISOString(),
+    isAdmin: isAdminEmail(user.email),
   };
 }
 

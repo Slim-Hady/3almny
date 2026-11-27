@@ -7,6 +7,8 @@ export interface AuthUser {
   avatarUrl: string | null;
   provider: AuthProvider;
   createdAt: string; // ISO-8601 UTC string
+  /** True when the account email is listed in ADMIN_EMAILS. */
+  isAdmin?: boolean;
   isDemo?: false;
 }
 

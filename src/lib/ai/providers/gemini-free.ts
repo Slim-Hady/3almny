@@ -1,4 +1,6 @@
 import { ipv4HttpsRequest } from "@/lib/http/ipv4-https";
+import { parseGoogleSseOrJson } from "@/lib/ai/providers/sse-parse";
+import { estimateTokenUsage } from "@/lib/ai/usage";
 import type {
   ProviderCallRequest,
   ProviderCallResult,
@@ -31,52 +33,6 @@ function extractNetworkErrorCode(err: unknown): string {
     }
   }
   return "NETWORK_ERROR";
-}
-
-interface GeminiSseEnvelope {
-  candidates?: Array<{
-    content?: { parts?: Array<{ text?: string; thought?: boolean }> };
-  }>;
-}
-
-function extractGeminiSseOrJsonText(bodyText: string): string | null {
-  const trimmed = bodyText.trim();
-  if (!trimmed) return "";
-
-  if (trimmed.startsWith("data:") || trimmed.includes("\ndata:")) {
-    const out: string[] = [];
-    for (const rawLine of trimmed.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line.startsWith("data:")) continue;
-      const payload = line.slice(5).trim();
-      if (!payload || payload === "[DONE]") continue;
-      try {
-        const parsed = JSON.parse(payload) as GeminiSseEnvelope;
-        const parts = parsed.candidates?.[0]?.content?.parts ?? [];
-        for (const part of parts) {
-          if (part.thought) continue;
-          if (typeof part.text === "string") {
-            out.push(part.text);
-          }
-        }
-      } catch {
-        // Ignore partial non-JSON SSE keepalive lines.
-      }
-    }
-    return out.join("").trim();
-  }
-
-  try {
-    const parsed = JSON.parse(trimmed) as GeminiSseEnvelope;
-    const parts = parsed.candidates?.[0]?.content?.parts ?? [];
-    return parts
-      .filter((part) => !part.thought)
-      .map((part) => part.text ?? "")
-      .join("")
-      .trim();
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -196,8 +152,8 @@ export async function callGeminiFree(
         };
       }
 
-      const text = extractGeminiSseOrJsonText(response.text);
-      if (text === null) {
+      const parsedReply = parseGoogleSseOrJson(response.text);
+      if (parsedReply === null) {
         return {
           ok: false,
           status: 502,
@@ -207,6 +163,16 @@ export async function callGeminiFree(
         };
       }
 
+      const text = parsedReply.text.trim();
+      const usage =
+        parsedReply.usage ??
+        estimateTokenUsage({
+          systemPrompt: request.systemPrompt,
+          userPrompt: request.userPrompt,
+          images: request.images,
+          outputText: text,
+        });
+
       if (!text) {
         return {
           ok: false,
@@ -214,6 +180,7 @@ export async function callGeminiFree(
           retryable: true,
           errorCode: "GEMINI_EMPTY_RESPONSE",
           message: "Gemini API returned empty text.",
+          usage,
         };
       }
 
@@ -222,6 +189,7 @@ export async function callGeminiFree(
         text,
         model: request.model,
         provider: "gemini",
+        usage,
       };
     } catch (err) {
       const code = extractNetworkErrorCode(err);

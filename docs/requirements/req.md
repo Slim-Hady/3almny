@@ -197,6 +197,20 @@ The AI **never writes raw SVG markup** (which breaks layout and animations). Ins
 
 ---
 
+### 8. Admin AI Usage Dashboard (`FR-8`)
+
+- **User Story:** As the workspace owner, I want one admin-only control room that shows how much content every feature generated, how many tokens the models consumed, and how much money it cost, so I can keep the AI budget predictable.
+- **Requirements:**
+  - `8.1` **Admin-Only Access:** `/admin` is restricted to accounts listed in the comma-separated `ADMIN_EMAILS` environment variable; unauthenticated visitors go to sign in and everyone else sees a clear access-denied state. The admin API re-verifies the session against the database.
+  - `8.2` **Per-Feature Generation Ledger:** One row per AI task (Slide Vision OCR, Visual Lesson, checkpoints, Excalidraw plan/Q&A/grading, Detailed & Fast Summary, Cheat Sheet, Slide Chatbot) showing completed generations, cache hits, failures, input/output tokens, average latency, and cost.
+  - `8.3` **Real Token Telemetry:** Every harness and Vision OCR call persists provider-reported input, output, and cached-input tokens; a locally estimated fallback is marked as estimated.
+  - `8.4` **Money:** Spend uses the provider-reported OpenCode Go list cost when available and falls back to the documented model rate card (`Gemini Free = $0`).
+  - `8.5` **Range & Trends:** Switch between last 7 / 30 / 90 days or all time, with daily spend and token bars, a model wallet breakdown, and all-time stored library artifact counts.
+  - `8.6` **3almny Style:** The dashboard follows the Warm Paper / Soft Neo-Brutalism theme, uses Space Grotesk / Plus Jakarta Sans / JetBrains Mono, and reuses the unified 3almny pixel loading states.
+- **Done When:** An admin sees accurate per-feature generations, token consumption, and dollar spend for any selected range, and non-admin users cannot read the data or open the dashboard.
+
+---
+
 ## Non-Functional Requirements (`NFR`)
 
 - **Performance & Caching:** Cache parsed slide images in Cloudflare R2 and generated AI blueprints (Visual Lesson JSON, Summaries, Cheat Sheets) in the database so repeat views load instantly without re-calling LLMs.

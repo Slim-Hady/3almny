@@ -97,23 +97,29 @@ model Slide {
 }
 
 model AiTelemetry {
-  id            String   @id @default(cuid())
-  lectureId     String?
-  lecture       Lecture? @relation(fields: [lectureId], references: [id], onDelete: Cascade)
-  task          String
-  promptVersion String
-  model         String
-  provider      String
-  slideNumber   Int?
-  cacheHit      Boolean  @default(false)
-  retries       Int      @default(0)
-  latencyMs     Int      @default(0)
-  success       Boolean  @default(true)
-  errorCode     String?
-  createdAt     DateTime @default(now())
+  id                String   @id @default(cuid())
+  lectureId         String?
+  lecture           Lecture? @relation(fields: [lectureId], references: [id], onDelete: Cascade)
+  task              String
+  promptVersion     String
+  model             String
+  provider          String
+  slideNumber       Int?
+  cacheHit          Boolean  @default(false)
+  retries           Int      @default(0)
+  latencyMs         Int      @default(0)
+  success           Boolean  @default(true)
+  errorCode         String?
+  inputTokens       Int      @default(0)
+  outputTokens      Int      @default(0)
+  cachedInputTokens Int      @default(0)
+  costUsd           Float    @default(0)
+  usageEstimated    Boolean  @default(false)
+  createdAt         DateTime @default(now())
 
   @@index([lectureId, createdAt(sort: Desc)])
   @@index([task, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
 }
 
 model VisualLesson {

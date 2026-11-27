@@ -188,6 +188,17 @@ function NavbarProfileMenu({ user }: { user: AuthUser }) {
             </div>
           </div>
 
+          {user.isAdmin ? (
+            <Link
+              href="/admin"
+              onClick={() => setOpen(false)}
+              className="btn-tactile mt-3 w-full rounded-lg bg-[#F4D37B] px-3.5 py-2 text-xs font-bold text-[#18181B]"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Admin · AI Control Room</span>
+            </Link>
+          ) : null}
+
           {/* Read-Only Notice */}
           <div className="mt-3 flex items-center gap-1.5 rounded-lg border border-[#D8CFC0] bg-[#FAF6EE] px-2.5 py-2 font-mono text-[10px] text-[#57534E]">
             <Lock className="h-3 w-3 shrink-0 text-[#E86F51]" />
@@ -269,6 +280,17 @@ export function BrandHeader({ compact = false, wide = false }: BrandHeaderProps)
                   >
                     <BookOpen className="h-4 w-4" />
                     <span>Open Library</span>
+                  </Link>
+                ) : null}
+                {user.isAdmin ? (
+                  <Link
+                    href="/admin"
+                    data-testid="header-admin-link"
+                    aria-label="Open Admin AI Control Room"
+                    className="btn-tactile rounded-lg bg-[#DDD6FE] px-3 py-2 text-sm font-bold text-[#18181B]"
+                  >
+                    <ShieldCheck className="h-4 w-4" />
+                    <span className="hidden sm:inline">Admin</span>
                   </Link>
                 ) : null}
                 <NavbarProfileMenu user={user} />

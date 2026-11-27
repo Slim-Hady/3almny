@@ -19,19 +19,22 @@ When a Zod or domain invariant fails, the harness never sends a vague `"Invalid 
 
 ## 2. Built-In Telemetry (`ai_telemetry`)
 
-Every `AIHarness.run()` and `AIHarness.stream()` call writes one lightweight JSON log / Postgres row:
+Every `AIHarness.run()` / `AIHarness.stream()` call and Vision OCR call writes one lightweight JSON log / Postgres row:
 
 ```json
 {
   "task": "visual_lesson",
   "pdfId": "lec_01",
-  "provider": "opencode-go",
-  "model": "gemini-4-argon",
-  "promptVersion": "v2",
+  "provider": "opencode",
+  "model": "gpt-6-luna",
+  "promptVersion": "visual_lesson_v3",
   "cacheHit": false,
   "latencyMs": 3420,
   "inputTokens": 6840,
   "outputTokens": 2150,
+  "cachedInputTokens": 0,
+  "costUsd": 0.001759,
+  "usageEstimated": false,
   "retryCount": 1,
   "invariantFailures": ["orphan_arrow_target"],
   "fallbackUsed": false,
@@ -42,6 +45,21 @@ Every `AIHarness.run()` and `AIHarness.stream()` call writes one lightweight JSO
 **Why this matters:**
 - Tracks real OpenCode Go & Gemini Free usage so we never surprise-hit a cap on demo day.
 - Shows immediately which prompt or edge case causes retries (`retryCount > 0`).
+- Captures the provider-reported `opencode.list_cost` when available, so the admin dashboard shows real spend instead of guesses.
+
+### Admin AI Control Room (`/admin`)
+
+The admin-only dashboard at [`/admin`](file:///home/mohamedhady/coding/AI_eduaction/src/app/admin/page.tsx) turns telemetry into a study-studio-style ledger:
+
+- **Per-feature generations:** OCR slides, Visual Lesson, Excalidraw plan/Q&A/grading, checkpoints, both Summary modes, Cheat Sheet, and Slide Chatbot.
+- **Token consumption:** input, output, cached, and total tokens with cache-hit and failure splits.
+- **Money:** provider-reported list cost per call, with the model rate card as a fallback.
+- **Daily spend/token bars, model wallet, and all-time library artifact counts.**
+- **Range switch:** last 7 / 30 / 90 days or all time, with a manual refresh.
+
+Access is controlled by the comma-separated `ADMIN_EMAILS` environment variable (no public role field): add the workspace owner's account email, sign in, and the header shows an **Admin** shortcut. The API route [`/api/v1/admin/overview`](file:///home/mohamedhady/coding/AI_eduaction/src/app/api/v1/admin/overview/route.ts) re-verifies the session against the database and rejects everyone else with `403 FORBIDDEN`.
+
+> **Existing deployments:** run `npx prisma db push` after pulling to add the new `AiTelemetry` token/cost columns (`inputTokens`, `outputTokens`, `cachedInputTokens`, `costUsd`, `usageEstimated`). Calls made before this change keep their generation counts but show `0` tokens.
 
 ---
 

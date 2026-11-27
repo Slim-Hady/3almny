@@ -2,6 +2,8 @@
 
 This document gives a transparent breakdown of **every AI model 3almny uses**, **exact failover order**, **estimated token consumption per feature**, and **real monthly cost** on OpenCode Go + Gemini Free fallback.
 
+> **Live numbers:** the admin-only **AI Control Room** at `/admin` reads `AiTelemetry` and shows actual per-feature generations, token usage, and spend for the last 7/30/90 days or all time. Access is controlled by the comma-separated `ADMIN_EMAILS` environment variable (see [`docs/ai/6-observability-and-feedback-loop.md`](./6-observability-and-feedback-loop.md#admin-ai-control-room-admin)).
+
 ---
 
 ## 1. Model Architecture & Failover Order
