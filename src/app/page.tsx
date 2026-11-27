@@ -156,25 +156,25 @@ export default function LandingPage() {
 
   return (
     <div className="bg-iso-grid flex min-h-screen flex-col">
-      <BrandHeader />
+      <BrandHeader wide />
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-8 pb-20 sm:px-6 lg:pt-14">
+      <main className="mx-auto w-full max-w-[1480px] flex-1 px-4 pt-8 pb-20 sm:px-6 lg:px-10 lg:pt-12 xl:px-12">
         {/* Hero Split */}
-        <section className="grid items-start gap-10 lg:grid-cols-12 lg:gap-10">
-          {/* Left: Voice, Headline & Auth-Aware CTAs (No Try Demo for logged-out users) */}
-          <div className="lg:col-span-5 lg:pt-4">
+        <section className="grid items-center gap-10 lg:grid-cols-12 lg:gap-10 xl:gap-14">
+          {/* Left: Voice, Headline, Auth-Aware CTAs & Tactile Proof Strip */}
+          <div className="lg:col-span-5">
             <div className="inline-flex items-center gap-2 rounded-full border-2 border-[#18181B] bg-[#FFFDF8] px-3 py-1 font-mono text-xs font-bold text-[#18181B] shadow-[2px_2px_0px_#18181B]">
               <span className="h-2 w-2 rounded-full bg-[#E86F51]" />
               <span>Interactive university study studio</span>
             </div>
 
-            <h1 className="font-display mt-5 text-4xl leading-[1.06] font-bold tracking-tight text-[#18181B] sm:text-5xl">
+            <h1 className="font-display mt-5 text-4xl leading-[1.05] font-bold tracking-tight text-[#18181B] sm:text-5xl xl:text-[54px]">
               Turn dense lecture slides into a room you can actually think in.
             </h1>
 
-            <p className="mt-5 max-w-[50ch] text-base leading-relaxed text-[#57534E] sm:text-lg">
+            <p className="mt-5 max-w-[56ch] text-base leading-relaxed text-[#57534E] sm:text-lg">
               Upload one lecture PDF. 3almny strips out syllabus filler and
-              turns your slides into animated visuals, a 3-mode whiteboard
+              turns your slides into animated 2.5D visuals, a 3-mode whiteboard
               tutor, printable summaries, cheat sheets, and a slide-synced chat.
             </p>
 
@@ -232,6 +232,34 @@ export default function LandingPage() {
                 </>
               ) : null}
             </div>
+
+            {/* Compact Studio Highlights Strip (balances hero column height cleanly) */}
+            <div className="mt-8 grid grid-cols-3 gap-2.5 sm:gap-3">
+              <div className="rounded-xl border-[1.5px] border-[#18181B] bg-[#FFFDF8] px-3 py-2.5 shadow-[2px_2px_0px_#18181B]">
+                <p className="font-display text-lg font-bold text-[#18181B] sm:text-xl">
+                  1 PDF → 5
+                </p>
+                <p className="mt-0.5 font-mono text-[10px] font-bold text-[#57534E]">
+                  Study tools unlocked
+                </p>
+              </div>
+              <div className="rounded-xl border-[1.5px] border-[#18181B] bg-[#FFFDF8] px-3 py-2.5 shadow-[2px_2px_0px_#18181B]">
+                <p className="font-display text-lg font-bold text-[#E86F51] sm:text-xl">
+                  Private TA
+                </p>
+                <p className="mt-0.5 font-mono text-[10px] font-bold text-[#57534E]">
+                  Plain English + pencil
+                </p>
+              </div>
+              <div className="rounded-xl border-[1.5px] border-[#18181B] bg-[#FFFDF8] px-3 py-2.5 shadow-[2px_2px_0px_#18181B]">
+                <p className="font-display text-lg font-bold text-[#18181B] sm:text-xl">
+                  Zero Fluff
+                </p>
+                <p className="mt-0.5 font-mono text-[10px] font-bold text-[#57534E]">
+                  Admin slides filtered
+                </p>
+              </div>
+            </div>
           </div>
 
           {/* Right: Interactive 6-Step Animated Feature Tour */}
@@ -249,30 +277,36 @@ export default function LandingPage() {
           aria-labelledby="what-3almny-does-heading"
           className="mt-16 sm:mt-20"
         >
-          <div className="max-w-2xl">
-            <span className="inline-flex items-center rounded-full border-[1.5px] border-[#18181B] bg-[#F4D37B] px-3 py-0.5 font-mono text-[11px] font-bold text-[#18181B]">
-              WHAT 3ALMNY DOES
-            </span>
-            <h2
-              id="what-3almny-does-heading"
-              className="font-display mt-3 text-2xl font-bold tracking-tight text-[#18181B] sm:text-3xl"
-            >
-              One lecture PDF turns into five clear ways to master it
-            </h2>
-            <p className="mt-2 text-sm leading-relaxed text-[#57534E] sm:text-base">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+            <div className="max-w-2xl">
+              <span className="inline-flex items-center rounded-full border-[1.5px] border-[#18181B] bg-[#F4D37B] px-3 py-0.5 font-mono text-[11px] font-bold text-[#18181B]">
+                WHAT 3ALMNY DOES
+              </span>
+              <h2
+                id="what-3almny-does-heading"
+                className="font-display mt-3 text-2xl font-bold tracking-tight text-[#18181B] sm:text-3xl"
+              >
+                One lecture PDF turns into five clear ways to master it
+              </h2>
+            </div>
+            <p className="max-w-md text-sm leading-relaxed text-[#57534E] lg:text-right">
               New here? Every card below explains a study tool in plain English
               — click any card or mode to see it animate live above.
             </p>
           </div>
 
-          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {WHAT_WE_DO_TOOLS.map((tool) => {
+          {/* Balanced 6-column Bento Grid (Row 1: 2 wide hero tools, Row 2: 3 exam tools — zero empty hole!) */}
+          <div className="mt-7 grid gap-5 sm:grid-cols-2 lg:grid-cols-6">
+            {WHAT_WE_DO_TOOLS.map((tool, idx) => {
               const Icon = tool.icon;
               const isSelected = showcaseIdx === tool.showcaseIndex;
+              const isWideRow = idx < 2;
               return (
                 <article
                   key={tool.number}
-                  className={`panel-calm flex flex-col p-5 transition-all ${
+                  className={`panel-calm flex flex-col p-5 transition-all sm:p-6 ${
+                    isWideRow ? "lg:col-span-3" : "lg:col-span-2"
+                  } ${
                     isSelected
                       ? "border-[#18181B] ring-2 ring-[#E86F51]/60"
                       : ""
@@ -280,20 +314,20 @@ export default function LandingPage() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span
-                      className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border-2 border-[#18181B] text-[#18181B] shadow-[2px_2px_0px_#18181B] ${tool.tagBg}`}
+                      className={`inline-flex h-10 w-10 items-center justify-center rounded-lg border-2 border-[#18181B] text-[#18181B] shadow-[2px_2px_0px_#18181B] ${tool.tagBg}`}
                     >
                       <Icon className="h-4 w-4" />
                     </span>
                     <button
                       type="button"
                       onClick={() => handlePreviewTool(tool.showcaseIndex)}
-                      className="cursor-pointer rounded-md border border-[#18181B]/30 bg-[#FAF6EE] px-2 py-0.5 font-mono text-[11px] font-bold text-[#E86F51] hover:border-[#18181B] hover:bg-[#F4D37B] hover:text-[#18181B]"
+                      className="cursor-pointer rounded-md border border-[#18181B]/30 bg-[#FAF6EE] px-2.5 py-1 font-mono text-[11px] font-bold text-[#E86F51] hover:border-[#18181B] hover:bg-[#F4D37B] hover:text-[#18181B]"
                     >
                       {tool.number} · Preview ↑
                     </button>
                   </div>
 
-                  <h3 className="font-display mt-3.5 text-lg font-bold text-[#18181B]">
+                  <h3 className="font-display mt-3.5 text-lg font-bold text-[#18181B] sm:text-xl">
                     {tool.name}
                   </h3>
                   <p className="mt-0.5 font-mono text-[11px] font-bold text-[#57534E]">
@@ -303,7 +337,15 @@ export default function LandingPage() {
                     {tool.description}
                   </p>
 
-                  <ul className="mt-3.5 space-y-2 border-t border-[#E8E0D0] pt-3">
+                  <ul
+                    className={`mt-4 border-t border-[#E8E0D0] pt-3.5 ${
+                      isWideRow && tool.highlights.length === 3
+                        ? "grid gap-2 sm:grid-cols-3"
+                        : isWideRow
+                          ? "grid gap-2 sm:grid-cols-2"
+                          : "space-y-2"
+                    }`}
+                  >
                     {tool.highlights.map((h) => (
                       <li key={h.label} className="text-xs leading-snug">
                         <button
@@ -311,7 +353,11 @@ export default function LandingPage() {
                           onClick={() =>
                             handlePreviewTool(tool.showcaseIndex, h.wbModeIdx)
                           }
-                          className="group flex w-full cursor-pointer items-start gap-2 rounded-md p-1 text-left transition-colors hover:bg-[#FAF6EE]"
+                          className={`group flex h-full w-full cursor-pointer items-start gap-2 rounded-lg p-1.5 text-left transition-colors hover:bg-[#FAF6EE] ${
+                            isWideRow
+                              ? "border border-[#E8E0D0] bg-[#FAF6EE]/65 p-2.5 hover:border-[#18181B]"
+                              : ""
+                          }`}
                         >
                           <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-[#E86F51]" />
                           <span className="text-[#57534E]">

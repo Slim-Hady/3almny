@@ -20,6 +20,7 @@ import type { AuthUser } from "@/lib/auth/types";
 
 interface BrandHeaderProps {
   compact?: boolean;
+  wide?: boolean;
 }
 
 function formatMemberSince(isoDate: string): string {
@@ -210,14 +211,18 @@ function NavbarProfileMenu({ user }: { user: AuthUser }) {
   );
 }
 
-export function BrandHeader({ compact = false }: BrandHeaderProps) {
+export function BrandHeader({ compact = false, wide = false }: BrandHeaderProps) {
   const { user, status } = useAuth();
   const pathname = usePathname();
   const isOnLibrary = pathname === "/library";
 
   return (
     <header className="sticky top-0 z-30 w-full border-b-2 border-[#18181B] bg-[#FAF6EE]/95 backdrop-blur-xs">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
+      <div
+        className={`mx-auto flex items-center justify-between gap-4 px-4 py-3.5 sm:px-6 ${
+          wide ? "max-w-[1480px] lg:px-10 xl:px-12" : "max-w-6xl"
+        }`}
+      >
         <Link
           href="/"
           className="group inline-flex items-center gap-3 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#E86F51]"

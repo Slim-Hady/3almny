@@ -267,7 +267,7 @@ function Visual25DPreview() {
           viewBox="0 0 460 172"
           role="img"
           aria-label="Animated 2.5D memory pointer visualization"
-          className="mx-auto block h-auto w-full max-w-[420px]"
+          className="mx-auto block h-auto w-full max-w-[520px]"
         >
           {[
             { x: 60, y: 104, addr: "102" },
