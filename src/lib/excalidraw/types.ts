@@ -1,6 +1,6 @@
 export const EXCALIDRAW_SCHEMA_VERSION = "1.0" as const;
-export const EXCALIDRAW_PLAN_PROMPT_VERSION = "excalidraw_plan_v2" as const;
-export const EXCALIDRAW_QA_PROMPT_VERSION = "excalidraw_qa_v1" as const;
+export const EXCALIDRAW_PLAN_PROMPT_VERSION = "excalidraw_plan_v3" as const;
+export const EXCALIDRAW_QA_PROMPT_VERSION = "excalidraw_qa_v2" as const;
 export const EXCALIDRAW_GRADE_PROMPT_VERSION = "excalidraw_grade_v1" as const;
 
 export const EXCALIDRAW_ERROR_CODES = {
@@ -29,7 +29,7 @@ export const EXCALIDRAW_LIMITS = {
   MAX_NODE_LABEL_LENGTH: 48,
   MAX_NODE_SUBLABEL_LENGTH: 72,
   MAX_EDGE_LABEL_LENGTH: 28,
-  MAX_SPOKEN_LINE_LENGTH: 900,
+  MAX_SPOKEN_LINE_LENGTH: 1300,
   MAX_KEY_TAKEAWAY_LENGTH: 200,
   MAX_QUESTION_LENGTH: 600,
   MAX_TRANSCRIPT_LENGTH: 10000,
@@ -185,6 +185,58 @@ export interface BoardBounds {
 // Semantic Teaching Plan Spec (LLM Output -> Stored in ExcalidrawPlan.planJson)
 // ---------------------------------------------------------------------------
 
+export const EXCALIDRAW_DOODLES = [
+  "sensor_waves",
+  "cloud",
+  "database",
+  "chip",
+  "router",
+  "person",
+  "lightbulb",
+  "gear",
+  "shield",
+  "signal_wave",
+  "graph_curve",
+  "home",
+  "phone",
+  "server",
+  "battery",
+] as const;
+
+export type ExcalidrawDoodleKind = (typeof EXCALIDRAW_DOODLES)[number];
+
+export type ExcalidrawPencilMarkKind =
+  | "circle"
+  | "underline"
+  | "highlight"
+  | "star"
+  | "warning";
+
+export type ExcalidrawPencilMarkColor =
+  | "coral"
+  | "butter"
+  | "mint"
+  | "lavender"
+  | "ink";
+
+export type ExcalidrawHandwrittenNoteKind =
+  | "analogy"
+  | "example"
+  | "plain_english"
+  | "exam_trap";
+
+export interface ExcalidrawPencilMarkSpec {
+  targetNodeId: string;
+  kind: ExcalidrawPencilMarkKind;
+  color?: ExcalidrawPencilMarkColor;
+}
+
+export interface ExcalidrawHandwrittenNoteSpec {
+  targetNodeId: string;
+  text: string;
+  kind: ExcalidrawHandwrittenNoteKind;
+}
+
 export interface ExcalidrawNodeSpec {
   id: string;
   label: string;
@@ -193,6 +245,8 @@ export interface ExcalidrawNodeSpec {
   color: ExcalidrawNodeColor;
   /** Optional side hint for `compare` pattern ("left" | "right"). */
   group?: "left" | "right";
+  /** Optional hand-sketched domain icon drawn alongside the node. */
+  doodle?: ExcalidrawDoodleKind;
 }
 
 export interface ExcalidrawEdgeSpec {
@@ -209,6 +263,10 @@ export interface ExcalidrawStepSpec {
   almyMood: ExcalidrawPlanStepMood;
   nodes: ExcalidrawNodeSpec[];
   edges: ExcalidrawEdgeSpec[];
+  /** Real Excalidraw freedraw pencil/highlighter marks drawn while teaching this step. */
+  pencilMarks?: ExcalidrawPencilMarkSpec[];
+  /** Unboxed Virgil handwritten TA margin notes & concrete examples anchored to nodes. */
+  handwrittenNotes?: ExcalidrawHandwrittenNoteSpec[];
 }
 
 export interface QuickPopCheck {
@@ -267,6 +325,7 @@ export interface ExcalidrawCustomData {
   stepId?: string;
   qaId?: string;
   nodeId?: string;
+  role?: "doodle" | "pencil_mark" | "handwritten_note";
 }
 
 export interface ExcalidrawBoundElementRef {

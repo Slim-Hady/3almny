@@ -12,10 +12,14 @@ import {
   type CompiledTopicLayout,
   type ExcalidrawBoundElementRef,
   type ExcalidrawCustomData,
+  type ExcalidrawDoodleKind,
   type ExcalidrawEdgeSpec,
+  type ExcalidrawHandwrittenNoteSpec,
   type ExcalidrawNodeColor,
   type ExcalidrawNodeKind,
   type ExcalidrawNodeSpec,
+  type ExcalidrawPencilMarkColor,
+  type ExcalidrawPencilMarkSpec,
   type ExcalidrawTeachingPlan,
   type ExcalidrawTopicSpec,
 } from "@/lib/excalidraw/types";
@@ -272,9 +276,11 @@ function makeBaseElement(params: {
   height: number;
   strokeColor: string;
   backgroundColor?: string;
+  fillStyle?: "solid" | "hachure" | "cross-hatch";
   strokeWidth?: number;
   strokeStyle?: "solid" | "dashed" | "dotted";
   roughness?: number;
+  opacity?: number;
   roundness?: { type: number; value?: number } | null;
   groupIds?: string[];
   boundElements?: ExcalidrawBoundElementRef[] | null;
@@ -290,11 +296,11 @@ function makeBaseElement(params: {
     angle: 0,
     strokeColor: params.strokeColor,
     backgroundColor: params.backgroundColor ?? "transparent",
-    fillStyle: "solid",
+    fillStyle: params.fillStyle ?? "solid",
     strokeWidth: params.strokeWidth ?? 2,
     strokeStyle: params.strokeStyle ?? "solid",
     roughness: params.roughness ?? 0,
-    opacity: 100,
+    opacity: params.opacity ?? 100,
     groupIds: params.groupIds ?? [],
     frameId: null,
     roundness: params.roundness ?? null,
@@ -308,6 +314,599 @@ function makeBaseElement(params: {
     locked: false,
     customData: params.customData,
   };
+}
+
+/**
+ * Generates a real Excalidraw v2 `freedraw` pencil / highlighter stroke element
+ * with smooth pressure simulation so the whiteboard looks hand-drawn by a Private TA.
+ */
+function makeFreedrawElement(params: {
+  id: string;
+  x: number;
+  y: number;
+  points: Array<[number, number]>;
+  strokeColor: string;
+  strokeWidth?: number;
+  opacity?: number;
+  groupIds?: string[];
+  customData: ExcalidrawCustomData;
+}): CompiledExcalidrawElement {
+  const safePts: Array<[number, number]> =
+    params.points.length >= 2
+      ? params.points
+      : [
+          [0, 0],
+          [12, 0],
+        ];
+  const xs = safePts.map((p) => p[0]);
+  const ys = safePts.map((p) => p[1]);
+  const minX = Math.min(...xs);
+  const minY = Math.min(...ys);
+  const maxX = Math.max(...xs);
+  const maxY = Math.max(...ys);
+
+  // Normalize so points[0] starts near (0,0) with positive local origin
+  const normalizedPoints: Array<[number, number]> = safePts.map(([px, py]) => [
+    Math.round((px - minX) * 10) / 10,
+    Math.round((py - minY) * 10) / 10,
+  ]);
+  const pressures = normalizedPoints.map((_, idx) => {
+    const t = idx / Math.max(1, normalizedPoints.length - 1);
+    return Math.round((0.35 + 0.5 * Math.sin(Math.PI * t)) * 100) / 100;
+  });
+
+  return {
+    ...makeBaseElement({
+      id: params.id,
+      type: "freedraw",
+      x: params.x + minX,
+      y: params.y + minY,
+      width: Math.max(2, maxX - minX),
+      height: Math.max(2, maxY - minY),
+      strokeColor: params.strokeColor,
+      backgroundColor: "transparent",
+      strokeWidth: params.strokeWidth ?? 2.5,
+      opacity: params.opacity ?? 100,
+      roughness: 1,
+      roundness: null,
+      groupIds: params.groupIds,
+      boundElements: null,
+      customData: params.customData,
+    }),
+    points: normalizedPoints,
+    pressures,
+    simulatePressure: true,
+    lastCommittedPoint: null,
+  };
+}
+
+function resolvePencilStrokeColor(color?: ExcalidrawPencilMarkColor): string {
+  switch (color) {
+    case "butter":
+      return EXCALIDRAW_PALETTE.butter;
+    case "mint":
+      return "#4A8B3B";
+    case "lavender":
+      return EXCALIDRAW_PALETTE.lavenderStroke;
+    case "ink":
+      return EXCALIDRAW_PALETTE.charcoal;
+    case "coral":
+    default:
+      return EXCALIDRAW_PALETTE.coral;
+  }
+}
+
+/**
+ * Generates authentic hand-drawn pencil / highlighter freedraw strokes
+ * (organic circles, wavy underlines, translucent highlighter swipes, stars, warning marks).
+ */
+function emitPencilMarkElements(params: {
+  idPrefix: string;
+  mark: ExcalidrawPencilMarkSpec;
+  target: PlacedNode;
+  topicNumber: number;
+  stepId: string;
+}): CompiledExcalidrawElement[] {
+  const { idPrefix, mark, target, topicNumber, stepId } = params;
+  const customData: ExcalidrawCustomData = {
+    source: "ai_plan",
+    topicNumber,
+    stepId,
+    nodeId: target.spec.id,
+    role: "pencil_mark",
+  };
+  const seed = hashSeed(idPrefix);
+  const wobble = (i: number, amp: number) =>
+    Math.sin(i * 1.9 + (seed % 17)) * amp;
+
+  if (mark.kind === "underline") {
+    const startX = target.x + 12;
+    const baseY = target.y + target.height + 7;
+    const span = Math.max(64, target.width - 24);
+    const pts: Array<[number, number]> = [];
+    const segs = 14;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      pts.push([t * span, Math.sin(t * Math.PI * 3.5) * 2.4 + wobble(i, 0.9)]);
+    }
+    return [
+      makeFreedrawElement({
+        id: `${idPrefix}_ul`,
+        x: startX,
+        y: baseY,
+        points: pts,
+        strokeColor: resolvePencilStrokeColor(mark.color ?? "coral"),
+        strokeWidth: 3,
+        customData,
+      }),
+    ];
+  }
+
+  if (mark.kind === "circle") {
+    const rx = target.width / 2 + 15;
+    const ry = target.height / 2 + 12;
+    const cx = target.x + target.width / 2;
+    const cy = target.y + target.height / 2;
+    const pts: Array<[number, number]> = [];
+    const steps = 26;
+    // Slight > 2π sweep so the hand-drawn loop naturally overlaps like a real pen
+    for (let i = 0; i <= steps; i++) {
+      const angle = -0.3 + (i / steps) * (Math.PI * 2.12);
+      const rScale = 1 + wobble(i, 0.045);
+      pts.push([
+        cx + Math.cos(angle) * rx * rScale,
+        cy + Math.sin(angle) * ry * rScale,
+      ]);
+    }
+    return [
+      makeFreedrawElement({
+        id: `${idPrefix}_circ`,
+        x: 0,
+        y: 0,
+        points: pts,
+        strokeColor: resolvePencilStrokeColor(mark.color ?? "coral"),
+        strokeWidth: 2.6,
+        opacity: 92,
+        customData,
+      }),
+    ];
+  }
+
+  if (mark.kind === "highlight") {
+    const startX = target.x + 14;
+    const baseY = target.y + 18;
+    const span = Math.max(60, target.width - 28);
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i <= 10; i++) {
+      const t = i / 10;
+      pts.push([t * span, wobble(i, 1.8)]);
+    }
+    const hlColor =
+      mark.color === "mint"
+        ? EXCALIDRAW_PALETTE.mint
+        : mark.color === "coral"
+          ? "#F5A894"
+          : EXCALIDRAW_PALETTE.butter;
+    return [
+      makeFreedrawElement({
+        id: `${idPrefix}_hl`,
+        x: startX,
+        y: baseY,
+        points: pts,
+        strokeColor: hlColor,
+        strokeWidth: 16,
+        opacity: 42,
+        customData,
+      }),
+    ];
+  }
+
+  if (mark.kind === "star") {
+    const sx = target.x + target.width - 4;
+    const sy = target.y - 10;
+    const starPts: Array<[number, number]> = [
+      [0, -14],
+      [4, -4],
+      [14, -4],
+      [6, 3],
+      [9, 13],
+      [0, 7],
+      [-9, 13],
+      [-6, 3],
+      [-14, -4],
+      [-4, -4],
+      [0, -14],
+    ];
+    return [
+      makeFreedrawElement({
+        id: `${idPrefix}_star`,
+        x: sx,
+        y: sy,
+        points: starPts,
+        strokeColor: resolvePencilStrokeColor(mark.color ?? "coral"),
+        strokeWidth: 2.4,
+        customData,
+      }),
+    ];
+  }
+
+  // "warning": hand-drawn "!" mark beside top-right corner
+  const wx = target.x + target.width + 10;
+  const wy = target.y + 6;
+  return [
+    makeFreedrawElement({
+      id: `${idPrefix}_warn_stem`,
+      x: wx,
+      y: wy,
+      points: [
+        [2, 0],
+        [1, 10],
+        [0, 18],
+      ],
+      strokeColor: EXCALIDRAW_PALETTE.coral,
+      strokeWidth: 3.2,
+      customData,
+    }),
+    makeFreedrawElement({
+      id: `${idPrefix}_warn_dot`,
+      x: wx,
+      y: wy + 23,
+      points: [
+        [0, 0],
+        [2.5, 1.5],
+        [0, 3],
+      ],
+      strokeColor: EXCALIDRAW_PALETTE.coral,
+      strokeWidth: 3.4,
+      customData,
+    }),
+  ];
+}
+
+/**
+ * Generates compact, recognizable hand-drawn Excalidraw mini-doodles
+ * perched cleanly at the top-left corner of a node so concepts feel visual & alive.
+ */
+function emitNodeDoodleElements(params: {
+  doodle: ExcalidrawDoodleKind;
+  target: PlacedNode;
+  topicNumber: number;
+  stepId: string;
+}): CompiledExcalidrawElement[] {
+  const { doodle, target, topicNumber, stepId } = params;
+  const idBase = `${target.spec.id}_doodle`;
+  const customData: ExcalidrawCustomData = {
+    source: "ai_plan",
+    topicNumber,
+    stepId,
+    nodeId: target.spec.id,
+    role: "doodle",
+  };
+  const stroke =
+    target.spec.kind === "formula_dark"
+      ? EXCALIDRAW_PALETTE.butter
+      : EXCALIDRAW_PALETTE.charcoal;
+  const accent = EXCALIDRAW_PALETTE.coral;
+  // Anchor neatly above top-left corner of the node (clear of center text)
+  const ox = target.x + 8;
+  const oy = target.y - 34;
+
+  const fd = (
+    suffix: string,
+    pts: Array<[number, number]>,
+    color: string = stroke,
+    sw = 2.1
+  ) =>
+    makeFreedrawElement({
+      id: `${idBase}_${suffix}`,
+      x: ox,
+      y: oy,
+      points: pts,
+      strokeColor: color,
+      strokeWidth: sw,
+      customData,
+    });
+
+  switch (doodle) {
+    case "sensor_waves":
+      return [
+        fd("dot", [[6, 18], [10, 15], [12, 19], [8, 22], [6, 18]], accent, 2.8),
+        fd("w1", [[16, 12], [20, 17], [16, 24]], accent, 2),
+        fd("w2", [[22, 8], [28, 17], [22, 27]], stroke, 2),
+        fd("w3", [[28, 4], [36, 17], [28, 30]], stroke, 1.8),
+      ];
+    case "cloud":
+      return [
+        fd(
+          "puff",
+          [
+            [6, 24],
+            [2, 19],
+            [6, 13],
+            [13, 12],
+            [18, 6],
+            [27, 7],
+            [31, 13],
+            [38, 15],
+            [39, 22],
+            [34, 25],
+            [8, 25],
+          ],
+          stroke,
+          2.2
+        ),
+      ];
+    case "database":
+      return [
+        fd("top", [[4, 9], [14, 5], [28, 9], [14, 13], [4, 9]], stroke, 2),
+        fd("left", [[4, 9], [4, 25], [14, 29], [28, 25], [28, 9]], stroke, 2),
+        fd("mid", [[4, 17], [14, 21], [28, 17]], accent, 1.8),
+      ];
+    case "chip":
+      return [
+        fd("body", [[10, 8], [28, 8], [28, 24], [10, 24], [10, 8]], stroke, 2.2),
+        fd("p1", [[14, 2], [14, 8]], accent, 1.8),
+        fd("p2", [[24, 2], [24, 8]], accent, 1.8),
+        fd("p3", [[14, 24], [14, 30]], accent, 1.8),
+        fd("p4", [[24, 24], [24, 30]], accent, 1.8),
+        fd("p5", [[4, 13], [10, 13]], stroke, 1.8),
+        fd("p6", [[28, 19], [34, 19]], stroke, 1.8),
+      ];
+    case "router":
+      return [
+        fd("box", [[4, 18], [34, 18], [34, 28], [4, 28], [4, 18]], stroke, 2.2),
+        fd("ant1", [[11, 18], [8, 6]], stroke, 2),
+        fd("ant2", [[27, 18], [30, 6]], stroke, 2),
+        fd("arc", [[15, 11], [19, 7], [23, 11]], accent, 2),
+      ];
+    case "person":
+      return [
+        fd("head", [[14, 8], [18, 4], [23, 8], [19, 13], [14, 8]], stroke, 2.2),
+        fd("body", [[7, 28], [11, 18], [19, 16], [27, 18], [30, 28]], accent, 2.2),
+      ];
+    case "lightbulb":
+      return [
+        fd(
+          "bulb",
+          [[14, 22], [10, 14], [14, 7], [22, 7], [26, 14], [22, 22], [14, 22]],
+          accent,
+          2.2
+        ),
+        fd("base", [[15, 25], [21, 25]], stroke, 2.2),
+        fd("r1", [[18, 1], [18, 4]], accent, 2),
+        fd("r2", [[5, 12], [8, 13]], accent, 2),
+        fd("r3", [[28, 13], [31, 12]], accent, 2),
+      ];
+    case "shield":
+      return [
+        fd(
+          "crest",
+          [[18, 4], [30, 9], [28, 21], [18, 29], [8, 21], [6, 9], [18, 4]],
+          stroke,
+          2.2
+        ),
+        fd("chk", [[13, 16], [17, 21], [24, 12]], accent, 2.2),
+      ];
+    case "signal_wave":
+      return [
+        fd(
+          "sine",
+          [[2, 16], [8, 6], [15, 16], [22, 26], [29, 16], [36, 6]],
+          accent,
+          2.4
+        ),
+      ];
+    case "graph_curve":
+      return [
+        fd("axes", [[6, 4], [6, 26], [34, 26]], stroke, 2),
+        fd("curve", [[9, 23], [16, 19], [24, 11], [32, 7]], accent, 2.4),
+      ];
+    case "home":
+      return [
+        fd("roof", [[4, 16], [19, 4], [34, 16]], accent, 2.4),
+        fd("walls", [[9, 16], [9, 28], [29, 28], [29, 16]], stroke, 2.1),
+      ];
+    case "phone":
+      return [
+        fd("frame", [[11, 4], [27, 4], [27, 28], [11, 28], [11, 4]], stroke, 2.2),
+        fd("btn", [[17, 24], [21, 24]], accent, 2.2),
+      ];
+    case "server":
+      return [
+        fd("r1", [[6, 5], [32, 5], [32, 14], [6, 14], [6, 5]], stroke, 2),
+        fd("r2", [[6, 18], [32, 18], [32, 27], [6, 27], [6, 18]], stroke, 2),
+        fd("led1", [[11, 9], [14, 9]], accent, 2.6),
+        fd("led2", [[11, 22], [14, 22]], "#4A8B3B", 2.6),
+      ];
+    case "battery":
+      return [
+        fd("cell", [[4, 9], [31, 9], [31, 24], [4, 24], [4, 9]], stroke, 2.2),
+        fd("tip", [[32, 13], [35, 13], [35, 20], [32, 20]], stroke, 2),
+        fd("bar1", [[9, 13], [9, 20]], "#4A8B3B", 3),
+        fd("bar2", [[16, 13], [16, 20]], "#4A8B3B", 3),
+      ];
+    case "gear":
+    default:
+      return [
+        fd(
+          "ring",
+          [[18, 6], [27, 10], [29, 18], [24, 26], [14, 26], [9, 18], [11, 10], [18, 6]],
+          stroke,
+          2.2
+        ),
+        fd("hub", [[16, 16], [20, 14], [21, 18], [17, 19], [16, 16]], accent, 2.2),
+      ];
+  }
+}
+
+/**
+ * Generates an unboxed Virgil handwritten TA margin note + hand-drawn curved
+ * pointer squiggle placed cleanly in open Col 2 whitespace (never colliding with boxes).
+ */
+function emitHandwrittenNoteElements(params: {
+  idPrefix: string;
+  note: ExcalidrawHandwrittenNoteSpec;
+  target: PlacedNode;
+  occupiedBoxes: BoardBounds[];
+  innerLeft: number;
+  innerRight: number;
+  topicNumber: number;
+  stepId: string;
+}): { elements: CompiledExcalidrawElement[]; bounds: BoardBounds } {
+  const {
+    idPrefix,
+    note,
+    target,
+    occupiedBoxes,
+    innerLeft,
+    innerRight,
+    topicNumber,
+    stepId,
+  } = params;
+
+  const prefixByKind: Record<ExcalidrawHandwrittenNoteSpec["kind"], string> = {
+    analogy: "Think of it like: ",
+    example: "e.g. ",
+    plain_english: "In plain English: ",
+    exam_trap: "Watch out: ",
+  };
+  const colorByKind: Record<ExcalidrawHandwrittenNoteSpec["kind"], string> = {
+    analogy: EXCALIDRAW_PALETTE.lavenderStroke,
+    example: "#2E6F40",
+    plain_english: EXCALIDRAW_PALETTE.charcoal,
+    exam_trap: EXCALIDRAW_PALETTE.coral,
+  };
+
+  const rawPrefixed = note.text.toLowerCase().startsWith("e.g.") ||
+    note.text.toLowerCase().startsWith("think of") ||
+    note.text.toLowerCase().startsWith("like ") ||
+    note.text.toLowerCase().startsWith("watch out")
+    ? note.text
+    : `${prefixByKind[note.kind]}${note.text}`;
+  const wrapped = wrapText(rawPrefixed, 30);
+  const measured = measureTextBlock(
+    wrapped,
+    14,
+    EXCALIDRAW_FONT_FAMILY.VIRGIL,
+    1.28
+  );
+  const noteW = Math.min(280, Math.max(168, measured.width + 12));
+  const noteH = Math.max(36, measured.height + 8);
+
+  const overlapsAny = (cand: BoardBounds) =>
+    occupiedBoxes.some((b) => {
+      const pad = 14;
+      return !(
+        cand.x + cand.width + pad <= b.x ||
+        cand.x >= b.x + b.width + pad ||
+        cand.y + cand.height + pad <= b.y ||
+        cand.y >= b.y + b.height + pad
+      );
+    });
+
+  // Candidate slots: below-right, right margin, left margin, below-center, then bottom stack
+  const candidates: Array<{ x: number; y: number; side: "below" | "right" | "left" }> = [
+    {
+      x: Math.min(innerRight - noteW, Math.max(innerLeft, target.x + 12)),
+      y: target.y + target.height + 24,
+      side: "below",
+    },
+    {
+      x: Math.min(innerRight - noteW, target.x + target.width + 30),
+      y: target.y + 8,
+      side: "right",
+    },
+    {
+      x: Math.max(innerLeft, target.x - noteW - 30),
+      y: target.y + 8,
+      side: "left",
+    },
+  ];
+
+  let chosen = candidates.find(
+    (c) =>
+      c.x >= innerLeft &&
+      c.x + noteW <= innerRight &&
+      !overlapsAny({ x: c.x, y: c.y, width: noteW, height: noteH })
+  );
+
+  if (!chosen) {
+    const lowestOccupiedY = occupiedBoxes.reduce(
+      (maxY, b) => Math.max(maxY, b.y + b.height),
+      target.y + target.height
+    );
+    chosen = {
+      x: Math.min(innerRight - noteW, Math.max(innerLeft, target.x)),
+      y: lowestOccupiedY + 26,
+      side: "below",
+    };
+  }
+
+  const bounds: BoardBounds = {
+    x: Math.round(chosen.x),
+    y: Math.round(chosen.y),
+    width: Math.round(noteW),
+    height: Math.round(noteH),
+  };
+
+  const customData: ExcalidrawCustomData = {
+    source: "ai_plan",
+    topicNumber,
+    stepId,
+    nodeId: target.spec.id,
+    role: "handwritten_note",
+  };
+  const strokeColor = colorByKind[note.kind];
+
+  // Hand-drawn tiny curved pencil pointer from note toward target node
+  const pointerPts: Array<[number, number]> =
+    chosen.side === "right"
+      ? [
+          [bounds.x - 4, bounds.y + 16],
+          [target.x + target.width + 14, bounds.y + 10],
+          [target.x + target.width + 4, target.y + target.height / 2],
+        ]
+      : chosen.side === "left"
+        ? [
+            [bounds.x + bounds.width + 4, bounds.y + 16],
+            [target.x - 14, bounds.y + 10],
+            [target.x - 4, target.y + target.height / 2],
+          ]
+        : [
+            [bounds.x + 22, bounds.y - 3],
+            [bounds.x + 12, target.y + target.height + 12],
+            [target.x + Math.min(target.width / 2, 36), target.y + target.height + 4],
+          ];
+
+  const elements: CompiledExcalidrawElement[] = [
+    makeFreedrawElement({
+      id: `${idPrefix}_ptr`,
+      x: 0,
+      y: 0,
+      points: pointerPts,
+      strokeColor,
+      strokeWidth: 2,
+      opacity: 85,
+      customData,
+    }),
+    makeTextElement({
+      id: `${idPrefix}_txt`,
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+      text: wrapped,
+      fontSize: 14,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+      strokeColor,
+      textAlign: "left",
+      verticalAlign: "top",
+      lineHeight: 1.28,
+      customData,
+    }),
+  ];
+
+  return { elements, bounds };
 }
 
 function makeTextElement(params: {
@@ -1271,12 +1870,398 @@ export function compileExcalidrawPlan(
       placedById.set(p.spec.id, p);
     }
 
-    const lowestDiagramY = placed.reduce(
+    let lowestDiagramY = placed.reduce(
       (maxY, p) => Math.max(maxY, p.y + p.height),
       diagramTop + 120
     );
 
-    // 3. Size Key Takeaway Strip & Topic Section Container dynamically
+    // 3. Emit Diagram Nodes, Doodles, Arrows, Pencil Marks & Handwritten TA Notes per step
+    // (Run BEFORE sizing the frame & Takeaway strip so handwritten margin notes expand the frame cleanly!)
+    const elementById = new Map<string, CompiledExcalidrawElement>();
+    const stepElementsMap = new Map<string, CompiledExcalidrawElement[]>();
+    for (const step of topic.steps) {
+      stepElementsMap.set(step.stepId, []);
+    }
+
+    // Add structural elements (timeline spines/dots, compare dividers) into their owning step
+    for (const se of structuralElements) {
+      const bucket = stepElementsMap.get(se.stepId);
+      if (bucket) {
+        bucket.push(se.element);
+      }
+      elementById.set(se.element.id, se.element);
+    }
+
+    // Emit nodes (with authentic hand-drawn roughness + optional domain doodle sketches)
+    for (const node of placed) {
+      const bucket = stepElementsMap.get(node.stepId)!;
+      const customData: ExcalidrawCustomData = {
+        source: "ai_plan",
+        topicNumber,
+        stepId: node.stepId,
+        nodeId: node.spec.id,
+      };
+
+      if (!node.isBindableShape) {
+        // Free-floating Virgil handwritten annotation (no box!)
+        const textEl = makeTextElement({
+          id: node.spec.id,
+          x: node.x + 8,
+          y: node.y + 6,
+          width: node.width - 16,
+          height: node.height - 12,
+          text: node.displayText,
+          fontSize: node.style.fontSize,
+          fontFamily: node.style.fontFamily,
+          strokeColor: node.style.stroke,
+          textAlign: "left",
+          verticalAlign: "top",
+          containerId: null,
+          customData,
+        });
+        bucket.push(textEl);
+        elementById.set(textEl.id, textEl);
+      } else {
+        const textId = `${node.spec.id}_text`;
+        const shapeEl = makeBaseElement({
+          id: node.spec.id,
+          type: node.style.shapeType === "diamond" ? "diamond" : "rectangle",
+          x: node.x,
+          y: node.y,
+          width: node.width,
+          height: node.height,
+          strokeColor: node.style.stroke,
+          backgroundColor: node.style.bg,
+          fillStyle: node.spec.kind === "callout" ? "hachure" : "solid",
+          strokeWidth: node.style.strokeWidth,
+          strokeStyle: node.style.strokeStyle,
+          roughness: node.spec.kind === "formula_dark" ? 1 : 1.4,
+          roundness:
+            node.style.shapeType === "diamond" ? { type: 2 } : { type: 3 },
+          boundElements: [{ id: textId, type: "text" }],
+          customData,
+        });
+
+        const textEl = makeTextElement({
+          id: textId,
+          x: node.x + Math.max(8, (node.width - node.textWidth) / 2),
+          y: node.y + Math.max(8, (node.height - node.textHeight) / 2),
+          width: Math.min(node.width - 16, node.textWidth),
+          height: Math.min(node.height - 16, node.textHeight),
+          text: node.displayText,
+          fontSize: node.style.fontSize,
+          fontFamily: node.style.fontFamily,
+          strokeColor: node.style.text,
+          textAlign: "center",
+          verticalAlign: "middle",
+          containerId: shapeEl.id,
+          customData,
+        });
+
+        bucket.push(shapeEl, textEl);
+        elementById.set(shapeEl.id, shapeEl);
+        elementById.set(textEl.id, textEl);
+      }
+
+      if (node.spec.doodle) {
+        const doodleEls = emitNodeDoodleElements({
+          doodle: node.spec.doodle,
+          target: node,
+          topicNumber,
+          stepId: node.stepId,
+        });
+        for (const dEl of doodleEls) {
+          bucket.push(dEl);
+          elementById.set(dEl.id, dEl);
+        }
+      }
+    }
+
+    // Track bidirectional edge pairs so reverse arrows bow cleanly instead of overlapping
+    const edgePairSet = new Set(allTopicEdges.map((e) => `${e.from}->${e.to}`));
+
+    for (const step of topic.steps) {
+      const bucket = stepElementsMap.get(step.stepId)!;
+      for (const edge of step.edges) {
+        const fromNode = placedById.get(edge.from);
+        const toNode = placedById.get(edge.to);
+        if (!fromNode || !toNode) continue;
+
+        const fromCenter = getBoxCenter(fromNode);
+        const toCenter = getBoxCenter(toNode);
+        const dx = toCenter.cx - fromCenter.cx;
+        const dy = toCenter.cy - fromCenter.cy;
+
+        const startPt = perimeterPoint(
+          fromNode,
+          fromNode.style.shapeType,
+          dx,
+          dy,
+          6
+        );
+        const endPt = perimeterPoint(
+          toNode,
+          toNode.style.shapeType,
+          -dx,
+          -dy,
+          6
+        );
+
+        const relEndX = Math.round(endPt.x - startPt.x);
+        const relEndY = Math.round(endPt.y - startPt.y);
+
+        const hasReverse = edgePairSet.has(`${edge.to}->${edge.from}`);
+        const dist = Math.max(1, Math.hypot(relEndX, relEndY));
+        const unitPerpX = -relEndY / dist;
+        const unitPerpY = relEndX / dist;
+
+        // Detect if the straight segment cuts across any 3rd node's bounding box
+        const intersectingObstacles = placed.filter((other) => {
+          if (other.spec.id === fromNode.spec.id || other.spec.id === toNode.spec.id) {
+            return false;
+          }
+          const pad = 20;
+          const minX = other.x - pad;
+          const maxX = other.x + other.width + pad;
+          const minY = other.y - pad;
+          const maxY = other.y + other.height + pad;
+          for (let s = 1; s <= 9; s += 1) {
+            const t = s / 10;
+            const px = startPt.x + relEndX * t;
+            const py = startPt.y + relEndY * t;
+            if (px >= minX && px <= maxX && py >= minY && py <= maxY) {
+              return true;
+            }
+          }
+          return false;
+        });
+
+        let points: Array<[number, number]>;
+        if (hasReverse) {
+          const perpX = unitPerpX * 42;
+          const perpY = unitPerpY * 42;
+          points = [
+            [0, 0],
+            [Math.round(relEndX / 2 + perpX), Math.round(relEndY / 2 + perpY)],
+            [relEndX, relEndY],
+          ];
+        } else if (intersectingObstacles.length > 0) {
+          const midAbsX = startPt.x + relEndX / 2;
+          const midAbsY = startPt.y + relEndY / 2;
+          let avgSignedSide = 0;
+          let maxHalfSpan = 48;
+          for (const obs of intersectingObstacles) {
+            const obsCx = obs.x + obs.width / 2;
+            const obsCy = obs.y + obs.height / 2;
+            avgSignedSide +=
+              (obsCx - midAbsX) * unitPerpX + (obsCy - midAbsY) * unitPerpY;
+            maxHalfSpan = Math.max(
+              maxHalfSpan,
+              Math.abs(unitPerpX) * (obs.width / 2) +
+                Math.abs(unitPerpY) * (obs.height / 2)
+            );
+          }
+          const bowDir = avgSignedSide >= 0 ? -1 : 1;
+          const bowDist = Math.min(135, Math.max(58, Math.round(maxHalfSpan + 36)));
+          points = [
+            [0, 0],
+            [
+              Math.round(relEndX / 2 + unitPerpX * bowDist * bowDir),
+              Math.round(relEndY / 2 + unitPerpY * bowDist * bowDir),
+            ],
+            [relEndX, relEndY],
+          ];
+        } else {
+          points = [
+            [0, 0],
+            [relEndX, relEndY],
+          ];
+        }
+
+        const xs = points.map((p) => p[0]);
+        const ys = points.map((p) => p[1]);
+        const arrowWidth = Math.max(...xs) - Math.min(...xs);
+        const arrowHeight = Math.max(...ys) - Math.min(...ys);
+
+        const arrowLabelId = edge.label ? `${edge.id}_label` : null;
+        const arrowCustomData: ExcalidrawCustomData = {
+          source: "ai_plan",
+          topicNumber,
+          stepId: step.stepId,
+        };
+
+        const arrowEl: CompiledExcalidrawElement = {
+          ...makeBaseElement({
+            id: edge.id,
+            type: "arrow",
+            x: startPt.x,
+            y: startPt.y,
+            width: arrowWidth,
+            height: arrowHeight,
+            strokeColor: EXCALIDRAW_PALETTE.charcoal,
+            backgroundColor: "transparent",
+            strokeWidth: 2.2,
+            strokeStyle: edge.style === "dashed" ? "dashed" : "solid",
+            roughness: 1.3,
+            roundness: { type: 2 },
+            boundElements: arrowLabelId
+              ? [{ id: arrowLabelId, type: "text" }]
+              : null,
+            customData: arrowCustomData,
+          }),
+          points,
+          lastCommittedPoint: null,
+          startBinding: fromNode.isBindableShape
+            ? {
+                elementId: fromNode.primaryElementId,
+                focus: 0,
+                gap: 6,
+                fixedPoint: null,
+              }
+            : null,
+          endBinding: toNode.isBindableShape
+            ? {
+                elementId: toNode.primaryElementId,
+                focus: 0,
+                gap: 6,
+                fixedPoint: null,
+              }
+            : null,
+          startArrowhead: null,
+          endArrowhead: "arrow",
+        };
+
+        if (fromNode.isBindableShape) {
+          const fromEl = elementById.get(fromNode.primaryElementId);
+          if (fromEl) {
+            fromEl.boundElements = [
+              ...(fromEl.boundElements ?? []),
+              { id: arrowEl.id, type: "arrow" },
+            ];
+          }
+        }
+        if (toNode.isBindableShape) {
+          const toEl = elementById.get(toNode.primaryElementId);
+          if (toEl) {
+            toEl.boundElements = [
+              ...(toEl.boundElements ?? []),
+              { id: arrowEl.id, type: "arrow" },
+            ];
+          }
+        }
+
+        bucket.push(arrowEl);
+        elementById.set(arrowEl.id, arrowEl);
+
+        if (edge.label && arrowLabelId) {
+          const spanChars =
+            Math.abs(relEndX) >= Math.abs(relEndY)
+              ? Math.max(8, Math.min(14, Math.floor((dist - 22) / 8.2)))
+              : 14;
+          const wrappedEdgeLabel = wrapText(edge.label, spanChars);
+          const lblMeasured = measureTextBlock(
+            wrappedEdgeLabel,
+            12,
+            EXCALIDRAW_FONT_FAMILY.VIRGIL,
+            1.18
+          );
+          const midPt = points.length === 3 ? points[1] : [relEndX / 2, relEndY / 2];
+          const labelEl = makeTextElement({
+            id: arrowLabelId,
+            x: startPt.x + midPt[0] - lblMeasured.width / 2,
+            y: startPt.y + midPt[1] - lblMeasured.height / 2 - 14,
+            width: lblMeasured.width,
+            height: lblMeasured.height,
+            text: wrappedEdgeLabel,
+            fontSize: 12,
+            fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+            strokeColor: EXCALIDRAW_PALETTE.mutedInk,
+            textAlign: "center",
+            verticalAlign: "middle",
+            containerId: arrowEl.id,
+            customData: arrowCustomData,
+          });
+          bucket.push(labelEl);
+          elementById.set(labelEl.id, labelEl);
+        }
+      }
+    }
+
+    // Emit Real Pencil/Highlighter Freedraw Marks & Unboxed Handwritten TA Margin Notes
+    const occupiedBoxes: BoardBounds[] = placed.map((p) => ({
+      x: p.x,
+      y: p.y,
+      width: p.width,
+      height: p.height,
+    }));
+
+    let markIdx = 0;
+    let noteIdx = 0;
+    for (const step of topic.steps) {
+      const bucket = stepElementsMap.get(step.stepId)!;
+
+      // Guarantee at least one organic pencil underline on the hero node of Step 0
+      // even for older cached plans that didn't include explicit pencilMarks
+      const explicitMarks = step.pencilMarks ?? [];
+      const effectiveMarks: ExcalidrawPencilMarkSpec[] =
+        explicitMarks.length > 0
+          ? explicitMarks
+          : step.stepId.endsWith("_s1") && step.nodes[0]
+            ? [
+                {
+                  targetNodeId: step.nodes[0].id,
+                  kind: "underline",
+                  color: "coral",
+                },
+              ]
+            : [];
+
+      for (const mark of effectiveMarks) {
+        const target = placedById.get(mark.targetNodeId);
+        if (!target) continue;
+        markIdx++;
+        const markEls = emitPencilMarkElements({
+          idPrefix: `t${topicNumber}_pm${markIdx}`,
+          mark,
+          target,
+          topicNumber,
+          stepId: step.stepId,
+        });
+        for (const el of markEls) {
+          bucket.push(el);
+          elementById.set(el.id, el);
+          lowestDiagramY = Math.max(lowestDiagramY, el.y + el.height + 6);
+        }
+      }
+
+      for (const note of step.handwrittenNotes ?? []) {
+        const target = placedById.get(note.targetNodeId);
+        if (!target) continue;
+        noteIdx++;
+        const { elements: noteEls, bounds: noteBounds } =
+          emitHandwrittenNoteElements({
+            idPrefix: `t${topicNumber}_hn${noteIdx}`,
+            note,
+            target,
+            occupiedBoxes,
+            innerLeft,
+            innerRight,
+            topicNumber,
+            stepId: step.stepId,
+          });
+        occupiedBoxes.push(noteBounds);
+        lowestDiagramY = Math.max(
+          lowestDiagramY,
+          noteBounds.y + noteBounds.height + 8
+        );
+        for (const el of noteEls) {
+          bucket.push(el);
+          elementById.set(el.id, el);
+        }
+      }
+    }
+
+    // 4. Size Key Takeaway Strip & Topic Section Container dynamically (after handwritten notes!)
     const takeawayWrapped = wrapText(
       `★ Key Takeaway: ${topic.keyTakeaway}`,
       88
@@ -1293,7 +2278,7 @@ export function compileExcalidrawPlan(
       takeawayMeasured.height + 28
     );
     const takeawayX = BOARD_GRID.col2.x + 48;
-    const takeawayY = lowestDiagramY + 52;
+    const takeawayY = lowestDiagramY + 46;
 
     const frameHeight = Math.max(
       360,
@@ -1306,7 +2291,7 @@ export function compileExcalidrawPlan(
       height: frameHeight,
     };
 
-    // 4. Emit Col 1 Left Chapter Spine (badge + slide range pill + rail)
+    // 5. Emit Col 1 Left Chapter Spine (badge + slide range pill + rail)
     const spineElements: CompiledExcalidrawElement[] = [];
     const badgeW = 96;
     const badgeH = 58;
@@ -1346,6 +2331,7 @@ export function compileExcalidrawPlan(
         strokeColor: EXCALIDRAW_PALETTE.charcoal,
         backgroundColor: EXCALIDRAW_PALETTE.coral,
         strokeWidth: 2,
+        roughness: 1,
         roundness: { type: 3 },
         groupIds: [badgeGroupId],
         boundElements: [{ id: badgeTextId, type: "text" }],
@@ -1413,7 +2399,7 @@ export function compileExcalidrawPlan(
 
     prevSpineAnchorY = pillY + pillH + 6;
 
-    // 5. Emit Col 2 Topic Section Container + Header + Divider
+    // 6. Emit Col 2 Topic Section Container + Header + Hand-Drawn Coral Underline
     const frameElements: CompiledExcalidrawElement[] = [];
     const headerTitle = `${topicPadNum} · ${topic.title}`;
     const headerMeasured = measureTextBlock(
@@ -1421,6 +2407,10 @@ export function compileExcalidrawPlan(
       24,
       EXCALIDRAW_FONT_FAMILY.NUNITO,
       1.2
+    );
+    const titleUnderlineSpan = Math.min(
+      frameBounds.width - 100,
+      Math.max(140, headerMeasured.width)
     );
 
     frameElements.push(
@@ -1435,6 +2425,7 @@ export function compileExcalidrawPlan(
         backgroundColor: EXCALIDRAW_PALETTE.cream,
         strokeWidth: 2,
         strokeStyle: "dashed",
+        roughness: 0.8,
         roundness: { type: 3 },
         customData: { source: "ai_frame", topicNumber },
       }),
@@ -1452,6 +2443,22 @@ export function compileExcalidrawPlan(
         verticalAlign: "top",
         customData: { source: "ai_frame", topicNumber },
       }),
+      makeFreedrawElement({
+        id: `t${topicNumber}_frame_title_pen`,
+        x: frameBounds.x + 36,
+        y: frameBounds.y + 56,
+        points: [
+          [0, 1],
+          [titleUnderlineSpan * 0.25, -1.5],
+          [titleUnderlineSpan * 0.5, 1.5],
+          [titleUnderlineSpan * 0.75, -1],
+          [titleUnderlineSpan, 1],
+        ],
+        strokeColor: EXCALIDRAW_PALETTE.coral,
+        strokeWidth: 2.6,
+        opacity: 85,
+        customData: { source: "ai_frame", topicNumber },
+      }),
       makeLineElement({
         id: `t${topicNumber}_frame_divider`,
         x: frameBounds.x + 36,
@@ -1466,307 +2473,6 @@ export function compileExcalidrawPlan(
         customData: { source: "ai_frame", topicNumber },
       })
     );
-
-    // 6. Emit Diagram Nodes & Arrows grouped per step
-    const elementById = new Map<string, CompiledExcalidrawElement>();
-    const stepElementsMap = new Map<string, CompiledExcalidrawElement[]>();
-    for (const step of topic.steps) {
-      stepElementsMap.set(step.stepId, []);
-    }
-
-    // Add structural elements (timeline spines/dots, compare dividers) into their owning step
-    for (const se of structuralElements) {
-      const bucket = stepElementsMap.get(se.stepId);
-      if (bucket) {
-        bucket.push(se.element);
-      }
-      elementById.set(se.element.id, se.element);
-    }
-
-    // Emit nodes
-    for (const node of placed) {
-      const bucket = stepElementsMap.get(node.stepId)!;
-      const customData: ExcalidrawCustomData = {
-        source: "ai_plan",
-        topicNumber,
-        stepId: node.stepId,
-        nodeId: node.spec.id,
-      };
-
-      if (!node.isBindableShape) {
-        // Free-floating Virgil handwritten annotation (no box!)
-        const textEl = makeTextElement({
-          id: node.spec.id,
-          x: node.x + 8,
-          y: node.y + 6,
-          width: node.width - 16,
-          height: node.height - 12,
-          text: node.displayText,
-          fontSize: node.style.fontSize,
-          fontFamily: node.style.fontFamily,
-          strokeColor: node.style.stroke,
-          textAlign: "left",
-          verticalAlign: "top",
-          containerId: null,
-          customData,
-        });
-        bucket.push(textEl);
-        elementById.set(textEl.id, textEl);
-      } else {
-        const textId = `${node.spec.id}_text`;
-        const shapeEl = makeBaseElement({
-          id: node.spec.id,
-          type: node.style.shapeType === "diamond" ? "diamond" : "rectangle",
-          x: node.x,
-          y: node.y,
-          width: node.width,
-          height: node.height,
-          strokeColor: node.style.stroke,
-          backgroundColor: node.style.bg,
-          strokeWidth: node.style.strokeWidth,
-          strokeStyle: node.style.strokeStyle,
-          roundness:
-            node.style.shapeType === "diamond" ? { type: 2 } : { type: 3 },
-          boundElements: [{ id: textId, type: "text" }],
-          customData,
-        });
-
-        const textEl = makeTextElement({
-          id: textId,
-          x: node.x + Math.max(8, (node.width - node.textWidth) / 2),
-          y: node.y + Math.max(8, (node.height - node.textHeight) / 2),
-          width: Math.min(node.width - 16, node.textWidth),
-          height: Math.min(node.height - 16, node.textHeight),
-          text: node.displayText,
-          fontSize: node.style.fontSize,
-          fontFamily: node.style.fontFamily,
-          strokeColor: node.style.text,
-          textAlign: "center",
-          verticalAlign: "middle",
-          containerId: shapeEl.id,
-          customData,
-        });
-
-        bucket.push(shapeEl, textEl);
-        elementById.set(shapeEl.id, shapeEl);
-        elementById.set(textEl.id, textEl);
-      }
-    }
-
-    // Track bidirectional edge pairs so reverse arrows bow cleanly instead of overlapping
-    const edgePairSet = new Set(allTopicEdges.map((e) => `${e.from}->${e.to}`));
-
-    for (const step of topic.steps) {
-      const bucket = stepElementsMap.get(step.stepId)!;
-      for (const edge of step.edges) {
-        const fromNode = placedById.get(edge.from);
-        const toNode = placedById.get(edge.to);
-        if (!fromNode || !toNode) continue;
-
-        const fromCenter = getBoxCenter(fromNode);
-        const toCenter = getBoxCenter(toNode);
-        const dx = toCenter.cx - fromCenter.cx;
-        const dy = toCenter.cy - fromCenter.cy;
-
-        const startPt = perimeterPoint(
-          fromNode,
-          fromNode.style.shapeType,
-          dx,
-          dy,
-          6
-        );
-        const endPt = perimeterPoint(
-          toNode,
-          toNode.style.shapeType,
-          -dx,
-          -dy,
-          6
-        );
-
-        const relEndX = Math.round(endPt.x - startPt.x);
-        const relEndY = Math.round(endPt.y - startPt.y);
-
-        const hasReverse = edgePairSet.has(`${edge.to}->${edge.from}`);
-        const dist = Math.max(1, Math.hypot(relEndX, relEndY));
-        const unitPerpX = -relEndY / dist;
-        const unitPerpY = relEndX / dist;
-
-        // Detect if the straight segment cuts across any 3rd node's bounding box
-        const intersectingObstacles = placed.filter((other) => {
-          if (other.spec.id === fromNode.spec.id || other.spec.id === toNode.spec.id) {
-            return false;
-          }
-          const pad = 20;
-          const minX = other.x - pad;
-          const maxX = other.x + other.width + pad;
-          const minY = other.y - pad;
-          const maxY = other.y + other.height + pad;
-          // Sample 9 interior points along the segment (t = 0.1..0.9) for fast, exact box intersection
-          for (let s = 1; s <= 9; s += 1) {
-            const t = s / 10;
-            const px = startPt.x + relEndX * t;
-            const py = startPt.y + relEndY * t;
-            if (px >= minX && px <= maxX && py >= minY && py <= maxY) {
-              return true;
-            }
-          }
-          return false;
-        });
-
-        let points: Array<[number, number]>;
-        if (hasReverse) {
-          // Gentle perpendicular bow so A->B and B->A separate cleanly
-          const perpX = unitPerpX * 42;
-          const perpY = unitPerpY * 42;
-          points = [
-            [0, 0],
-            [Math.round(relEndX / 2 + perpX), Math.round(relEndY / 2 + perpY)],
-            [relEndX, relEndY],
-          ];
-        } else if (intersectingObstacles.length > 0) {
-          // Pick whichever perpendicular side clears the obstacle centers better
-          const midAbsX = startPt.x + relEndX / 2;
-          const midAbsY = startPt.y + relEndY / 2;
-          let avgSignedSide = 0;
-          let maxHalfSpan = 48;
-          for (const obs of intersectingObstacles) {
-            const obsCx = obs.x + obs.width / 2;
-            const obsCy = obs.y + obs.height / 2;
-            avgSignedSide +=
-              (obsCx - midAbsX) * unitPerpX + (obsCy - midAbsY) * unitPerpY;
-            maxHalfSpan = Math.max(
-              maxHalfSpan,
-              Math.abs(unitPerpX) * (obs.width / 2) +
-                Math.abs(unitPerpY) * (obs.height / 2)
-            );
-          }
-          const bowDir = avgSignedSide >= 0 ? -1 : 1;
-          const bowDist = Math.min(135, Math.max(58, Math.round(maxHalfSpan + 36)));
-          points = [
-            [0, 0],
-            [
-              Math.round(relEndX / 2 + unitPerpX * bowDist * bowDir),
-              Math.round(relEndY / 2 + unitPerpY * bowDist * bowDir),
-            ],
-            [relEndX, relEndY],
-          ];
-        } else {
-          points = [
-            [0, 0],
-            [relEndX, relEndY],
-          ];
-        }
-
-        const xs = points.map((p) => p[0]);
-        const ys = points.map((p) => p[1]);
-        const arrowWidth = Math.max(...xs) - Math.min(...xs);
-        const arrowHeight = Math.max(...ys) - Math.min(...ys);
-
-        const arrowLabelId = edge.label ? `${edge.id}_label` : null;
-        const arrowCustomData: ExcalidrawCustomData = {
-          source: "ai_plan",
-          topicNumber,
-          stepId: step.stepId,
-        };
-
-        const arrowEl: CompiledExcalidrawElement = {
-          ...makeBaseElement({
-            id: edge.id,
-            type: "arrow",
-            x: startPt.x,
-            y: startPt.y,
-            width: arrowWidth,
-            height: arrowHeight,
-            strokeColor: EXCALIDRAW_PALETTE.charcoal,
-            backgroundColor: "transparent",
-            strokeWidth: 2,
-            strokeStyle: edge.style === "dashed" ? "dashed" : "solid",
-            roughness: 0,
-            roundness: { type: 2 },
-            boundElements: arrowLabelId
-              ? [{ id: arrowLabelId, type: "text" }]
-              : null,
-            customData: arrowCustomData,
-          }),
-          points,
-          lastCommittedPoint: null,
-          startBinding: fromNode.isBindableShape
-            ? {
-                elementId: fromNode.primaryElementId,
-                focus: 0,
-                gap: 6,
-                fixedPoint: null,
-              }
-            : null,
-          endBinding: toNode.isBindableShape
-            ? {
-                elementId: toNode.primaryElementId,
-                focus: 0,
-                gap: 6,
-                fixedPoint: null,
-              }
-            : null,
-          startArrowhead: null,
-          endArrowhead: "arrow",
-        };
-
-        // Wire real boundElements on source & target shapes
-        if (fromNode.isBindableShape) {
-          const fromEl = elementById.get(fromNode.primaryElementId);
-          if (fromEl) {
-            fromEl.boundElements = [
-              ...(fromEl.boundElements ?? []),
-              { id: arrowEl.id, type: "arrow" },
-            ];
-          }
-        }
-        if (toNode.isBindableShape) {
-          const toEl = elementById.get(toNode.primaryElementId);
-          if (toEl) {
-            toEl.boundElements = [
-              ...(toEl.boundElements ?? []),
-              { id: arrowEl.id, type: "arrow" },
-            ];
-          }
-        }
-
-        bucket.push(arrowEl);
-        elementById.set(arrowEl.id, arrowEl);
-
-        if (edge.label && arrowLabelId) {
-          // Wrap edge label tightly to fit comfortably inside the actual gap between boxes
-          const spanChars =
-            Math.abs(relEndX) >= Math.abs(relEndY)
-              ? Math.max(8, Math.min(14, Math.floor((dist - 22) / 8.2)))
-              : 14;
-          const wrappedEdgeLabel = wrapText(edge.label, spanChars);
-          const lblMeasured = measureTextBlock(
-            wrappedEdgeLabel,
-            12,
-            EXCALIDRAW_FONT_FAMILY.VIRGIL,
-            1.18
-          );
-          const midPt = points.length === 3 ? points[1] : [relEndX / 2, relEndY / 2];
-          const labelEl = makeTextElement({
-            id: arrowLabelId,
-            x: startPt.x + midPt[0] - lblMeasured.width / 2,
-            y: startPt.y + midPt[1] - lblMeasured.height / 2 - 14,
-            width: lblMeasured.width,
-            height: lblMeasured.height,
-            text: wrappedEdgeLabel,
-            fontSize: 12,
-            fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
-            strokeColor: EXCALIDRAW_PALETTE.mutedInk,
-            textAlign: "center",
-            verticalAlign: "middle",
-            containerId: arrowEl.id,
-            customData: arrowCustomData,
-          });
-          bucket.push(labelEl);
-          elementById.set(labelEl.id, labelEl);
-        }
-      }
-    }
 
     // 7. Emit Bottom Key Takeaway Strip
     const takeawayBoxId = `t${topicNumber}_takeaway_box`;

@@ -1,6 +1,6 @@
 export type SlideChatScope = "slide" | "lecture";
 
-export const SLIDE_CHAT_PROMPT_VERSION = "slide_chat_v2";
+export const SLIDE_CHAT_PROMPT_VERSION = "slide_chat_v3";
 export const SLIDE_CHAT_MAX_MESSAGE_CHARS = 1500;
 export const SLIDE_CHAT_MAX_HIGHLIGHT_CHARS = 500;
 

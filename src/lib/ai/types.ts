@@ -24,6 +24,8 @@ export type ModelProtocol =
   | "gemini_free";
 
 export type ModelSpec =
+  | "go:gpt-6-luna"
+  | "go:gpt-5.6-luna"
   | "go:gemini-4-argon"
   | "go:deepseek-v4.1-flash"
   | "gemini:gemini-3.5-flash"

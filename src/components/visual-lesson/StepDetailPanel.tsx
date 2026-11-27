@@ -167,10 +167,23 @@ export function StepDetailPanel({
           {step.heading}
         </h3>
 
-        {/* Plain-English KaTeX-Enabled Explanation */}
+        {/* Plain-English KaTeX-Enabled Private-TA Explanation */}
         <div className="mt-2.5 text-sm leading-relaxed text-[#18181B] [&_p]:text-[13.5px] [&_p]:leading-relaxed">
           <RichMathText text={step.explanation} />
         </div>
+
+        {/* Real-World Picture / Analogy Card */}
+        {step.realWorldAnalogy && step.realWorldAnalogy.trim().length > 0 ? (
+          <div className="mt-3.5 rounded-xl border-[1.5px] border-[#18181B] bg-[#FCF4D6] p-3 shadow-[2px_2px_0px_#18181B]">
+            <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold tracking-wider text-[#18181B] uppercase">
+              <Lightbulb className="h-3.5 w-3.5 text-[#E86F51]" />
+              <span>Real-World Picture</span>
+            </div>
+            <div className="mt-1 text-xs leading-relaxed text-[#18181B]">
+              <RichMathText text={step.realWorldAnalogy} />
+            </div>
+          </div>
+        ) : null}
 
         {/* Synchronized Callout Box */}
         {step.callout && calloutStyle ? (

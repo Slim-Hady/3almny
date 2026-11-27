@@ -41,6 +41,9 @@ interface RawPageInspection {
   rawText: string;
   imageFingerprints: string[];
   hasInlineOrMaskVisual: boolean;
+  vectorDrawOps: number;
+  formXObjectCount: number;
+  hasScatteredDiagramText: boolean;
 }
 
 let workerConfigured = false;
@@ -147,33 +150,105 @@ function detectIncrementalReveal(prevText: string, currentText: string): boolean
   return overlapRatio > 0.85;
 }
 
-const LOGISTICS_STRONG_PATTERNS = [
+/**
+ * Detects diagram/architecture/flowchart labels that PDF text extraction reads as
+ * scattered words across multiple (x, y) positions rather than normal left-aligned
+ * paragraph prose.
+ */
+export function detectScatteredDiagramText(
+  items: Array<Record<string, unknown>>
+): boolean {
+  const shortFragments: Array<{ x: number; y: number; text: string }> = [];
+
+  for (const item of items) {
+    const raw = typeof item.str === "string" ? item.str.trim() : "";
+    if (!raw || raw.length > 36) continue;
+    // Skip pure page numbers or single punctuation symbols
+    if (/^(\d{1,3}|[•·\-–—|,.:;()[\]{}])$/.test(raw)) continue;
+
+    const transform = Array.isArray(item.transform) ? item.transform : null;
+    if (
+      !transform ||
+      typeof transform[4] !== "number" ||
+      typeof transform[5] !== "number"
+    ) {
+      continue;
+    }
+
+    const words = raw.split(/\s+/).filter(Boolean);
+    if (words.length <= 5) {
+      shortFragments.push({
+        x: Math.round(transform[4]),
+        y: Math.round(transform[5]),
+        text: raw,
+      });
+    }
+  }
+
+  if (shortFragments.length < 5) {
+    return false;
+  }
+
+  // Group into distinct horizontal columns (~55pt wide) and check multi-column spread
+  const xBuckets = new Set<number>();
+  const rowColumns = new Map<number, Set<number>>();
+
+  for (const frag of shortFragments) {
+    const xBucket = Math.round(frag.x / 55);
+    const yBucket = Math.round(frag.y / 22);
+    xBuckets.add(xBucket);
+    const cols = rowColumns.get(yBucket) ?? new Set<number>();
+    cols.add(xBucket);
+    rowColumns.set(yBucket, cols);
+  }
+
+  // Classic block diagram / layered chart / protocol packet signature:
+  // Either >= 2 rows each spanning >= 3 horizontal columns, OR >= 7 short labels
+  // scattered across >= 4 distinct X columns.
+  let multiColumnRows = 0;
+  for (const cols of rowColumns.values()) {
+    if (cols.size >= 3) {
+      multiColumnRows++;
+    }
+  }
+
+  return (
+    multiColumnRows >= 2 ||
+    (xBuckets.size >= 4 && shortFragments.length >= 7)
+  );
+}
+
+const LOGISTICS_ADMIN_BODY_PATTERNS = [
   /\boffice\s+hours\b/i,
-  /\bgrading\s+(policy|breakdown|scale|rubric)\b/i,
-  /\bsyllabus\b/i,
+  /\bgrading\s+(policy|breakdown|scale|rubric|weights?|distribution)\b/i,
   /\battendance\s+policy\b/i,
   /\bacademic\s+integrity\b/i,
   /\bplagiarism\s+policy\b/i,
   /\bmidterm\s+(date|schedule|exam\s+date)\b/i,
   /\bfinal\s+exam\s+(date|schedule)\b/i,
-  /\bteaching\s+assistant(s)?\b/i,
   /\bta\s+office\b/i,
   /\bhomework\s+submission\b/i,
-  /\blate\s+policy\b/i,
+  /\blate\s+(submission\s+)?policy\b/i,
   /\bcourse\s+logistics\b/i,
   /\badministrative\s+announcements?\b/i,
-  /^\s*(thank\s+you|thanks\s+for\s+listening|any\s+questions\??|questions\??|q\s*&\s*a)\s*[!.?]*\s*$/i,
-  /^\s*(references|bibliography|further\s+reading|works\s+cited)\b/im,
-  /^\s*(agenda|today'?s\s+outline|lecture\s+outline|table\s+of\s+contents|roadmap)\b/im,
+];
+
+const LOGISTICS_EXACT_CLOSING_PATTERN =
+  /^\s*(thank\s+you|thanks\s+for\s+(listening|watching|your\s+attention)|any\s+questions\??|questions\s*\??|q\s*&\s*a|end\s+of\s+lecture)\s*[!.?]*\s*$/i;
+
+const LOGISTICS_HEADING_ONLY_PATTERNS = [
+  /^\s*(references|bibliography|further\s+reading|works\s+cited)\s*:?\s*$/i,
+  /^\s*(course\s+syllabus|syllabus|grading\s+policy|course\s+policies|course\s+administration|administrative\s+info)\s*:?\s*$/i,
 ];
 
 const EMAIL_OR_COURSE_ADMIN_PATTERN =
   /\b([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|instructor:|lecturer:|professor:|dr\.|prof\.|semester|fall\s+20\d\d|spring\s+20\d\d|winter\s+20\d\d|summer\s+20\d\d)\b/gi;
 
 /**
- * Local zero-cost heuristic classifier for pure-text slides.
- * Errs on the side of `study_content` whenever uncertain so real exam material
- * is never accidentally skipped.
+ * Local zero-cost heuristic classifier for slides.
+ * Strictly reserves `logistics` for pure administrative/cover/closing slides.
+ * Intro, motivation, architecture overview, learning-objective, and technical
+ * slides with bottom citation footers are ALWAYS kept as `study_content`.
  */
 export function classifySlideCategoryLocally(params: {
   slideNumber: number;
@@ -186,27 +261,23 @@ export function classifySlideCategoryLocally(params: {
     return "study_content";
   }
 
-  // If slide contains an embedded diagram/figure, keep as study_content unless
-  // Vision OCR explicitly classifies it as logistics.
-  if (params.hasEmbeddedVisual) {
-    return "study_content";
-  }
-
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
   const firstLine = lines[0] ?? "";
+  const secondLine = lines[1] ?? "";
 
-  // Cover slide (Slide 1) with short title + instructor/date metadata only
-  if (params.slideNumber === 1 && text.length < 360) {
+  // Cover slide (Slide 1) ONLY when short and containing title + instructor/date/email metadata
+  if (params.slideNumber === 1 && text.length < 320 && lines.length <= 6) {
     const adminMatches = text.match(EMAIL_OR_COURSE_ADMIN_PATTERN) ?? [];
-    if (adminMatches.length >= 1 || lines.length <= 5) {
+    if (adminMatches.length >= 1) {
       return "logistics";
     }
   }
 
-  // Last slide with short "Thank you / Questions?" message
+  // Last slide ONLY when it is a pure short "Thank you / Questions?" closing slide
   if (
     params.slideNumber === params.totalSlides &&
-    text.length < 180 &&
+    text.length < 140 &&
+    lines.length <= 3 &&
     /(thank\s+you|questions\??|q\s*&\s*a|see\s+you\s+next|end\s+of\s+lecture)/i.test(
       text
     )
@@ -214,15 +285,39 @@ export function classifySlideCategoryLocally(params: {
     return "logistics";
   }
 
-  for (const pattern of LOGISTICS_STRONG_PATTERNS) {
-    if (pattern.test(text)) {
-      // Avoid skipping long technical slides that merely mention "references" at the bottom
-      const isShortOrHeading =
-        text.length < 650 || pattern.test(firstLine);
-      if (isShortOrHeading) {
-        return "logistics";
-      }
+  // Pure standalone closing slide anywhere in deck
+  if (text.length < 100 && LOGISTICS_EXACT_CLOSING_PATTERN.test(text)) {
+    return "logistics";
+  }
+
+  // If slide contains an embedded diagram/figure/drawing, NEVER drop it locally —
+  // keep as study_content and let Vision OCR inspect it visually.
+  if (params.hasEmbeddedVisual) {
+    return "study_content";
+  }
+
+  // Pure References/Bibliography or Course Policy slide whose HEADING (first 1-2 lines)
+  // explicitly declares it — never trigger on a "References:" footer at the bottom!
+  for (const headingPattern of LOGISTICS_HEADING_ONLY_PATTERNS) {
+    if (headingPattern.test(firstLine) || headingPattern.test(secondLine)) {
+      return "logistics";
     }
+  }
+
+  // Require strong admin-policy signals (never "roadmap", "overview", "outline", or "intro")
+  let adminSignalCount = 0;
+  for (const pattern of LOGISTICS_ADMIN_BODY_PATTERNS) {
+    if (pattern.test(text)) {
+      adminSignalCount++;
+    }
+  }
+
+  if (adminSignalCount >= 2) {
+    return "logistics";
+  }
+
+  if (adminSignalCount === 1 && text.length < 480) {
+    return "logistics";
   }
 
   return "study_content";
@@ -292,23 +387,22 @@ export async function extractPdfPagesLocally(
       );
     }
 
-    const rawPages: Array<
-      RawPageInspection & { vectorDrawOps: number }
-    > = [];
+    const rawPages: RawPageInspection[] = [];
     const imageFrequency = new Map<string, number>();
 
     for (let pageNumber = 1; pageNumber <= totalSlides; pageNumber++) {
       const page = await pdfDocument.getPage(pageNumber);
       try {
         const textContent = await page.getTextContent();
-        const rawText = normalizeSlideText(
-          textContent.items as Array<Record<string, unknown>>
-        );
+        const textItems = textContent.items as Array<Record<string, unknown>>;
+        const rawText = normalizeSlideText(textItems);
+        const hasScatteredDiagramText = detectScatteredDiagramText(textItems);
 
         const opList = await page.getOperatorList();
         const pageImageKeys = new Set<string>();
         let hasInlineOrMaskVisual = false;
         let vectorDrawOps = 0;
+        let formXObjectCount = 0;
 
         for (let i = 0; i < opList.fnArray.length; i++) {
           const fnId = opList.fnArray[i];
@@ -333,16 +427,20 @@ export async function extractPdfPagesLocally(
             pageImageKeys.add(`${imgName}:${dims}`);
           } else if (
             fnId === pdfjs.OPS.paintInlineImageXObject ||
-            fnId === pdfjs.OPS.paintInlineImageXObjectGroup
+            fnId === pdfjs.OPS.paintInlineImageXObjectGroup ||
+            fnId === pdfjs.OPS.shadingFill
           ) {
             hasInlineOrMaskVisual = true;
+          } else if (fnId === pdfjs.OPS.paintFormXObjectBegin) {
+            formXObjectCount++;
           } else if (
             fnId === pdfjs.OPS.stroke ||
             fnId === pdfjs.OPS.closeStroke ||
             fnId === pdfjs.OPS.fill ||
             fnId === pdfjs.OPS.eoFill ||
             fnId === pdfjs.OPS.fillStroke ||
-            fnId === pdfjs.OPS.eoFillStroke
+            fnId === pdfjs.OPS.eoFillStroke ||
+            fnId === pdfjs.OPS.constructPath
           ) {
             vectorDrawOps++;
           }
@@ -361,6 +459,8 @@ export async function extractPdfPagesLocally(
           imageFingerprints: Array.from(pageImageKeys),
           hasInlineOrMaskVisual,
           vectorDrawOps,
+          formXObjectCount,
+          hasScatteredDiagramText,
         });
       } finally {
         page.cleanup();
@@ -378,7 +478,24 @@ export async function extractPdfPagesLocally(
       }
     }
 
-    const MATH_HINT_REGEX = /[Σ∑∫∂∇∈∀∃≤≥≠≈→←↔∞γπαβλθμσΔ]|(?:\b[A-Za-z]_[A-Za-z0-9]+)/;
+    // Compute template-chrome vector baseline (25th percentile) so header/footer
+    // bars repeating on every slide don't confuse diagram detection, while real
+    // vector diagrams (even compact 6-shape PowerPoint/TikZ charts) are caught.
+    const sortedVectorCounts = rawPages
+      .map((p) => p.vectorDrawOps)
+      .sort((a, b) => a - b);
+    const vectorChromeBaseline =
+      sortedVectorCounts.length >= 4
+        ? sortedVectorCounts[Math.floor(sortedVectorCounts.length * 0.25)]
+        : 0;
+
+    const sortedFormCounts = rawPages
+      .map((p) => p.formXObjectCount)
+      .sort((a, b) => a - b);
+    const formChromeBaseline =
+      sortedFormCounts.length >= 4
+        ? sortedFormCounts[Math.floor(sortedFormCounts.length * 0.25)]
+        : 0;
 
     const slides: LocalExtractedSlide[] = [];
     for (let index = 0; index < rawPages.length; index++) {
@@ -388,12 +505,17 @@ export async function extractPdfPagesLocally(
       const meaningfulImages = page.imageFingerprints.filter(
         (key) => !repeatedLogoKeys.has(key)
       );
-      const hasVectorDiagram = page.vectorDrawOps >= 18;
+      const extraVectorOps = Math.max(0, page.vectorDrawOps - vectorChromeBaseline);
+      const extraFormObjects = Math.max(0, page.formXObjectCount - formChromeBaseline);
+      const hasVectorDiagram =
+        extraVectorOps >= 8 ||
+        page.vectorDrawOps >= 18 ||
+        extraFormObjects >= 1;
       const hasEmbeddedVisual =
         meaningfulImages.length > 0 ||
         page.hasInlineOrMaskVisual ||
-        hasVectorDiagram;
-      const hasMathSymbols = MATH_HINT_REGEX.test(page.rawText);
+        hasVectorDiagram ||
+        page.hasScatteredDiagramText;
       const isBlank = page.rawText.length === 0 && !hasEmbeddedVisual;
       const isIncrementalReveal = prevPage
         ? detectIncrementalReveal(prevPage.rawText, page.rawText)
@@ -406,10 +528,10 @@ export async function extractPdfPagesLocally(
         hasEmbeddedVisual,
       });
 
-      // Trigger Vision extraction on sparse/title-only slides, raster/vector visuals, or math slides
-      const needsVisionOcr =
-        !isBlank &&
-        (page.rawText.length < 80 || hasEmbeddedVisual || hasMathSymbols);
+      // Run Vision OCR on EVERY non-blank slide (in 4-slide OpenCode Go batches)
+      // so zero vector diagrams, drawings with embedded text, equations, or
+      // study-vs-admin distinctions are ever missed.
+      const needsVisionOcr = !isBlank;
 
       slides.push({
         slideNumber: page.slideNumber,

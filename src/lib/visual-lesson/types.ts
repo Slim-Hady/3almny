@@ -1,5 +1,5 @@
 export const VISUAL_LESSON_SCHEMA_VERSION = "1.2" as const;
-export const VISUAL_LESSON_PROMPT_VERSION = "visual_lesson_v2" as const;
+export const VISUAL_LESSON_PROMPT_VERSION = "visual_lesson_v3" as const;
 export const CHECKPOINT_GRADER_PROMPT_VERSION = "checkpoint_grade_v2" as const;
 export const MAX_CHECKPOINT_ATTEMPTS_BEFORE_REVEAL = 3 as const;
 
@@ -102,6 +102,29 @@ export interface CompareLabels {
   right: string;
 }
 
+export const VISUAL_NODE_SHAPES = [
+  "cube",
+  "sensor",
+  "microcontroller",
+  "gateway",
+  "actuator",
+  "server",
+  "database",
+  "cloud",
+  "device",
+  "user",
+  "shield",
+  "brain",
+  "queue",
+  "battery",
+  "globe",
+  "gear",
+  "document",
+  "home",
+] as const;
+
+export type VisualNodeShape = (typeof VISUAL_NODE_SHAPES)[number];
+
 export interface VisualNode {
   id: string;
   label: string;
@@ -113,6 +136,8 @@ export interface VisualNode {
   group?: VisualNodeGroup;
   style: VisualNodeStyle;
   emphasis?: VisualNodeEmphasis;
+  /** Optional real-world 2.5D isometric object shape (defaults to classic cube). */
+  shape?: VisualNodeShape;
 }
 
 export interface VisualArrow {
@@ -184,6 +209,8 @@ export interface VisualStep {
   badge: VisualStepBadge;
   heading: string;
   explanation: string;
+  /** Optional everyday real-world picture/analogy helping a first-time learner visualize this step. */
+  realWorldAnalogy?: string | null;
   callout?: VisualStepCallout | null;
   codeLines: string[];
   activeCodeLine: number | null;

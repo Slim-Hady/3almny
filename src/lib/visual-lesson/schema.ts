@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   VISUAL_LESSON_SCHEMA_VERSION,
+  VISUAL_NODE_SHAPES,
   type CheckpointGraderResult,
   type VisualLessonBlueprint,
 } from "@/lib/visual-lesson/types";
@@ -110,6 +111,8 @@ export const MathSpecSchema = z.object({
   activePlotIndex: nullToUndefined(z.number().int().min(0)),
 });
 
+export const VisualNodeShapeSchema = z.enum(VISUAL_NODE_SHAPES);
+
 export const VisualNodeSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),
@@ -121,6 +124,10 @@ export const VisualNodeSchema = z.object({
   group: nullToUndefined(VisualNodeGroupSchema),
   style: VisualNodeStyleSchema,
   emphasis: nullToUndefined(VisualNodeEmphasisSchema),
+  shape: z.preprocess(
+    (val) => (val === null || val === "" ? undefined : val),
+    VisualNodeShapeSchema.catch("cube").optional()
+  ),
 });
 
 export const VisualArrowSchema = z.object({
@@ -197,7 +204,13 @@ export const VisualStepSchema = z.object({
   stepIndex: z.number().int().min(0),
   badge: VisualStepBadgeSchema,
   heading: z.string().min(1).max(90),
-  explanation: z.string().min(1).max(500),
+  explanation: z.string().min(1).max(900),
+  realWorldAnalogy: z
+    .string()
+    .trim()
+    .max(300)
+    .nullable()
+    .optional(),
   callout: VisualStepCalloutSchema.nullable().optional(),
   codeLines: z.array(z.string()).max(6).default([]),
   activeCodeLine: z.number().int().min(0).nullable().default(null),

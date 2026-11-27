@@ -302,6 +302,7 @@ export function IsometricFlowEngine({
                 isWrong={wrongNodeId === node.id}
                 isPassed={passedNodeId === node.id}
                 onClick={onNodeClick}
+                allowShapeInference
               />
             );
           })}

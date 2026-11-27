@@ -10,18 +10,15 @@ Your OpenCode Go subscription gives **1 API key (`oc_sk_...`)** with huge per-mo
 
 | Model ID | Protocol & Base URL | Auth Header | Allowance (Go) | Capabilities | Best Used For |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`deepseek-v4.1-flash`** | OpenAI Chat Completions<br>`https://opencode.ai/inference/go/openai/v1/chat/completions` | `Authorization: Bearer oc_sk_...` | **$100/mo**<br>(~43,300 req / 5h) | 1M context, text + images, super fast, ZDR | Summary, Cheat Sheet, Slide Chat, Excalidraw Tutor scripts & Q&A |
-| **`gemini-4-argon`** | Google Gemini<br>`https://opencode.ai/inference/go/google/v1beta` | `x-goog-api-key: oc_sk_...` | **$30/mo**<br>(~566 req / 5h) | 1M context, **#1 Vision/Spatial**, native strict JSON Schema | Hard tasks only: Visual Lesson 2.5D JSON, Excalidraw Topic Layout & Sketch Grading |
-| **`qwen3.8-flash`** / **`glm-5.3-flash`** | Anthropic / OpenAI Go routes | Same Go key | Included in Go | Fast open-weight backup | Secondary Go failover if DeepSeek hits 5h cap |
-
-### Important OpenCode Go Setup Rules
-1. **Required Header:** Every request **must** send `x-opencode-session: <stable-pdf-or-chat-uuid>` (otherwise OpenCode returns `400 MissingSessionID`).
-2. **Enable DeepSeek Once:** DeepSeek is OFF by default. In OpenCode Console → **Settings → Privacy → Regions**, set to **Global**.
-3. **Peak Hours:** Token allowance counts 2x during `01:00–04:00` and `06:00–10:00 UTC` (Mon–Fri) — our DB caching keeps burn tiny.
+| **`gpt-6-luna`** | OpenAI Chat Completions<br>`https://opencode.ai/inference/go/openai/v1/chat/completions` | `Authorization: Bearer oc_sk_...` | Included in Go | 1M context, text + Vision, crisp structured JSON & pedagogy | **Main primary** across ALL tasks: Slide Vision Parsing, Visual Lesson 2.5D, Excalidraw Whiteboard Tutor, Summaries, Cheat Sheets, Slide Chat |
+| **`gemini-4-argon`** | Google Gemini<br>`https://opencode.ai/inference/go/google/v1beta` | `Authorization: Bearer oc_sk_...` | **$30/mo**<br>(~566 req / 5h) | 1M context, **Vision/Spatial**, native strict JSON Schema | Primary Go failover for Vision OCR, Visual Lesson 2.5D, Excalidraw Layout & Sketch Grading |
+| **`deepseek-v4.1-flash`** | OpenAI Chat Completions<br>`https://opencode.ai/inference/go/openai/v1/chat/completions` | `Authorization: Bearer oc_sk_...` | **$100/mo**<br>(~43,300 req / 5h) | 1M context, text + images, super fast, ZDR | Primary Go failover for Summary, Cheat Sheet, Q&A, Slide Chat |
 
 ---
 
-## Provider B: Google Gemini Free API (OCR Primary + Backup)
+## Provider B: Google Gemini Free API (Fallback-Only)
+
+> **Policy:** All Gemini Free models (`gemini-3.5-flash-lite`, `gemma-4-31b-it`, `gemma-4-26b-a4b-it`, `gemini-3.5-flash`) are strictly **last-resort fallback only** whenever `OPENCODE_API_KEY` is configured (unless `DEV_FREE_MODELS="true"` is explicitly enabled for local testing).
 
 > **Note:** Consumer *Gemini Pro* plans do not increase API limits. The free API key comes from **Google AI Studio (`aistudio.google.com`)** with no credit card needed.
 

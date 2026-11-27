@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  EXCALIDRAW_DOODLES,
   EXCALIDRAW_LIMITS,
   EXCALIDRAW_MODES,
   EXCALIDRAW_SCHEMA_VERSION,
@@ -41,6 +42,10 @@ export const ExcalidrawNodeSpecSchema = z.object({
     .enum(["left", "right"])
     .optional()
     .catch(undefined),
+  doodle: z
+    .enum(EXCALIDRAW_DOODLES)
+    .optional()
+    .catch(undefined),
 });
 
 export const ExcalidrawEdgeSpecSchema = z.object({
@@ -56,15 +61,46 @@ export const ExcalidrawEdgeSpecSchema = z.object({
   style: z.enum(["solid", "dashed"]).catch("solid").default("solid"),
 });
 
+export const ExcalidrawPencilMarkSpecSchema = z.object({
+  targetNodeId: z.string().trim().min(1).max(64),
+  kind: z
+    .enum(["circle", "underline", "highlight", "star", "warning"])
+    .catch("underline")
+    .default("underline"),
+  color: z
+    .enum(["coral", "butter", "mint", "lavender", "ink"])
+    .optional()
+    .catch(undefined),
+});
+
+export const ExcalidrawHandwrittenNoteSpecSchema = z.object({
+  targetNodeId: z.string().trim().min(1).max(64),
+  text: z.string().trim().min(1).max(180),
+  kind: z
+    .enum(["analogy", "example", "plain_english", "exam_trap"])
+    .catch("plain_english")
+    .default("plain_english"),
+});
+
 export const ExcalidrawStepSpecSchema = z.object({
   stepId: z.string().trim().min(1).max(64),
-  spokenLine: z.string().trim().min(1).max(1200),
+  spokenLine: z.string().trim().min(1).max(1400),
   almyMood: z
     .enum(["explaining", "formula_gold", "question", "pop_quiz"])
     .catch("explaining")
     .default("explaining"),
   nodes: z.array(ExcalidrawNodeSpecSchema).default([]),
   edges: z.array(ExcalidrawEdgeSpecSchema).default([]),
+  pencilMarks: z
+    .array(ExcalidrawPencilMarkSpecSchema)
+    .max(4)
+    .optional()
+    .catch(undefined),
+  handwrittenNotes: z
+    .array(ExcalidrawHandwrittenNoteSpecSchema)
+    .max(3)
+    .optional()
+    .catch(undefined),
 });
 
 export const QuickPopCheckSchema = z.object({

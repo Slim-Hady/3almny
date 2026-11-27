@@ -2,12 +2,13 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { ipv4HttpsRequest } from "@/lib/http/ipv4-https";
 
-export const OCR_PROMPT_VERSION = "ocr_slide_v3" as const;
+export const OCR_PROMPT_VERSION = "ocr_slide_v4" as const;
 
 const ocrSlideOutputSchema = z.object({
   raw_text: z.string().default(""),
   equations_latex: z.array(z.string()).default([]),
   tables_markdown: z.array(z.string()).default([]),
+  has_diagram: z.boolean().default(false),
   diagram_description: z.string().default(""),
   slide_category: z
     .enum(["study_content", "logistics"])
@@ -49,20 +50,28 @@ export interface BatchOcrSlideResult {
 
 const OCR_KNOWLEDGE_GUIDELINES = [
   "You are an expert university tutor and academic lecture slide visual-knowledge extractor for 3almny.",
-  "Inspect the provided slide PNG image(s) carefully alongside any local PDF text hint.",
+  "Inspect the ACTUAL slide PNG image(s) carefully alongside the local PDF text hint.",
   "",
   "CRITICAL EXTRACTION RULES:",
-  "1. raw_text: Extract ALL readable text on the slide (headings, bullets, captions, callouts, and text embedded inside figures/diagrams/tables). Clean up broken line breaks from PDF text extraction.",
-  "2. diagram_description: Whenever a slide contains ANY diagram, illustration, example figure, state-transition graph, Markov chain, flowchart, scheduler timeline, grid world, game board, tree, chart, plot, circuit, or architecture visual — NEVER leave this empty and NEVER write a vague 1-line summary.",
-  "   Write a rich, exam-useful visual explanation structured clearly with:",
-  "   - What concept or real-world example the visual demonstrates (e.g., why it is an episodic task, continuing task/scheduler, policy, or MDP).",
-  "   - Every key labeled element, state, action, transition arrow, probability, reward, axis, step, or annotation shown in the figure.",
-  "   - A concise 'Key takeaway:' sentence summarizing what a student must understand from the visual.",
-  "   - Wrap inline mathematical variables/expressions inside diagram_description in standard single-dollar LaTeX ($S_t$, $A_t$, $R_{t+1}$, $\\gamma$, $\\pi(a \\mid s)$) so they render cleanly.",
-  "   - Leave diagram_description as an empty string ONLY if the slide has purely plain text/equations with no figure, graphic, or visual example.",
-  "3. equations_latex: Extract EVERY mathematical equation, formula, or formal definition shown anywhere on the slide (including equations inside images or boxes) as valid KaTeX-compatible LaTeX strings WITHOUT surrounding $ or $$ delimiters.",
-  "4. tables_markdown: Extract any data table, policy table, comparison matrix, or state-action table into clean GitHub-Flavored Markdown tables.",
-  '5. slide_category: Classify as "logistics" ONLY for title/cover pages, syllabus/grading/office hours, instructor contact info, agenda/outline, references/bibliography, or Thank You/Q&A slides. Otherwise ALWAYS classify as "study_content".',
+  "1. SEPARATE BODY TEXT FROM VECTOR DIAGRAM LABELS:",
+  "   - Many slides (especially IoT, engineering, CS, networking, biology, physics) contain vector drawings, architecture block diagrams, protocol stacks, circuits, timelines, or flowcharts where text labels sit inside shapes/arrows — causing local PDF extraction to dump those labels as jumbled plain words.",
+  "   - raw_text: Extract ONLY the slide title, headings, normal bullet points, and narrative prose cleanly. Do NOT copy jumbled scattered diagram-box labels into raw_text as broken sentences.",
+  "2. has_diagram & diagram_description (NEVER MISS A DRAWING OR VECTOR DIAGRAM):",
+  "   - Set has_diagram: true whenever the slide contains ANY drawing, architecture diagram, block diagram, layered stack, network/IoT topology, flowchart, state graph, circuit, waveform, chart, plot, timeline, mind-map, comparison graphic, or illustrated example (ignore only tiny repeated university corner logos).",
+  "   - Whenever has_diagram is true, NEVER leave diagram_description empty and NEVER write a vague 1-line summary. Write a structured, crystal-clear visual breakdown:",
+  "     * Diagram Type & Purpose: What system, concept, or real-world scenario the drawing illustrates.",
+  "     * Components & Exact Labels: List every box, layer, sensor/device, node, axis, or region and every word/number written inside it.",
+  "     * Connections & Flow: Trace every arrow, wire, wireless wave, signal, or hierarchy direction (who talks to whom, in what order, with what label).",
+  "     * Plain-English Walkthrough: 2-3 simple sentences explaining what this picture is really showing a first-time learner + 'Key takeaway: ...'.",
+  "   - Wrap inline math symbols inside diagram_description in single-dollar LaTeX ($S_t$, $\\gamma$, $f_c$) so they render cleanly.",
+  "   - Leave has_diagram: false and diagram_description: \"\" ONLY if the slide has purely plain text/bullets/equations with zero visual figure or graphic.",
+  "3. equations_latex: Extract EVERY mathematical equation, formula, or formal definition shown anywhere on the slide (including inside figures) as valid KaTeX-compatible LaTeX WITHOUT surrounding $ or $$ delimiters.",
+  "4. tables_markdown: Extract any data table, comparison matrix, or protocol table into clean GitHub-Flavored Markdown tables.",
+  '5. slide_category (STUDY vs INTRO vs ADMIN — DO NOT FALSELY MARK STUDY AS LOGISTICS!):',
+  '   - DEFAULT to "study_content" whenever a slide teaches ANY concept, terminology, motivation, history, definition, architecture, protocol, example, or diagram.',
+  '   - Introductory / Motivation / Learning Objectives / Topic Overview / Architecture Roadmap slides (e.g., "What is IoT?", "Lecture Overview: Sensors -> Edge -> Cloud", "Why Smart Devices Need Low-Power Protocols") are ALWAYS "study_content" — NEVER "logistics"!',
+  '   - A technical slide that merely has a "References: RFC..." or textbook citation footer at the bottom is ALWAYS "study_content" — NEVER "logistics"!',
+  '   - Classify as "logistics" STRICTLY for pure administrative slides with ZERO study concepts: pure cover/title page (only course name, professor, date/email), grading breakdown/weights, office hours, syllabus schedule, attendance/late/plagiarism rules, homework submission rules, pure bibliography/references-only slide at the end, or a pure "Thank You / Any Questions?" closing slide.',
 ].join("\n");
 
 const SINGLE_OCR_SYSTEM_INSTRUCTIONS = [
@@ -70,10 +79,11 @@ const SINGLE_OCR_SYSTEM_INSTRUCTIONS = [
   "",
   "Return ONLY valid JSON matching this exact schema (no markdown fences, no commentary):",
   "{",
-  '  "raw_text": "All readable text from the slide preserving key headings and bullets",',
+  '  "raw_text": "Clean slide heading and narrative/bullet text (excluding scattered diagram-only labels)",',
   '  "equations_latex": ["Valid KaTeX LaTeX string without $ delimiters"],',
   '  "tables_markdown": ["Markdown table for each table on the slide"],',
-  '  "diagram_description": "Rich student-ready explanation of every diagram, visual example, state graph, chart, or figure on the slide (empty string only if no visual)",',
+  '  "has_diagram": true,',
+  '  "diagram_description": "Structured visual breakdown of every diagram, vector drawing, chart, or figure on the slide (empty string only if has_diagram is false)",',
   '  "slide_category": "study_content" | "logistics",',
   '  "is_blank": false',
   "}",
@@ -89,10 +99,11 @@ const BATCH_OCR_SYSTEM_INSTRUCTIONS = [
   '  "slides": [',
   "    {",
   '      "slide_number": 16,',
-  '      "raw_text": "All readable text from slide 16",',
+  '      "raw_text": "Clean slide heading and narrative/bullet text for slide 16",',
   '      "equations_latex": ["Valid KaTeX LaTeX string without $ delimiters"],',
   '      "tables_markdown": ["Markdown table if present"],',
-  '      "diagram_description": "Rich student-ready visual explanation of diagrams/examples on slide 16 (empty string only if no visual)",',
+  '      "has_diagram": true,',
+  '      "diagram_description": "Structured visual breakdown of every diagram/drawing on slide 16 (empty string only if has_diagram is false)",',
   '      "slide_category": "study_content" | "logistics",',
   '      "is_blank": false',
   "    }",
@@ -253,13 +264,117 @@ function parseGoogleVisionSseOrJson(bodyText: string): string {
   }
 }
 
-// In-memory cooldown when Gemini Free daily/minute quota is exhausted so
-// subsequent OCR batches fail over to OpenCode Go in 0ms instead of burning
-// extra round-trips on every 4-slide chunk.
+// In-memory cooldown when Gemini Free daily/minute quota is exhausted
 let geminiQuotaCooldownUntil = 0;
 const GEMINI_QUOTA_COOLDOWN_MS = 5 * 60_000;
 
-async function callOpenCodeVisionFallback(params: {
+function isDevFreeModelsForOcr(): boolean {
+  const raw = (process.env.DEV_FREE_MODELS ?? "").trim().toLowerCase();
+  return raw === "true" || raw === "1" || raw === "yes";
+}
+
+function extractOpenAiVisionSseOrJsonText(bodyText: string): string {
+  const trimmed = bodyText.trim();
+  if (!trimmed) return "";
+
+  if (trimmed.startsWith("data:") || trimmed.includes("\ndata:")) {
+    const out: string[] = [];
+    for (const rawLine of trimmed.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      try {
+        const parsed = JSON.parse(payload) as {
+          choices?: Array<{
+            delta?: { content?: string | null };
+            message?: { content?: string | null };
+          }>;
+        };
+        const delta = parsed.choices?.[0]?.delta?.content;
+        const msg = parsed.choices?.[0]?.message?.content;
+        if (typeof delta === "string") out.push(delta);
+        else if (typeof msg === "string") out.push(msg);
+      } catch {
+        // Ignore partial keepalive lines
+      }
+    }
+    return out.join("").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  }
+
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      choices?: Array<{ message?: { content?: string | null } }>;
+    };
+    return (parsed.choices?.[0]?.message?.content ?? "")
+      .replace(/<think>[\s\S]*?<\/think>/gi, "")
+      .trim();
+  } catch {
+    return "";
+  }
+}
+
+async function callOpenCodeOpenAiVision(params: {
+  apiKey: string;
+  model: string;
+  prompt: string;
+  images: Array<{ label: string; base64: string }>;
+  timeoutMs?: number;
+}): Promise<
+  { ok: true; text: string; model: string } | { ok: false; error: string }
+> {
+  const url = "https://opencode.ai/inference/go/openai/v1/chat/completions";
+  const contentParts: Array<
+    | { type: "text"; text: string }
+    | { type: "image_url"; image_url: { url: string } }
+  > = [{ type: "text", text: params.prompt }];
+
+  for (const img of params.images) {
+    contentParts.push({ type: "text", text: img.label });
+    contentParts.push({
+      type: "image_url",
+      image_url: { url: `data:image/png;base64,${img.base64}` },
+    });
+  }
+
+  const payload = {
+    model: params.model,
+    temperature: 0.15,
+    stream: true,
+    response_format: { type: "json_object" },
+    messages: [{ role: "user", content: contentParts }],
+  };
+
+  const totalTimeoutMs = params.timeoutMs ?? 100_000;
+  const response = await ipv4HttpsRequest({
+    url,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+      Authorization: `Bearer ${params.apiKey}`,
+      "x-opencode-session": "3almny_ocr_vision",
+      "User-Agent": "3almny/1.0",
+    },
+    body: JSON.stringify(payload),
+    timeoutMs: Math.min(60_000, totalTimeoutMs),
+    totalTimeoutMs,
+    retries: 0,
+  });
+
+  if (!response.ok) {
+    return { ok: false, error: `OpenCode OpenAI HTTP ${response.status}` };
+  }
+
+  const text = extractOpenAiVisionSseOrJsonText(response.text);
+  if (!text) {
+    return { ok: false, error: "OpenCode OpenAI returned empty content." };
+  }
+
+  return { ok: true, text, model: params.model };
+}
+
+async function callOpenCodeGoogleVision(params: {
   apiKey: string;
   geminiParts: GeminiPart[];
   timeoutMs?: number;
@@ -316,6 +431,136 @@ async function callOpenCodeVisionFallback(params: {
   return { ok: true, text, model };
 }
 
+async function tryOpenCodeVisionPrimary(params: {
+  openCodeKey: string;
+  geminiParts: GeminiPart[];
+  openCodePrompt: string;
+  openCodeImages: Array<{ label: string; base64: string }>;
+  timeoutMs?: number;
+}): Promise<{ text: string; model: string; provider: string } | null> {
+  const primaryModel = (
+    process.env.OPENCODE_PRIMARY_MODEL ?? "gpt-6-luna"
+  )
+    .trim()
+    .replace(/^go:/, "");
+
+  // 1. Primary OpenCode Go Vision: gpt-6-luna (OpenAI multimodal SSE)
+  try {
+    const lunaResult = await callOpenCodeOpenAiVision({
+      apiKey: params.openCodeKey,
+      model: primaryModel || "gpt-6-luna",
+      prompt: params.openCodePrompt,
+      images: params.openCodeImages,
+      timeoutMs: params.timeoutMs,
+    });
+    if (lunaResult.ok) {
+      return {
+        text: lunaResult.text,
+        model: lunaResult.model,
+        provider: "opencode",
+      };
+    }
+  } catch {
+    // Fail over to OpenCode Google Vision (gemini-4-argon)
+  }
+
+  // 2. Secondary OpenCode Go Vision: gemini-4-argon (Google v1beta SSE)
+  try {
+    const argonResult = await callOpenCodeGoogleVision({
+      apiKey: params.openCodeKey,
+      geminiParts: params.geminiParts,
+      timeoutMs: params.timeoutMs,
+    });
+    if (argonResult.ok) {
+      return {
+        text: argonResult.text,
+        model: argonResult.model,
+        provider: "opencode",
+      };
+    }
+  } catch {
+    // Fall through cleanly to last-resort fallback
+  }
+
+  return null;
+}
+
+async function tryGeminiFreeVision(params: {
+  geminiKey: string;
+  hasOpenCode: boolean;
+  geminiParts: GeminiPart[];
+  timeoutMs?: number;
+}): Promise<{ text: string; model: string; provider: string } | null> {
+  const candidateModels = getGeminiCandidateModels();
+  const skipGeminiForCooldown =
+    params.hasOpenCode && Date.now() < geminiQuotaCooldownUntil;
+
+  if (!params.geminiKey || candidateModels.length === 0 || skipGeminiForCooldown) {
+    return null;
+  }
+
+  const maxRounds = params.hasOpenCode ? 1 : 3;
+  let allModelsRateLimited = false;
+
+  for (let round = 0; round < maxRounds; round++) {
+    let sawRateLimitOrBusy = false;
+    let rateLimitedCount = 0;
+    let suggestedDelayMs = 4_500 * (round + 1);
+
+    for (const candidateModel of candidateModels) {
+      try {
+        const result = await callGeminiVisionParts({
+          apiKey: params.geminiKey,
+          model: candidateModel,
+          parts: params.geminiParts,
+          timeoutMs: params.timeoutMs,
+        });
+
+        if (result.ok) {
+          return {
+            text: result.text,
+            model: candidateModel,
+            provider: "gemini",
+          };
+        }
+
+        if (result.status === 429 || result.status === 503) {
+          sawRateLimitOrBusy = true;
+          if (result.status === 429) {
+            rateLimitedCount++;
+          }
+          if (result.retryAfterMs) {
+            suggestedDelayMs = Math.max(suggestedDelayMs, result.retryAfterMs);
+          }
+          continue;
+        }
+
+        if (result.status === 404 || result.status === 400) {
+          continue;
+        }
+      } catch {
+        sawRateLimitOrBusy = true;
+      }
+    }
+
+    if (rateLimitedCount === candidateModels.length) {
+      allModelsRateLimited = true;
+    }
+
+    if (!sawRateLimitOrBusy || round === maxRounds - 1) {
+      break;
+    }
+
+    await sleep(Math.min(18_000, suggestedDelayMs));
+  }
+
+  if (allModelsRateLimited && params.hasOpenCode) {
+    geminiQuotaCooldownUntil = Date.now() + GEMINI_QUOTA_COOLDOWN_MS;
+  }
+
+  return null;
+}
+
 async function invokeVisionWithFailover(params: {
   geminiParts: GeminiPart[];
   openCodePrompt: string;
@@ -324,92 +569,50 @@ async function invokeVisionWithFailover(params: {
 }): Promise<{ text: string; model: string; provider: string } | null> {
   const geminiKey = (process.env.GEMINI_API_KEY ?? "").trim();
   const openCodeKey = (process.env.OPENCODE_API_KEY ?? "").trim();
-  const candidateModels = getGeminiCandidateModels();
+  const devFree = isDevFreeModelsForOcr();
 
-  const skipGeminiForCooldown =
-    Boolean(openCodeKey) && Date.now() < geminiQuotaCooldownUntil;
+  // Production policy: OpenCode Go (gpt-6-luna -> gemini-4-argon) is ALWAYS primary.
+  // Gemini Free is strictly last-resort fallback unless DEV_FREE_MODELS="true".
+  if (!devFree && openCodeKey) {
+    const goReply = await tryOpenCodeVisionPrimary({
+      openCodeKey,
+      geminiParts: params.geminiParts,
+      openCodePrompt: params.openCodePrompt,
+      openCodeImages: params.openCodeImages,
+      timeoutMs: params.timeoutMs,
+    });
+    if (goReply) return goReply;
 
-  if (geminiKey && candidateModels.length > 0 && !skipGeminiForCooldown) {
-    // When OpenCode Go Vision is available, try Gemini Free once ($0) and fail over
-    // immediately on 429/503 instead of burning 36s sleeping on exhausted free quota.
-    const maxRounds = openCodeKey ? 1 : 3;
-    let allModelsRateLimited = false;
-
-    for (let round = 0; round < maxRounds; round++) {
-      let sawRateLimitOrBusy = false;
-      let rateLimitedCount = 0;
-      let suggestedDelayMs = 4_500 * (round + 1);
-
-      for (const candidateModel of candidateModels) {
-        try {
-          const result = await callGeminiVisionParts({
-            apiKey: geminiKey,
-            model: candidateModel,
-            parts: params.geminiParts,
-            timeoutMs: params.timeoutMs,
-          });
-
-          if (result.ok) {
-            return {
-              text: result.text,
-              model: candidateModel,
-              provider: "gemini",
-            };
-          }
-
-          if (result.status === 429 || result.status === 503) {
-            sawRateLimitOrBusy = true;
-            if (result.status === 429) {
-              rateLimitedCount++;
-            }
-            if (result.retryAfterMs) {
-              suggestedDelayMs = Math.max(suggestedDelayMs, result.retryAfterMs);
-            }
-            // Immediately try next Gemini model (separate free-tier RPM bucket)
-            continue;
-          }
-
-          if (result.status === 404 || result.status === 400) {
-            continue;
-          }
-        } catch {
-          sawRateLimitOrBusy = true;
-        }
-      }
-
-      if (rateLimitedCount === candidateModels.length) {
-        allModelsRateLimited = true;
-      }
-
-      if (!sawRateLimitOrBusy || round === maxRounds - 1) {
-        break;
-      }
-
-      await sleep(Math.min(18_000, suggestedDelayMs));
-    }
-
-    if (allModelsRateLimited && openCodeKey) {
-      geminiQuotaCooldownUntil = Date.now() + GEMINI_QUOTA_COOLDOWN_MS;
-    }
-  }
-
-  if (openCodeKey) {
-    try {
-      const fallback = await callOpenCodeVisionFallback({
-        apiKey: openCodeKey,
+    if (geminiKey) {
+      return tryGeminiFreeVision({
+        geminiKey,
+        hasOpenCode: true,
         geminiParts: params.geminiParts,
         timeoutMs: params.timeoutMs,
       });
-      if (fallback.ok) {
-        return {
-          text: fallback.text,
-          model: fallback.model,
-          provider: "opencode",
-        };
-      }
-    } catch {
-      // Fall through cleanly
     }
+    return null;
+  }
+
+  // Dev-free mode (or when OPENCODE_API_KEY is not configured)
+  if (geminiKey) {
+    const geminiReply = await tryGeminiFreeVision({
+      geminiKey,
+      hasOpenCode: Boolean(openCodeKey),
+      geminiParts: params.geminiParts,
+      timeoutMs: params.timeoutMs,
+    });
+    if (geminiReply) return geminiReply;
+  }
+
+  if (openCodeKey) {
+    return tryOpenCodeVisionPrimary({
+      openCodeKey,
+      geminiParts: params.geminiParts,
+      openCodePrompt: params.openCodePrompt,
+      openCodeImages: params.openCodeImages,
+      timeoutMs: params.timeoutMs,
+    });
   }
 
   return null;
@@ -554,6 +757,7 @@ export async function runSlideBatchVisionOcr(params: {
           raw_text: item.raw_text,
           equations_latex: item.equations_latex,
           tables_markdown: item.tables_markdown,
+          has_diagram: item.has_diagram || item.diagram_description.trim().length > 0,
           diagram_description: item.diagram_description,
           slide_category: item.slide_category,
           is_blank: item.is_blank,

@@ -10,6 +10,7 @@ All AI calls in 3almny go through **one shared backend AI Harness**. No feature 
 4. [4-caching-and-quotas.md](file:///home/mohamedhady/coding/AI_eduaction/docs/ai/4-caching-and-quotas.md) — How we stay fast, `$0` on repeat opens, and safe inside OpenCode Go & Gemini Free quotas.
 5. [5-prompt-engineering-standards.md](file:///home/mohamedhady/coding/AI_eduaction/docs/ai/5-prompt-engineering-standards.md) — Andrew Ng's 7 professional prompting principles applied across all 3almny prompts.
 6. [6-observability-and-feedback-loop.md](file:///home/mohamedhady/coding/AI_eduaction/docs/ai/6-observability-and-feedback-loop.md) — Remediation-injected self-healing, `ai_telemetry`, codebase lint boundary, and garbage-collection feedback loop.
+7. [7-models-tokens-and-cost-overview.md](./7-models-tokens-and-cost-overview.md) — Complete breakdown of active models (`gpt-6-luna` primary, Go failovers, Gemini Free fallback-only), per-feature token consumption, and real monthly cost.
 
 ## Big Picture
 

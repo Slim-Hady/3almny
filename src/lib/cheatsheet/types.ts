@@ -6,7 +6,7 @@ export type CheatSheetCategory =
   | "comparison";
 
 export const CHEAT_SHEET_SCHEMA_VERSION = "1.0";
-export const CHEAT_SHEET_PROMPT_VERSION = "cheat_sheet_v2";
+export const CHEAT_SHEET_PROMPT_VERSION = "cheat_sheet_v3";
 
 export const CHEAT_SHEET_CATEGORY_META: Record<
   CheatSheetCategory,

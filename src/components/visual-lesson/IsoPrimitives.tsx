@@ -31,6 +31,10 @@ import type {
   VisualNode,
   VisualPacket,
 } from "@/lib/visual-lesson/types";
+import {
+  IsoRealWorldTopper,
+  resolveVisualNodeShape,
+} from "@/components/visual-lesson/IsoRealWorldObject";
 import type { PlaybackSpeed } from "@/components/visual-lesson/engines/types";
 
 interface IsoDefsIds {
@@ -217,6 +221,7 @@ export function IsoCube({
   isPassed = false,
   onClick,
   showPillBelow = false,
+  allowShapeInference = false,
 }: {
   node: VisualNode;
   sx: number;
@@ -230,12 +235,15 @@ export function IsoCube({
   isPassed?: boolean;
   onClick?: (nodeId: string) => void;
   showPillBelow?: boolean;
+  allowShapeInference?: boolean;
 }) {
   const shouldReduceMotion = useReducedMotion();
   const { coralHatchId, mintHatchId } = useIsoDefs();
   const [hovered, setHovered] = useState(false);
 
   const palette = ISO_NODE_PALETTE[node.style] ?? ISO_NODE_PALETTE.cream;
+  const resolvedShape = resolveVisualNodeShape(node, allowShapeInference);
+  const hasRealWorldTopper = resolvedShape !== "cube";
   const isActive = node.emphasis === "active";
   const isDimmed = node.emphasis === "dimmed" && !isHighlighted && !isPassed;
 
@@ -245,7 +253,9 @@ export function IsoCube({
     (hovered && (isTargetable || onClick) ? -3 : 0);
   const targetOpacity = isDimmed ? 0.46 : 1;
 
-  const polys = getCubeFacePolygons(0, 0, halfW, halfH, depth);
+  // Slightly flatter pedestal when carrying a taller 2.5D real-world topper object
+  const effectiveDepth = hasRealWorldTopper ? Math.max(16, Math.round(depth * 0.58)) : depth;
+  const polys = getCubeFacePolygons(0, 0, halfW, halfH, effectiveDepth);
 
   const topFill = isPassed
     ? `url(#${mintHatchId})`
@@ -275,7 +285,11 @@ export function IsoCube({
     : null;
 
   const pillWidth = Math.max(76, Math.min(204, labelText.length * 8.4 + 26));
-  const pillY = showPillBelow ? halfH + depth + 22 : -halfH - 28;
+  const pillY = showPillBelow
+    ? halfH + effectiveDepth + 22
+    : hasRealWorldTopper
+      ? -halfH - 44
+      : -halfH - 28;
   const sublabelWidth = sublabelText
     ? Math.max(64, Math.min(212, sublabelText.length * 7.4 + 22))
     : 0;
@@ -390,8 +404,15 @@ export function IsoCube({
         strokeLinejoin="round"
       />
 
-      {/* Primary Value or Compact Label on Top Face */}
-      {valueText ? (
+      {/* Real-world 2.5D Object Topper OR Classic Cube Top Face Text */}
+      {hasRealWorldTopper ? (
+        <IsoRealWorldTopper
+          shape={resolvedShape}
+          isActive={isActive || isHighlighted}
+          shouldReduceMotion={Boolean(shouldReduceMotion)}
+          accentFill={palette.top}
+        />
+      ) : valueText ? (
         <text
           x="0"
           y="5"
@@ -425,8 +446,8 @@ export function IsoCube({
         </text>
       )}
 
-      {/* Neo-Brutalist Label Pill (above block or below strip) */}
-      {valueText || labelText.length > 12 || showPillBelow ? (
+      {/* Neo-Brutalist Label Pill (always shown for real-world objects, values, or longer labels) */}
+      {hasRealWorldTopper || valueText || labelText.length > 12 || showPillBelow ? (
         <g transform={`translate(0, ${pillY})`} pointerEvents="none">
           <rect
             x={-pillWidth / 2 + 2.5}
@@ -461,16 +482,24 @@ export function IsoCube({
         </g>
       ) : null}
 
-      {/* Crisp Rounded Sublabel Badge Below Cube */}
-      {sublabelText && !showPillBelow ? (
+      {/* Crisp Rounded Sublabel / Value Badge Below Pedestal */}
+      {(sublabelText || (hasRealWorldTopper && valueText)) && !showPillBelow ? (
         <g
-          transform={`translate(0, ${halfH + depth + 22})`}
+          transform={`translate(0, ${halfH + effectiveDepth + 22})`}
           pointerEvents="none"
         >
           <rect
-            x={-sublabelWidth / 2}
+            x={
+              -Math.max(
+                sublabelWidth,
+                valueText ? Math.max(58, valueText.length * 7.6 + 22) : 0
+              ) / 2
+            }
             y="-11"
-            width={sublabelWidth}
+            width={Math.max(
+              sublabelWidth,
+              valueText ? Math.max(58, valueText.length * 7.6 + 22) : 0
+            )}
             height="22"
             rx="6"
             fill="#FFFDF8"
@@ -486,7 +515,9 @@ export function IsoCube({
             fontWeight="700"
             fontSize="11.5"
           >
-            {sublabelText}
+            {hasRealWorldTopper && valueText
+              ? valueText
+              : sublabelText}
           </text>
         </g>
       ) : null}

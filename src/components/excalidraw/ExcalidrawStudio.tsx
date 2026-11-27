@@ -251,8 +251,11 @@ function collectRevealedAiElements(
 }
 
 /**
- * Splits a step's elementIds into micro-draw batches (containers + bound text
- * first, then arrows) so the whiteboard draws visibly piece-by-piece.
+ * Splits a step's elementIds into 4 Private-TA micro-draw beats:
+ * 1. Core node shapes & sketched doodles
+ * 2. Connector arrows & flow labels
+ * 3. Hand-drawn pencil/highlighter freedraw marks (underlines, circles, stars)
+ * 4. Unboxed Virgil handwritten TA margin notes & curved pencil pointers
  */
 function buildMicroDrawBatches(
   stepElementIds: string[],
@@ -262,6 +265,8 @@ function buildMicroDrawBatches(
 
   const batchShapes: string[] = [];
   const batchArrows: string[] = [];
+  const batchPencil: string[] = [];
+  const batchNotes: string[] = [];
   const boundTextByContainer = new Map<string, string[]>();
 
   for (const id of stepElementIds) {
@@ -280,7 +285,14 @@ function buildMicroDrawBatches(
     if (!el) continue;
     if (el.type === "text" && el.containerId) continue;
 
-    if (el.type === "arrow" || el.type === "line") {
+    const role = el.customData?.role;
+    if (role === "handwritten_note") {
+      batchNotes.push(id);
+      assigned.add(id);
+    } else if (role === "pencil_mark") {
+      batchPencil.push(id);
+      assigned.add(id);
+    } else if (el.type === "arrow" || el.type === "line") {
       batchArrows.push(id);
       assigned.add(id);
       for (const txtId of boundTextByContainer.get(id) ?? []) {
@@ -306,6 +318,8 @@ function buildMicroDrawBatches(
   const batches: string[][] = [];
   if (batchShapes.length > 0) batches.push(batchShapes);
   if (batchArrows.length > 0) batches.push(batchArrows);
+  if (batchPencil.length > 0) batches.push(batchPencil);
+  if (batchNotes.length > 0) batches.push(batchNotes);
   return batches.length > 0 ? batches : [stepElementIds];
 }
 

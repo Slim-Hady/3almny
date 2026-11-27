@@ -43,7 +43,7 @@ export interface StepOrCardGuardResult extends GuardResult {
 }
 
 const LOGISTICS_TITLE_REGEX =
-  /^(course overview|grading|syllabus|office hours|attendance|thank you|q&a|references|bibliography|agenda|logistics|reading list)$/i;
+  /^(grading|grading policy|syllabus|office hours|attendance|attendance policy|thank you|q&a|references|bibliography|logistics|course logistics|reading list|homework policy|administrivia)$/i;
 
 function toStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return [];

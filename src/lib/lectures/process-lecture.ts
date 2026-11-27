@@ -23,7 +23,7 @@ import {
 
 const SLIDE_BATCH_SIZE = 20;
 const OCR_SLIDES_PER_BATCH = 4;
-const MAX_OCR_BATCH_CONCURRENCY = 2;
+const MAX_OCR_BATCH_CONCURRENCY = 3;
 const MAX_OCR_FALLBACK_CONCURRENCY = 2;
 const MAX_R2_UPLOAD_CONCURRENCY = 5;
 
@@ -65,9 +65,16 @@ function applyOcrOutputToRecord(
   data: OcrSlideOutput
 ): ProcessedSlideRecord {
   const ocrText = data.raw_text.trim();
+  const diagramDesc = data.diagram_description.trim();
+  const hasDiagram =
+    Boolean(data.has_diagram) || diagramDesc.length > 0 || current.hasEmbeddedVisual;
+
+  // When a slide contains a diagram, Vision OCR intentionally separates scattered
+  // diagram labels into `diagram_description` instead of leaving jumbled words in
+  // `raw_text`, so trust the clean OCR text whenever it is non-empty.
   const mergedText =
-    ocrText.length >= Math.floor(current.rawText.length * 0.75) &&
-    ocrText.length > 0
+    ocrText.length > 0 &&
+    (hasDiagram || ocrText.length >= Math.floor(current.rawText.length * 0.6))
       ? ocrText
       : current.rawText;
 
@@ -76,10 +83,11 @@ function applyOcrOutputToRecord(
     rawText: mergedText,
     slideCategory: data.slide_category,
     isBlank: data.is_blank,
+    hasEmbeddedVisual: hasDiagram,
     ocrUsed: true,
     equationsLatex: data.equations_latex,
     tablesMarkdown: data.tables_markdown,
-    diagramDescription: data.diagram_description.trim(),
+    diagramDescription: diagramDesc,
   };
 }
 

@@ -38,7 +38,7 @@ export interface PrepareExcalidrawSlidesResult {
 }
 
 const LOGISTICS_TITLE_REGEX =
-  /^(course overview|grading|syllabus|office hours|attendance|thank you|thanks|q&a|questions\??|references|bibliography|agenda|logistics|reading list|outline|schedule|announcements|administrivia|contact info|homework policy)$/i;
+  /^(grading|grading policy|syllabus|office hours|attendance|attendance policy|thank you|thanks|q&a|questions\??|references|bibliography|logistics|course logistics|reading list|announcements|administrivia|contact info|homework policy)$/i;
 
 const SUBSCRIPT_MAP: Record<string, string> = {
   "0": "₀",
@@ -770,6 +770,7 @@ function sanitizeTopic(
         kind: rawNode.kind,
         color: rawNode.kind === "formula_dark" ? "dark" : rawNode.color,
         ...(rawNode.group ? { group: rawNode.group } : {}),
+        ...(rawNode.doodle ? { doodle: rawNode.doodle } : {}),
       });
     }
 
@@ -809,10 +810,43 @@ function sanitizeTopic(
       });
     }
 
+    const keptPencilMarks = (rawStep.pencilMarks ?? [])
+      .map((mark) => {
+        const mappedTarget = idMap.get(mark.targetNodeId.trim());
+        if (!mappedTarget || !introducedNodeIds.has(mappedTarget)) return null;
+        return {
+          targetNodeId: mappedTarget,
+          kind: mark.kind,
+          ...(mark.color ? { color: mark.color } : {}),
+        };
+      })
+      .filter((m): m is NonNullable<typeof m> => Boolean(m))
+      .slice(0, 3);
+
+    const keptHandwrittenNotes = (rawStep.handwrittenNotes ?? [])
+      .map((note) => {
+        const mappedTarget = idMap.get(note.targetNodeId.trim());
+        if (!mappedTarget || !introducedNodeIds.has(mappedTarget)) return null;
+        const cleanNoteText = truncateText(
+          sanitizeHandwrittenMath(note.text || ""),
+          120
+        );
+        if (!cleanNoteText) return null;
+        return {
+          targetNodeId: mappedTarget,
+          text: cleanNoteText,
+          kind: note.kind,
+        };
+      })
+      .filter((n): n is NonNullable<typeof n> => Boolean(n))
+      .slice(0, 2);
+
     // Drop completely empty intermediate steps if we already have steps
     if (
       keptNodes.length === 0 &&
       keptEdges.length === 0 &&
+      keptPencilMarks.length === 0 &&
+      keptHandwrittenNotes.length === 0 &&
       sanitizedSteps.length >= EXCALIDRAW_LIMITS.MIN_STEPS_PER_TOPIC
     ) {
       continue;
@@ -824,6 +858,10 @@ function sanitizeTopic(
       almyMood: rawStep.almyMood,
       nodes: keptNodes,
       edges: keptEdges,
+      ...(keptPencilMarks.length > 0 ? { pencilMarks: keptPencilMarks } : {}),
+      ...(keptHandwrittenNotes.length > 0
+        ? { handwrittenNotes: keptHandwrittenNotes }
+        : {}),
     });
   }
 
