@@ -1,4 +1,4 @@
-import { isAdminEmail } from "@/lib/auth/admin-emails";
+import { getAdminEmails, isAdminEmail } from "@/lib/auth/admin-emails";
 import {
   getSessionPrincipal,
   type AuthenticatedPrincipal,
@@ -28,8 +28,11 @@ export async function requireAdminUser(
   });
 
   if (!account || !isAdminEmail(account.email)) {
+    const configured = getAdminEmails().length > 0;
     throw new ForbiddenError(
-      "Admin access only. Add your account email to ADMIN_EMAILS in the server environment, then sign in again."
+      configured
+        ? "Admin access only. This account is not listed in ADMIN_EMAILS."
+        : "Admin access is not configured on this server. Set ADMIN_EMAILS in the deployment environment and redeploy."
     );
   }
 
