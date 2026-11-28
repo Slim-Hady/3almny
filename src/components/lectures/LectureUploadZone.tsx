@@ -16,10 +16,16 @@ import { AlmyInlineLoader } from "@/components/mascot/AlmyPixelLoader";
 import {
   LectureApiError,
   uploadLecturePdf,
-  validateClientPdfFile,
+  validateClientLectureFile,
 } from "@/lib/lectures/client";
 import type { LectureSummary } from "@/lib/lectures/types";
-import { formatFileSize, MAX_PDF_SIZE_MB } from "@/lib/lectures/validation";
+import {
+  detectLectureFileFormat,
+  formatFileSize,
+  MAX_PDF_SIZE_MB,
+  MAX_PPTX_SIZE_MB,
+  PPTX_MIME_TYPE,
+} from "@/lib/lectures/validation";
 
 export interface UploadQueueItem {
   localId: string;
@@ -120,7 +126,7 @@ export function LectureUploadZone({
     const validItems: UploadQueueItem[] = [];
 
     for (const file of files) {
-      const check = await validateClientPdfFile(file);
+      const check = await validateClientLectureFile(file);
       if (!check.valid) {
         errors.push(check.reason);
         continue;
@@ -183,7 +189,7 @@ export function LectureUploadZone({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".pdf,application/pdf"
+        accept={`.pdf,.pptx,application/pdf,${PPTX_MIME_TYPE}`}
         multiple
         data-testid="lecture-file-input"
         onChange={handleInputChange}
@@ -200,7 +206,7 @@ export function LectureUploadZone({
               window.setTimeout(() => setBuddyHopping(false), 380);
             }}
             aria-label="Boop 3almny upload buddy"
-            title="Drop a PDF or tap 3almny!"
+            title="Drop a PDF or PPTX, or tap 3almny!"
             className={`pill-tactile flex h-14 w-14 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-transform hover:-translate-y-0.5 ${
               isDragging ? "scale-105 bg-[#B8E0A8]" : "bg-[#F4D37B]"
             } ${buddyHopping ? "animate-pixel-hop" : ""}`}
@@ -211,16 +217,19 @@ export function LectureUploadZone({
           <div className="text-center sm:text-left">
             <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
               <h2 className="font-display text-xl font-bold text-[#18181B]">
-                Upload PDFs
+                Upload Slides
               </h2>
               <span className="rounded-full border-[1.5px] border-[#18181B] bg-[#B8E0A8] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#18181B]">
-                MAX {MAX_PDF_SIZE_MB} MB
+                PDF ≤ {MAX_PDF_SIZE_MB} MB
+              </span>
+              <span className="rounded-full border-[1.5px] border-[#18181B] bg-[#DDD6FE] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#18181B]">
+                PPTX ≤ {MAX_PPTX_SIZE_MB} MB
               </span>
             </div>
             <p className="mt-1 text-xs leading-relaxed text-[#57534E] sm:text-sm">
               {isDragging
                 ? "Drop it right here — 3almny is ready!"
-                : "Drag and drop your lecture slides here, or choose files from your device."}
+                : "Drag and drop your lecture PDF or PowerPoint (.pptx) slides here, or choose files from your device."}
             </p>
           </div>
         </div>
@@ -232,7 +241,7 @@ export function LectureUploadZone({
           className="btn-tactile shrink-0 rounded-lg bg-[#E86F51] px-5 py-2.5 text-sm font-bold text-[#FFFDF8]"
         >
           <CloudUpload className="h-4 w-4" />
-          <span>Choose PDF(s)</span>
+          <span>Choose PDF / PPTX</span>
         </button>
       </div>
 
@@ -307,7 +316,9 @@ export function LectureUploadZone({
                   {item.stage === "uploaded" ? (
                     <span className="inline-flex items-center gap-1 rounded-full border border-[#18181B] bg-[#B8E0A8] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#18181B]">
                       <CheckCircle2 className="h-3 w-3" />
-                      Uploaded · Preparing slides...
+                      {detectLectureFileFormat(item.fileName) === "pptx"
+                        ? "Uploaded · Converting slides..."
+                        : "Uploaded · Preparing slides..."}
                     </span>
                   ) : null}
 

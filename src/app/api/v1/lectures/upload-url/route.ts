@@ -6,12 +6,15 @@ import { parseValidatedBody, withErrorHandler } from "@/lib/errors";
 import { serializeLectureSummary } from "@/lib/lectures/types";
 import {
   deriveLectureTitle,
+  detectLectureFileFormat,
+  getLectureContentType,
   presignedUploadRequestSchema,
   sanitizeFileName,
 } from "@/lib/lectures/validation";
 import {
   assertR2Configured,
   buildLecturePdfKey,
+  buildLectureSourcePptxKey,
   getSignedR2PutUrl,
 } from "@/lib/storage/r2";
 
@@ -30,13 +33,18 @@ export const POST = withErrorHandler(
     );
 
     const originalFileName = sanitizeFileName(input.fileName);
+    const format = detectLectureFileFormat(originalFileName) ?? "pdf";
     const title = input.title ?? deriveLectureTitle(originalFileName);
     const lectureId = `lec_${crypto.randomBytes(12).toString("hex")}`;
     const r2PdfKey = buildLecturePdfKey(user.userId, lectureId);
+    const uploadKey =
+      format === "pptx"
+        ? buildLectureSourcePptxKey(user.userId, lectureId)
+        : r2PdfKey;
 
     const uploadUrl = await getSignedR2PutUrl(
-      r2PdfKey,
-      "application/pdf",
+      uploadKey,
+      getLectureContentType(format),
       input.fileSizeBytes,
       PRESIGNED_UPLOAD_TTL_SECONDS
     );

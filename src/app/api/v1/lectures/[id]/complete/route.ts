@@ -10,13 +10,15 @@ import {
 import { processLecturePipeline } from "@/lib/lectures/process-lecture";
 import { serializeLectureSummary } from "@/lib/lectures/types";
 import {
-  hasPdfMagicBytes,
-  MAX_PDF_SIZE_BYTES,
-  MAX_PDF_SIZE_MB,
+  detectLectureFileFormat,
+  getMaxLectureFileSize,
+  hasValidLectureMagicBytes,
+  validatePptxZipBuffer,
 } from "@/lib/lectures/validation";
 import {
   assertR2Configured,
   buildLecturePrefix,
+  buildLectureSourcePptxKey,
   deleteR2Prefix,
   getBufferFromR2,
   headR2Object,
@@ -45,53 +47,85 @@ export const POST = withErrorHandler<Request, CompleteRouteContext>(
       throw new NotFoundError("Lecture not found.");
     }
 
-    const head = await headR2Object(lecture.r2PdfKey);
+    const format = detectLectureFileFormat(lecture.originalFileName) ?? "pdf";
+    const sourceKey =
+      format === "pptx"
+        ? buildLectureSourcePptxKey(user.userId, lecture.id)
+        : lecture.r2PdfKey;
+    const { bytes: maxBytes, mb: maxMb } = getMaxLectureFileSize(format);
+
+    const head = await headR2Object(sourceKey);
     if (!head.exists) {
       await prisma.lecture.update({
         where: { id: lecture.id },
         data: {
           uploadStatus: "failed",
           processingStatus: "failed",
-          errorMessage: "Upload to Cloudflare R2 did not complete. Please try again.",
+          errorMessage:
+            "Upload to Cloudflare R2 did not complete. Please try again.",
         },
       });
       throw new BadRequestError(
-        "The uploaded PDF could not be found in storage. Please upload again.",
+        "The uploaded lecture file could not be found in storage. Please upload again.",
         "UPLOAD_INCOMPLETE"
       );
     }
 
-    if (head.contentLength <= 0 || head.contentLength > MAX_PDF_SIZE_BYTES) {
+    if (head.contentLength <= 0 || head.contentLength > maxBytes) {
       await deleteR2Prefix(buildLecturePrefix(user.userId, lecture.id));
       await prisma.lecture.update({
         where: { id: lecture.id },
         data: {
           uploadStatus: "failed",
           processingStatus: "failed",
-          errorMessage: `Uploaded file exceeds the ${MAX_PDF_SIZE_MB} MB limit.`,
+          errorMessage: `Uploaded ${format.toUpperCase()} exceeds the ${maxMb} MB limit.`,
         },
       });
       throw new ValidationError(
-        `Uploaded file must be between 1 byte and ${MAX_PDF_SIZE_MB} MB.`
+        `Uploaded ${format.toUpperCase()} must be between 1 byte and ${maxMb} MB.`
       );
     }
 
-    // Verify %PDF- magic bytes from the first 32 bytes stored in R2
-    const headerBytes = await getBufferFromR2(lecture.r2PdfKey, "bytes=0-31");
-    if (!hasPdfMagicBytes(headerBytes)) {
-      await deleteR2Prefix(buildLecturePrefix(user.userId, lecture.id));
-      await prisma.lecture.update({
-        where: { id: lecture.id },
-        data: {
-          uploadStatus: "failed",
-          processingStatus: "failed",
-          errorMessage:
-            "This file is not a valid PDF document (missing %PDF- signature).",
-        },
-      });
-      throw new ValidationError(
-        "This file is not a valid PDF document (missing %PDF- signature)."
-      );
+    // Verify file signature (and ZIP/OOXML integrity for .pptx)
+    let prefetchedPptxBuffer: Buffer | undefined;
+    if (format === "pptx") {
+      const pptxBuffer = await getBufferFromR2(sourceKey);
+      try {
+        validatePptxZipBuffer(pptxBuffer);
+      } catch (err) {
+        await deleteR2Prefix(buildLecturePrefix(user.userId, lecture.id));
+        const message =
+          err instanceof ValidationError
+            ? err.message
+            : "This file is not a valid PowerPoint (.pptx) presentation.";
+        await prisma.lecture.update({
+          where: { id: lecture.id },
+          data: {
+            uploadStatus: "failed",
+            processingStatus: "failed",
+            errorMessage: message,
+          },
+        });
+        throw new ValidationError(message);
+      }
+      prefetchedPptxBuffer = pptxBuffer;
+    } else {
+      const headerBytes = await getBufferFromR2(sourceKey, "bytes=0-31");
+      if (!hasValidLectureMagicBytes("pdf", headerBytes)) {
+        await deleteR2Prefix(buildLecturePrefix(user.userId, lecture.id));
+        await prisma.lecture.update({
+          where: { id: lecture.id },
+          data: {
+            uploadStatus: "failed",
+            processingStatus: "failed",
+            errorMessage:
+              "This file is not a valid PDF document (missing %PDF- signature).",
+          },
+        });
+        throw new ValidationError(
+          "This file is not a valid PDF document (missing %PDF- signature)."
+        );
+      }
     }
 
     const updated = await prisma.lecture.update({
@@ -105,7 +139,12 @@ export const POST = withErrorHandler<Request, CompleteRouteContext>(
     });
 
     after(async () => {
-      await processLecturePipeline(updated.id);
+      await processLecturePipeline(
+        updated.id,
+        prefetchedPptxBuffer
+          ? { buffer: prefetchedPptxBuffer, format: "pptx" }
+          : undefined
+      );
     });
 
     return NextResponse.json(
@@ -118,6 +157,6 @@ export const POST = withErrorHandler<Request, CompleteRouteContext>(
   },
   {
     route: "lectures/complete",
-    fallbackMessage: "Unable to verify your uploaded PDF right now.",
+    fallbackMessage: "Unable to verify your uploaded lecture file right now.",
   }
 );

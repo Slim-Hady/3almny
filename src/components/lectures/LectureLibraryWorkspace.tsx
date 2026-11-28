@@ -29,7 +29,10 @@ import {
   retryLectureProcessing,
 } from "@/lib/lectures/client";
 import type { LectureSummary } from "@/lib/lectures/types";
-import { formatFileSize } from "@/lib/lectures/validation";
+import {
+  detectLectureFileFormat,
+  formatFileSize,
+} from "@/lib/lectures/validation";
 
 const STUDIO_TABS = [
   "1. Visual Lesson",
@@ -316,7 +319,7 @@ export function LectureLibraryWorkspace() {
               >
                 <AlmyInteractiveStage
                   title="No lectures yet"
-                  description="Upload your first PDF above to unlock all 5 study tools for each lecture:"
+                  description="Upload your first PDF or PowerPoint (.pptx) above to unlock all 5 study tools for each lecture:"
                 >
                   <div className="mt-4 flex flex-wrap justify-center gap-2">
                     {STUDIO_TABS.map((tab) => (
@@ -385,6 +388,8 @@ function LectureCard({
   const isReady = lecture.processingStatus === "ready";
   const isFailed =
     lecture.processingStatus === "failed" || lecture.uploadStatus === "failed";
+  const isPptxSource =
+    detectLectureFileFormat(lecture.originalFileName) === "pptx";
 
   const progressPercent =
     lecture.totalSlides > 0
@@ -437,7 +442,9 @@ function LectureCard({
                   sentence={
                     lecture.totalSlides > 0
                       ? `Preparing ${lecture.processedSlides}/${lecture.totalSlides}`
-                      : "Preparing slides..."
+                      : isPptxSource
+                        ? "Converting PPTX..."
+                        : "Preparing slides..."
                   }
                   size="xs"
                   showDots={false}
@@ -474,7 +481,11 @@ function LectureCard({
               <span className="animate-almy-bob inline-flex">
                 <AlmyPixelSprite size={16} mood="studying" portraitOnly />
               </span>
-              <span>3almny is reading your slides...</span>
+              <span>
+                {isPptxSource && lecture.totalSlides === 0
+                  ? "3almny is converting your PowerPoint slides..."
+                  : "3almny is reading your slides..."}
+              </span>
             </p>
           </div>
         ) : null}
@@ -489,6 +500,12 @@ function LectureCard({
           <span className="rounded-md border border-[#D8CFC0] bg-[#FAF6EE] px-2 py-0.5 text-[#57534E]">
             {formatFileSize(lecture.fileSizeBytes)}
           </span>
+
+          {isPptxSource ? (
+            <span className="rounded-md border border-[#18181B]/30 bg-[#DDD6FE]/60 px-2 py-0.5 font-bold text-[#18181B]">
+              PPTX
+            </span>
+          ) : null}
         </div>
 
         {/* Failure Reason Callout */}

@@ -15,6 +15,28 @@ services:
     volumes:
       - almny_pgdata:/var/lib/postgresql/data
 
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    restart: unless-stopped
+    command:
+      - "gotenberg"
+      - "--chromium-disable-routes=true"
+      - "--libreoffice-auto-start=true"
+      - "--libreoffice-max-queue-size=20"
+      - "--api-timeout=60s"
+    networks:
+      - gotenberg_net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+
   web:
     build:
       context: .
@@ -27,8 +49,14 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgresql://${POSTGRES_USER:-almny}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-almny}?schema=public
       PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: /usr/bin/chromium
+      GOTENBERG_URL: http://gotenberg:3000
+    networks:
+      - default
+      - gotenberg_net
     depends_on:
       db:
+        condition: service_healthy
+      gotenberg:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"]
@@ -58,3 +86,8 @@ volumes:
   almny_pgdata:
   caddy_data:
   caddy_config:
+
+networks:
+  gotenberg_net:
+    driver: bridge
+    internal: true

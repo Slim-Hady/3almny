@@ -6,10 +6,11 @@ import type {
 } from "@/lib/lectures/types";
 import {
   ALLOWED_PDF_MIME_TYPES,
+  ALLOWED_PPTX_MIME_TYPES,
+  detectLectureFileFormat,
   formatFileSize,
-  hasPdfMagicBytes,
-  MAX_PDF_SIZE_BYTES,
-  MAX_PDF_SIZE_MB,
+  getMaxLectureFileSize,
+  hasValidLectureMagicBytes,
 } from "@/lib/lectures/validation";
 
 export class LectureApiError extends Error {
@@ -43,24 +44,44 @@ function parseErrorEnvelope(
 }
 
 /**
- * Fast client-side PDF validation before sending bytes over the network:
- * enforces `.pdf` extension, MIME type, 20 MB cap, and `%PDF-` magic bytes.
+ * Fast client-side lecture file validation before sending bytes over the network:
+ * enforces `.pdf` (max 20 MB, `%PDF-`) or `.pptx` (max 40 MB, `PK\x03\x04`) signature.
  */
-export async function validateClientPdfFile(
+export async function validateClientLectureFile(
   file: File
 ): Promise<{ valid: true } | { valid: false; reason: string }> {
-  if (!file.name.toLowerCase().endsWith(".pdf")) {
+  const lowerName = file.name.toLowerCase();
+  const format = detectLectureFileFormat(file.name);
+
+  if (!format) {
+    if (lowerName.endsWith(".ppt")) {
+      return {
+        valid: false,
+        reason: `"${file.name}" is a legacy .ppt file. Please save it as .pptx or export as .pdf.`,
+      };
+    }
+    if (lowerName.endsWith(".pptm")) {
+      return {
+        valid: false,
+        reason: `"${file.name}" contains PowerPoint macros (.pptm). Please save as .pptx or export as .pdf.`,
+      };
+    }
     return {
       valid: false,
-      reason: `"${file.name}" is not a PDF file. Please choose a PDF file.`,
+      reason: `"${file.name}" is not a supported file. Please choose a .pdf or .pptx file.`,
     };
   }
 
   const normalizedMime = file.type.trim().toLowerCase();
-  if (!ALLOWED_PDF_MIME_TYPES.has(normalizedMime)) {
+  const allowedMimes =
+    format === "pptx" ? ALLOWED_PPTX_MIME_TYPES : ALLOWED_PDF_MIME_TYPES;
+  if (!allowedMimes.has(normalizedMime)) {
     return {
       valid: false,
-      reason: `"${file.name}" is not a supported PDF file.`,
+      reason:
+        format === "pptx"
+          ? `"${file.name}" is not a supported PowerPoint (.pptx) file.`
+          : `"${file.name}" is not a supported PDF file.`,
     };
   }
 
@@ -71,23 +92,29 @@ export async function validateClientPdfFile(
     };
   }
 
-  if (file.size > MAX_PDF_SIZE_BYTES) {
+  const { bytes: maxBytes, mb: maxMb } = getMaxLectureFileSize(format);
+  if (file.size > maxBytes) {
     return {
       valid: false,
-      reason: `"${file.name}" is ${formatFileSize(file.size)}, which is larger than the ${MAX_PDF_SIZE_MB} MB limit.`,
+      reason: `"${file.name}" is ${formatFileSize(file.size)}, which is larger than the ${maxMb} MB ${format.toUpperCase()} limit.`,
     };
   }
 
   const headerSlice = await file.slice(0, 32).arrayBuffer();
-  if (!hasPdfMagicBytes(new Uint8Array(headerSlice))) {
+  if (!hasValidLectureMagicBytes(format, new Uint8Array(headerSlice))) {
     return {
       valid: false,
-      reason: `"${file.name}" doesn't look like a valid PDF file.`,
+      reason:
+        format === "pptx"
+          ? `"${file.name}" doesn't look like a valid PowerPoint (.pptx) file.`
+          : `"${file.name}" doesn't look like a valid PDF file.`,
     };
   }
 
   return { valid: true };
 }
+
+export const validateClientPdfFile = validateClientLectureFile;
 
 export async function fetchLectures(): Promise<LectureListResponse> {
   const response = await fetch(apiPath("/lectures"), {
@@ -170,7 +197,7 @@ export function uploadLecturePdf(
     xhr.onerror = () => {
       reject(
         new LectureApiError(
-          "Network error while uploading PDF. Check your connection and try again.",
+          "Network error while uploading lecture file. Check your connection and try again.",
           0,
           "NETWORK_ERROR"
         )

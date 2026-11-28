@@ -18,5 +18,28 @@ services:
     volumes:
       - almny_pgdata:/var/lib/postgresql/data
 
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    container_name: almny-gotenberg
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3000"
+    command:
+      - "gotenberg"
+      - "--chromium-disable-routes=true"
+      - "--libreoffice-auto-start=true"
+      - "--libreoffice-max-queue-size=20"
+      - "--api-timeout=60s"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+
 volumes:
   almny_pgdata:

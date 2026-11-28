@@ -6,6 +6,7 @@ import {
   serializeLectureSummary,
   serializeSlideDetail,
 } from "@/lib/lectures/types";
+import { detectLectureFileFormat } from "@/lib/lectures/validation";
 import {
   buildLecturePrefix,
   deleteR2Prefix,
@@ -41,9 +42,16 @@ export const GET = withErrorHandler<Request, LectureRouteContext>(
     }
 
     const r2Ready = getR2ConfigStatus().configured;
+    const isPptxSource =
+      detectLectureFileFormat(lecture.originalFileName) === "pptx";
+    const pdfAvailable =
+      lecture.uploadStatus === "uploaded" &&
+      (!isPptxSource ||
+        lecture.processingStatus === "ready" ||
+        lecture.totalSlides > 0);
 
     const pdfUrl =
-      r2Ready && lecture.uploadStatus === "uploaded"
+      r2Ready && pdfAvailable
         ? await getSignedR2GetUrl(lecture.r2PdfKey, 3600).catch(() => null)
         : null;
 

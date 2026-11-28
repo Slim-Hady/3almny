@@ -6,13 +6,15 @@ import { ValidationError, withErrorHandler } from "@/lib/errors";
 import { processLecturePipeline } from "@/lib/lectures/process-lecture";
 import { serializeLectureSummary } from "@/lib/lectures/types";
 import {
-  assertValidPdfUpload,
+  assertValidLectureUpload,
   deriveLectureTitle,
+  getLectureContentType,
   sanitizeFileName,
 } from "@/lib/lectures/validation";
 import {
   assertR2Configured,
   buildLecturePdfKey,
+  buildLectureSourcePptxKey,
   uploadBufferToR2,
 } from "@/lib/storage/r2";
 
@@ -26,7 +28,7 @@ export const POST = withErrorHandler(
     const contentType = request.headers.get("content-type") ?? "";
     if (!contentType.toLowerCase().includes("multipart/form-data")) {
       throw new ValidationError(
-        "Upload must be sent as multipart/form-data with a PDF file."
+        "Upload must be sent as multipart/form-data with a PDF or PowerPoint (.pptx) file."
       );
     }
 
@@ -34,8 +36,8 @@ export const POST = withErrorHandler(
     const rawFile = formData.get("file");
 
     if (!(rawFile instanceof File)) {
-      throw new ValidationError("Please attach a .pdf lecture file.", {
-        file: ["No PDF file was received in the upload request."],
+      throw new ValidationError("Please attach a .pdf or .pptx lecture file.", {
+        file: ["No lecture file was received in the upload request."],
       });
     }
 
@@ -47,28 +49,39 @@ export const POST = withErrorHandler(
         : deriveLectureTitle(originalFileName);
 
     // Pre-check metadata before buffering bytes
-    assertValidPdfUpload({
+    assertValidLectureUpload({
       fileName: originalFileName,
       mimeType: rawFile.type,
       fileSizeBytes: rawFile.size,
     });
 
     const arrayBuffer = await rawFile.arrayBuffer();
-    const pdfBuffer = Buffer.from(arrayBuffer);
+    const fileBuffer = Buffer.from(arrayBuffer);
 
-    // Strict server-side size + %PDF- magic-bytes guard before sending to R2
-    assertValidPdfUpload({
+    // Strict server-side size + magic-bytes (+ ZIP/OOXML structure for .pptx) guard
+    const format = assertValidLectureUpload({
       fileName: originalFileName,
       mimeType: rawFile.type,
-      fileSizeBytes: pdfBuffer.byteLength,
-      headerBytes: pdfBuffer.subarray(0, 32),
+      fileSizeBytes: fileBuffer.byteLength,
+      headerBytes: fileBuffer.subarray(0, 32),
+      fullBuffer: fileBuffer,
     });
 
     const lectureId = `lec_${crypto.randomBytes(12).toString("hex")}`;
     const r2PdfKey = buildLecturePdfKey(user.userId, lectureId);
+    const uploadKey =
+      format === "pptx"
+        ? buildLectureSourcePptxKey(user.userId, lectureId)
+        : r2PdfKey;
 
-    // Stage 1: Upload raw PDF to Cloudflare R2
-    await uploadBufferToR2(r2PdfKey, pdfBuffer, "application/pdf");
+    // Stage 1: Upload raw source file to Cloudflare R2
+    // For .pptx, source.pptx is saved immediately so HTTP upload returns fast;
+    // Stage 2 converts source.pptx -> source.pdf via Gotenberg before extraction.
+    await uploadBufferToR2(
+      uploadKey,
+      fileBuffer,
+      getLectureContentType(format)
+    );
 
     // Persist lecture record transitioning directly to Stage 2 ("extracting")
     const lecture = await prisma.lecture.create({
@@ -77,16 +90,19 @@ export const POST = withErrorHandler(
         userId: user.userId,
         title,
         originalFileName,
-        fileSizeBytes: pdfBuffer.byteLength,
+        fileSizeBytes: fileBuffer.byteLength,
         r2PdfKey,
         uploadStatus: "uploaded",
         processingStatus: "extracting",
       },
     });
 
-    // Stage 2: Extract slides, upload slide PNGs to R2, and run selective Vision OCR
+    // Stage 2: Convert PPTX -> PDF (if needed), extract slides, upload PNGs, run Vision OCR
     after(async () => {
-      await processLecturePipeline(lecture.id, pdfBuffer);
+      await processLecturePipeline(lecture.id, {
+        buffer: fileBuffer,
+        format,
+      });
     });
 
     return NextResponse.json(
@@ -99,6 +115,7 @@ export const POST = withErrorHandler(
   },
   {
     route: "lectures/upload",
-    fallbackMessage: "Unable to upload this PDF right now. Please try again.",
+    fallbackMessage:
+      "Unable to upload this lecture file right now. Please try again.",
   }
 );

@@ -144,6 +144,13 @@ export function buildLecturePdfKey(userId: string, lectureId: string): string {
   return `${buildLecturePrefix(userId, lectureId)}source.pdf`;
 }
 
+export function buildLectureSourcePptxKey(
+  userId: string,
+  lectureId: string
+): string {
+  return `${buildLecturePrefix(userId, lectureId)}source.pptx`;
+}
+
 export function buildSlideImageKey(
   userId: string,
   lectureId: string,

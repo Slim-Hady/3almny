@@ -9,6 +9,7 @@ import {
   type OcrSlideOutput,
 } from "@/lib/ai/ocr-slide";
 import { prisma } from "@/lib/db";
+import { ValidationError } from "@/lib/errors/app-error";
 import {
   extractPdfPagesLocally,
   PdfExtractionError,
@@ -16,8 +17,19 @@ import {
   type LocalExtractedSlide,
 } from "@/lib/lectures/pdf-extractor";
 import {
+  convertPptxToPdf,
+  PptxConversionError,
+} from "@/lib/lectures/pptx-converter";
+import {
+  detectLectureFileFormat,
+  PDF_MIME_TYPE,
+  type LectureFileFormat,
+} from "@/lib/lectures/validation";
+import {
+  buildLectureSourcePptxKey,
   buildSlideImageKey,
   getBufferFromR2,
+  headR2Object,
   uploadBufferToR2,
 } from "@/lib/storage/r2";
 
@@ -91,14 +103,23 @@ function applyOcrOutputToRecord(
   };
 }
 
+export type InitialLectureSource =
+  | Buffer
+  | {
+      buffer: Buffer;
+      format: LectureFileFormat;
+    };
+
 /**
  * Two-stage lecture slide extraction & selective Vision OCR pipeline.
+ * Supports both `.pdf` and `.pptx` sources (converting `.pptx` -> `.pdf` via
+ * Gotenberg before running the standard PDF extraction & rendering flow).
  * Designed to run safely in the background (via Next.js `after()`) or directly
  * in integration tests, with progressive DB updates and fault isolation.
  */
 export async function processLecturePipeline(
   lectureId: string,
-  initialPdfBuffer?: Buffer
+  initialSource?: InitialLectureSource
 ): Promise<void> {
   const lecture = await prisma.lecture.findUnique({
     where: { id: lectureId },
@@ -121,8 +142,44 @@ export async function processLecturePipeline(
       },
     });
 
-    const pdfBuffer =
-      initialPdfBuffer ?? (await getBufferFromR2(lecture.r2PdfKey));
+    const initialBuffer = Buffer.isBuffer(initialSource)
+      ? initialSource
+      : initialSource?.buffer;
+    const detectedFormat: LectureFileFormat = Buffer.isBuffer(initialSource)
+      ? (detectLectureFileFormat(lecture.originalFileName) ?? "pdf")
+      : (initialSource?.format ??
+        detectLectureFileFormat(lecture.originalFileName) ??
+        "pdf");
+
+    let pdfBuffer: Buffer;
+    if (detectedFormat === "pptx") {
+      // On retry, reuse the already-converted source.pdf if it exists in R2
+      const existingPdf = await headR2Object(lecture.r2PdfKey);
+      if (existingPdf.exists && existingPdf.contentLength > 0) {
+        pdfBuffer = await getBufferFromR2(lecture.r2PdfKey);
+      } else {
+        const sourcePptxKey = buildLectureSourcePptxKey(
+          lecture.userId,
+          lecture.id
+        );
+        const pptxBuffer =
+          initialBuffer ?? (await getBufferFromR2(sourcePptxKey));
+        pdfBuffer = await convertPptxToPdf(pptxBuffer);
+
+        // Guard: if the user deleted this lecture while Gotenberg was converting, stop cleanly
+        const stillExistsBeforeUpload = await prisma.lecture.findUnique({
+          where: { id: lectureId },
+          select: { id: true },
+        });
+        if (!stillExistsBeforeUpload) {
+          return;
+        }
+
+        await uploadBufferToR2(lecture.r2PdfKey, pdfBuffer, PDF_MIME_TYPE);
+      }
+    } else {
+      pdfBuffer = initialBuffer ?? (await getBufferFromR2(lecture.r2PdfKey));
+    }
 
     const extracted = await extractPdfPagesLocally(pdfBuffer);
 
@@ -352,7 +409,9 @@ export async function processLecturePipeline(
     });
   } catch (error) {
     const safeMessage =
-      error instanceof PdfExtractionError
+      error instanceof PdfExtractionError ||
+      error instanceof PptxConversionError ||
+      error instanceof ValidationError
         ? error.message
         : "Slide extraction failed. Click Retry to process this lecture again.";
 

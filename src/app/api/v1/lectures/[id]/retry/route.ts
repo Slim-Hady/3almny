@@ -35,7 +35,7 @@ export const POST = withErrorHandler<Request, RetryRouteContext>(
 
     if (lecture.uploadStatus !== "uploaded") {
       throw new BadRequestError(
-        "The original PDF did not finish uploading. Please delete this entry and upload the PDF again.",
+        "The original lecture file did not finish uploading. Please delete this entry and upload it again.",
         "UPLOAD_NOT_COMPLETE"
       );
     }
