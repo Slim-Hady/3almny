@@ -20,14 +20,19 @@ WORKDIR /app
 
 # Native runtime tools used by 3almny:
 # - poppler-utils (pdftoppm) for slide PNG rendering
+# - libreoffice-impress-nogui + metric-compatible fonts for zero-sidecar PPTX -> PDF conversion (Railway / single-container)
 # - chromium + fonts for Playwright PDF export (Summary & Cheat Sheet)
 # - curl for container healthcheck
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     chromium \
     curl \
+    fonts-crosextra-caladea \
+    fonts-crosextra-carlito \
+    fonts-dejavu-core \
     fonts-liberation \
     fonts-noto-core \
+    libreoffice-impress-nogui \
     poppler-utils \
   && rm -rf /var/lib/apt/lists/*
 

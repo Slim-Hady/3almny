@@ -13,9 +13,12 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-const DEFAULT_GOTENBERG_URL = "http://127.0.0.1:3001";
-const CONVERSION_TIMEOUT_MS = 60_000;
-const MAX_CONCURRENT_CONVERSIONS = 2;
+const GOTENBERG_TIMEOUT_MS = 60_000;
+const LOCAL_SOFFICE_TIMEOUT_MS = 90_000;
+const MAX_CONCURRENT_GOTENBERG = 2;
+// Keep local headless LibreOffice strictly serialized (1 at a time) so free-tier
+// containers (e.g. Railway 512MB-1GB RAM) never OOM on simultaneous PPTX uploads.
+const MAX_CONCURRENT_LOCAL_SOFFICE = 1;
 
 export type PptxConversionErrorCode =
   | "CONVERTER_UNAVAILABLE"
@@ -33,36 +36,39 @@ export class PptxConversionError extends Error {
   }
 }
 
-/**
- * Bounded in-process concurrency gate so simultaneous PPTX uploads queue
- * cleanly instead of spiking Gotenberg / LibreOffice RAM.
- */
-let activeConversions = 0;
-const conversionWaitQueue: Array<() => void> = [];
+function createConcurrencyGate(maxConcurrent: number) {
+  let active = 0;
+  const queue: Array<() => void> = [];
 
-async function withConversionSlot<T>(task: () => Promise<T>): Promise<T> {
-  if (activeConversions >= MAX_CONCURRENT_CONVERSIONS) {
-    await new Promise<void>((resolve) => {
-      conversionWaitQueue.push(resolve);
-    });
-  }
-
-  activeConversions++;
-  try {
-    return await task();
-  } finally {
-    activeConversions--;
-    const next = conversionWaitQueue.shift();
-    if (next) {
-      next();
+  return async function withSlot<T>(task: () => Promise<T>): Promise<T> {
+    if (active >= maxConcurrent) {
+      await new Promise<void>((resolve) => queue.push(resolve));
     }
-  }
+
+    active++;
+    try {
+      return await task();
+    } finally {
+      active--;
+      const next = queue.shift();
+      if (next) next();
+    }
+  };
 }
 
-export function resolveGotenbergUrl(): string {
+const withGotenbergSlot = createConcurrencyGate(MAX_CONCURRENT_GOTENBERG);
+const withLocalSofficeSlot = createConcurrencyGate(MAX_CONCURRENT_LOCAL_SOFFICE);
+
+/**
+ * Returns the configured Gotenberg base URL if explicitly set in `GOTENBERG_URL`,
+ * or `null` on single-container hosts (like Railway) where built-in `soffice` is used.
+ */
+export function resolveGotenbergUrl(): string | null {
   const configured = (process.env.GOTENBERG_URL ?? "").trim();
-  const base = configured || DEFAULT_GOTENBERG_URL;
-  return base.replace(/\/+$/, "");
+  if (!configured) {
+    return null;
+  }
+  return configured.replace(/\/+$/, "");
 }
 
 function isConnectionError(error: unknown): boolean {
@@ -168,74 +174,113 @@ async function convertViaGotenberg(
 }
 
 /**
- * Local development fallback ONLY (never used in NODE_ENV=production):
- * if Gotenberg isn't running locally yet, fall back to a host `soffice` binary
- * with an isolated UserInstallation profile directory so concurrent runs never lock.
+ * Converts a `.pptx` buffer to `.pdf` using the container's built-in headless
+ * LibreOffice (`soffice --headless`, installed via `libreoffice-impress-nogui`).
+ * Uses an isolated per-job temp `HOME` + `UserInstallation` profile and runs
+ * strictly serialized (`1` job at a time) so Railway / low-RAM containers stay stable
+ * with zero idle memory overhead between uploads.
  */
-async function convertViaLocalLibreOfficeDevFallback(
+async function convertViaLocalLibreOffice(
   pptxBuffer: Buffer,
   timeoutMs: number
 ): Promise<Buffer> {
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "3almny-pptx-"));
-  const profileDir = path.join(tempDir, `lo-profile-${crypto.randomUUID()}`);
-  const inputPath = path.join(tempDir, "lecture.pptx");
-  const outputPath = path.join(tempDir, "lecture.pdf");
+  return withLocalSofficeSlot(async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "3almny-pptx-"));
+    const profileDir = path.join(tempDir, `lo-profile-${crypto.randomUUID()}`);
+    const inputPath = path.join(tempDir, "lecture.pptx");
+    const outputPath = path.join(tempDir, "lecture.pdf");
 
-  try {
-    await fs.mkdir(profileDir, { recursive: true });
-    await fs.writeFile(inputPath, pptxBuffer);
+    try {
+      await fs.mkdir(profileDir, { recursive: true });
+      await fs.writeFile(inputPath, pptxBuffer);
 
-    await execFileAsync(
-      "soffice",
-      [
-        "--headless",
-        "--nologo",
-        "--nodefault",
-        "--nofirststartwizard",
-        "--norestore",
-        `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
-        "--convert-to",
-        "pdf",
-        "--outdir",
-        tempDir,
-        inputPath,
-      ],
-      { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }
-    );
+      await execFileAsync(
+        "soffice",
+        [
+          "--headless",
+          "--nologo",
+          "--nodefault",
+          "--nofirststartwizard",
+          "--norestore",
+          `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
+          "--convert-to",
+          "pdf:impress_pdf_Export",
+          "--outdir",
+          tempDir,
+          inputPath,
+        ],
+        {
+          timeout: timeoutMs,
+          maxBuffer: 4 * 1024 * 1024,
+          env: {
+            ...process.env,
+            HOME: tempDir,
+            XDG_CONFIG_HOME: tempDir,
+            XDG_CACHE_HOME: tempDir,
+            SAL_USE_VCLPLUGIN: "svp",
+          },
+        }
+      );
 
-    const pdfBuffer = await fs.readFile(outputPath);
-    if (!hasPdfMagicBytes(pdfBuffer)) {
+      const pdfBuffer = await fs.readFile(outputPath);
+      if (!hasPdfMagicBytes(pdfBuffer)) {
+        throw new PptxConversionError(
+          "CONVERSION_FAILED",
+          "PowerPoint conversion did not produce a valid PDF. Try re-saving it or exporting as PDF."
+        );
+      }
+
+      return pdfBuffer;
+    } catch (error) {
+      if (error instanceof PptxConversionError) {
+        throw error;
+      }
+
+      const execErr = error as NodeJS.ErrnoException & {
+        killed?: boolean;
+        signal?: string;
+        stderr?: string;
+      };
+
+      if (execErr?.code === "ENOENT") {
+        throw new PptxConversionError(
+          "CONVERTER_UNAVAILABLE",
+          "PowerPoint converter is not installed in this environment. Please upload a PDF or configure GOTENBERG_URL."
+        );
+      }
+
+      if (execErr?.killed || execErr?.signal === "SIGTERM") {
+        throw new PptxConversionError(
+          "CONVERSION_TIMEOUT",
+          "Converting this PowerPoint took too long. Try a smaller .pptx or export it as a PDF."
+        );
+      }
+
+      const stderrSnippet =
+        typeof execErr?.stderr === "string"
+          ? execErr.stderr.trim().slice(0, 300)
+          : "";
+      console.error(
+        `[pptx-converter] soffice conversion failed:`,
+        stderrSnippet || (error instanceof Error ? error.message : error)
+      );
+
       throw new PptxConversionError(
         "CONVERSION_FAILED",
-        "Local PowerPoint conversion did not produce a valid PDF."
+        "Could not convert this PowerPoint (.pptx) file to PDF. Try re-saving it or exporting as PDF."
       );
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
     }
-    return pdfBuffer;
-  } catch (error) {
-    if (error instanceof PptxConversionError) {
-      throw error;
-    }
-
-    const errCode = (error as NodeJS.ErrnoException)?.code;
-    if (errCode === "ENOENT") {
-      throw new PptxConversionError(
-        "CONVERTER_UNAVAILABLE",
-        "PowerPoint converter (Gotenberg) is not running. Start Docker Compose (`docker compose up -d gotenberg`) and click Retry."
-      );
-    }
-
-    throw new PptxConversionError(
-      "CONVERSION_FAILED",
-      "Could not convert this PowerPoint (.pptx) file to PDF. Try re-saving it or exporting as PDF."
-    );
-  } finally {
-    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
-  }
+  });
 }
 
 /**
- * Converts a validated `.pptx` buffer into a canonical `.pdf` buffer via the
- * Gotenberg sidecar (`POST /forms/libreoffice/convert`).
+ * Converts a validated `.pptx` buffer into a canonical `.pdf` buffer.
+ * - If `GOTENBERG_URL` is configured (Docker Compose / VPS), uses the Gotenberg sidecar
+ *   and gracefully falls back to local `soffice` if Gotenberg is unreachable.
+ * - If `GOTENBERG_URL` is unset (Railway / single-container deploy), converts directly
+ *   with the container's built-in `libreoffice-impress-nogui` (`soffice --headless`).
  */
 export async function convertPptxToPdf(
   pptxBuffer: Buffer,
@@ -244,33 +289,43 @@ export async function convertPptxToPdf(
     timeoutMs?: number;
   }
 ): Promise<Buffer> {
-  // Re-verify ZIP/OOXML structure and ZIP-bomb guards before forwarding bytes
+  // Re-verify ZIP/OOXML structure and ZIP-bomb guards before conversion
   validatePptxZipBuffer(pptxBuffer);
 
-  const gotenbergUrl = (options?.gotenbergUrl ?? resolveGotenbergUrl()).replace(
-    /\/+$/,
-    ""
-  );
-  const timeoutMs = options?.timeoutMs ?? CONVERSION_TIMEOUT_MS;
+  const explicitUrl = options?.gotenbergUrl?.trim().replace(/\/+$/, "") || null;
+  const configuredUrl = explicitUrl ?? resolveGotenbergUrl();
 
-  return withConversionSlot(async () => {
+  if (configuredUrl) {
     try {
-      return await convertViaGotenberg(pptxBuffer, gotenbergUrl, timeoutMs);
+      return await withGotenbergSlot(() =>
+        convertViaGotenberg(
+          pptxBuffer,
+          configuredUrl,
+          options?.timeoutMs ?? GOTENBERG_TIMEOUT_MS
+        )
+      );
     } catch (error) {
-      const canUseLocalDevFallback =
-        process.env.NODE_ENV !== "production" &&
-        !options?.gotenbergUrl &&
+      const canFallbackToLocal =
+        !explicitUrl &&
         error instanceof PptxConversionError &&
         error.code === "CONVERTER_UNAVAILABLE";
 
-      if (canUseLocalDevFallback) {
+      if (canFallbackToLocal) {
         console.warn(
-          `[pptx-converter] Gotenberg unreachable at ${gotenbergUrl} in dev; falling back to local soffice. Run "docker compose up -d gotenberg" to use Gotenberg.`
+          `[pptx-converter] Gotenberg unreachable at ${configuredUrl}; falling back to built-in soffice.`
         );
-        return convertViaLocalLibreOfficeDevFallback(pptxBuffer, timeoutMs);
+        return convertViaLocalLibreOffice(
+          pptxBuffer,
+          options?.timeoutMs ?? LOCAL_SOFFICE_TIMEOUT_MS
+        );
       }
 
       throw error;
     }
-  });
+  }
+
+  return convertViaLocalLibreOffice(
+    pptxBuffer,
+    options?.timeoutMs ?? LOCAL_SOFFICE_TIMEOUT_MS
+  );
 }
