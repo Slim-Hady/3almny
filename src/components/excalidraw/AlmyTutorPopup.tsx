@@ -82,6 +82,7 @@ export interface AlmyTutorPopupProps {
   onOpenOverview?: () => void;
   onStayOnMarginNote?: () => void;
   onOpenAskFromPopCheck: () => void;
+  onStartBoardSketchCheck?: () => void;
   onSubmitQuestion: (question: string) => void;
   onSubmitWrittenCheck: (answer: string, question: string) => void;
   onResumeLesson: () => void;
@@ -201,6 +202,7 @@ export function AlmyTutorPopup({
   onOpenOverview,
   onStayOnMarginNote,
   onOpenAskFromPopCheck,
+  onStartBoardSketchCheck,
   onSubmitQuestion,
   onSubmitWrittenCheck,
   onResumeLesson,
@@ -404,7 +406,7 @@ export function AlmyTutorPopup({
                   }`}
                 >
                   <PenLine className="h-3 w-3" />
-                  <span>{popup.mcq ? "2. Written Question" : "Written Question"}</span>
+                  <span>{popup.mcq ? "2. Sketch / Explain" : "Sketch / Explain"}</span>
                   {popup.writtenGrade ? (
                     <span className="rounded bg-[#18181B] px-1 text-[9px] text-[#FAF6EE]">
                       {popup.writtenGrade.score}
@@ -610,34 +612,47 @@ export function AlmyTutorPopup({
                       ) : null}
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        {sttAvailable ? (
-                          <button
-                            type="button"
-                            data-testid="guided-written-mic"
-                            onClick={() => startMicForField("written")}
-                            className={`btn-tactile rounded-md px-3 py-1.5 font-mono text-[11px] font-bold ${
-                              listening
-                                ? "bg-[#22C55E] text-[#FFFDF8]"
-                                : "bg-[#FAF6EE] text-[#18181B]"
-                            }`}
-                          >
-                            {listening ? (
-                              <>
-                                <MicOff className="h-3.5 w-3.5" />
-                                <span>Mic Live — Tap to Stop</span>
-                              </>
-                            ) : (
-                              <>
-                                <Mic className="h-3.5 w-3.5" />
-                                <span>Speak Answer</span>
-                              </>
-                            )}
-                          </button>
-                        ) : (
-                          <span className="font-mono text-[10px] text-[#57534E]">
-                            Type your answer above
-                          </span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {sttAvailable ? (
+                            <button
+                              type="button"
+                              data-testid="guided-written-mic"
+                              onClick={() => startMicForField("written")}
+                              className={`btn-tactile rounded-md px-3 py-1.5 font-mono text-[11px] font-bold ${
+                                listening
+                                  ? "bg-[#22C55E] text-[#FFFDF8]"
+                                  : "bg-[#FAF6EE] text-[#18181B]"
+                              }`}
+                            >
+                              {listening ? (
+                                <>
+                                  <MicOff className="h-3.5 w-3.5" />
+                                  <span>Mic Live</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Mic className="h-3.5 w-3.5" />
+                                  <span>Speak</span>
+                                </>
+                              )}
+                            </button>
+                          ) : null}
+
+                          {onStartBoardSketchCheck ? (
+                            <button
+                              type="button"
+                              data-testid="guided-sketch-on-board-btn"
+                              onClick={() => {
+                                stopMic();
+                                onStartBoardSketchCheck();
+                              }}
+                              className="btn-tactile rounded-md bg-[#B8E0A8] px-3 py-1.5 font-mono text-[11px] font-bold text-[#18181B]"
+                            >
+                              <PenLine className="h-3.5 w-3.5" />
+                              <span>Sketch on Board</span>
+                            </button>
+                          ) : null}
+                        </div>
 
                         <button
                           type="submit"

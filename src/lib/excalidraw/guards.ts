@@ -535,13 +535,21 @@ export function checkExcalidrawPlanInvariants(
 
     const introducedNodes = new Set<string>();
     let totalNodes = 0;
+    let nodesWithSublabel = 0;
+    let stepsWithWrittenNotes = 0;
 
     for (let sIdx = 0; sIdx < topic.steps.length; sIdx++) {
       const step = topic.steps[sIdx];
+      if ((step.boardNotes?.length ?? 0) > 0) {
+        stepsWithWrittenNotes++;
+      }
       for (const node of step.nodes) {
         if (!introducedNodes.has(node.id)) {
           introducedNodes.add(node.id);
           totalNodes++;
+          if (node.sublabel && node.sublabel.trim().length >= 8) {
+            nodesWithSublabel++;
+          }
         }
       }
 
@@ -552,6 +560,18 @@ export function checkExcalidrawPlanInvariants(
           );
         }
       }
+    }
+
+    if (stepsWithWrittenNotes === 0) {
+      violations.push(
+        `[${base}] None of the steps include boardNotes[]. Add 2–4 clear, complete handwritten boardNotes per step so the Tutor's Notes paper section explains what you say aloud.`
+      );
+    }
+
+    if (totalNodes >= 3 && nodesWithSublabel < Math.ceil(totalNodes * 0.5)) {
+      violations.push(
+        `[${base}] Too many vague boxes without sublabels (${nodesWithSublabel}/${totalNodes}). Give each concept node a clear, concrete sublabel explaining its job or example.`
+      );
     }
 
     if (totalNodes < EXCALIDRAW_LIMITS.MIN_NODES_PER_TOPIC) {
@@ -841,12 +861,39 @@ function sanitizeTopic(
       .filter((n): n is NonNullable<typeof n> => Boolean(n))
       .slice(0, 2);
 
+    const cleanStepTitle = rawStep.title
+      ? truncateText(
+          sanitizeHandwrittenMath(rawStep.title),
+          EXCALIDRAW_LIMITS.MAX_STEP_TITLE_LENGTH
+        )
+      : undefined;
+
+    const seenBoardNoteKeys = new Set<string>();
+    const keptBoardNotes = (rawStep.boardNotes ?? [])
+      .map((bn) => {
+        const cleanText = truncateText(
+          sanitizeHandwrittenMath(bn.text || ""),
+          EXCALIDRAW_LIMITS.MAX_BOARD_NOTE_LENGTH
+        );
+        if (!cleanText || cleanText.length < 4) return null;
+        const key = cleanText.toLowerCase();
+        if (seenBoardNoteKeys.has(key)) return null;
+        seenBoardNoteKeys.add(key);
+        return {
+          text: cleanText,
+          kind: bn.kind,
+        };
+      })
+      .filter((bn): bn is NonNullable<typeof bn> => Boolean(bn))
+      .slice(0, EXCALIDRAW_LIMITS.MAX_BOARD_NOTES_PER_STEP);
+
     // Drop completely empty intermediate steps if we already have steps
     if (
       keptNodes.length === 0 &&
       keptEdges.length === 0 &&
       keptPencilMarks.length === 0 &&
       keptHandwrittenNotes.length === 0 &&
+      keptBoardNotes.length === 0 &&
       sanitizedSteps.length >= EXCALIDRAW_LIMITS.MIN_STEPS_PER_TOPIC
     ) {
       continue;
@@ -854,7 +901,9 @@ function sanitizeTopic(
 
     sanitizedSteps.push({
       stepId,
+      ...(cleanStepTitle ? { title: cleanStepTitle } : {}),
       spokenLine,
+      ...(keptBoardNotes.length > 0 ? { boardNotes: keptBoardNotes } : {}),
       almyMood: rawStep.almyMood,
       nodes: keptNodes,
       edges: keptEdges,

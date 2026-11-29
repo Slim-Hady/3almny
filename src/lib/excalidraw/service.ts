@@ -45,6 +45,7 @@ import {
 } from "@/lib/excalidraw/schema";
 import {
   createEmptyExcalidrawSession,
+  EXCALIDRAW_LAYOUT_VERSION,
   EXCALIDRAW_LIMITS,
   EXCALIDRAW_MODES,
   EXCALIDRAW_SCHEMA_VERSION,
@@ -107,7 +108,9 @@ function extractPlanAndCompiled(
       compiled?: CompiledExcalidrawBundle;
     };
     const compiled =
-      wrapped.compiled && Array.isArray(wrapped.compiled.elements)
+      wrapped.compiled &&
+      Array.isArray(wrapped.compiled.elements) &&
+      wrapped.compiled.layoutVersion === EXCALIDRAW_LAYOUT_VERSION
         ? wrapped.compiled
         : compileExcalidrawPlan(wrapped.plan);
     return { plan: wrapped.plan, compiled };

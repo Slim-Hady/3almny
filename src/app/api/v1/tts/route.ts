@@ -14,7 +14,7 @@ const ALLOWED_VOICES: Record<string, string> = {
 };
 
 const TtsRequestSchema = z.object({
-  text: z.string().trim().min(1).max(1400),
+  text: z.string().trim().min(1).max(4500),
   voice: z.enum(["andrew", "emma", "brian", "ava"]).optional().default("andrew"),
 });
 
@@ -52,8 +52,8 @@ function setCachedAudio(key: string, buf: Buffer): void {
 }
 
 /**
- * Turns whiteboard notation & brand spelling into smooth natural spoken English
- * so neural voices read formulas and "3almny" effortlessly.
+ * Turns whiteboard/chat notation & brand spelling into smooth, SSML-safe spoken English
+ * so Edge Neural voices NEVER choke on raw XML characters (<, >, &) or emojis.
  */
 function prepareSpokenNarration(raw: string): string {
   return (
@@ -70,9 +70,17 @@ function prepareSpokenNarration(raw: string): string {
       .replace(/Gₜ/g, "G of t")
       .replace(/θₜ₊₁/g, "theta at t plus 1")
       .replace(/θₜ/g, "theta at t")
-      // C/C++ pointer expressions
-      .replace(/&([A-Za-z_][A-Za-z0-9_]*)/g, "address of $1")
-      .replace(/\*([A-Za-z_][A-Za-z0-9_]*)/g, "dereference $1")
+      // C/C++ pointer expressions (before stripping `&`)
+      .replace(/(?:^|[\s(])&([A-Za-z_][A-Za-z0-9_]*)/g, " address of $1")
+      .replace(/(?:^|[\s(])\*([A-Za-z_][A-Za-z0-9_]*)/g, " dereference $1")
+      // Multi-char ASCII operators (before single <, >, &)
+      .replace(/->|=>/g, " leads to ")
+      .replace(/<=/g, " less than or equal to ")
+      .replace(/>=/g, " greater than or equal to ")
+      .replace(/!=/g, " not equal to ")
+      .replace(/==/g, " equals ")
+      .replace(/&&/g, " and ")
+      .replace(/\|\|/g, " or ")
       // Greek & math Unicode symbols
       .replace(/∇L/g, "the gradient of L")
       .replace(/∇/g, "gradient ")
@@ -93,19 +101,67 @@ function prepareSpokenNarration(raw: string): string {
       .replace(/≠/g, " not equal to ")
       .replace(/≈/g, " approximately ")
       .replace(/×/g, " times ")
+      // XML / SSML safety: never leave raw <, >, &, or control chars
+      .replace(/</g, " less than ")
+      .replace(/>/g, " greater than ")
+      .replace(/&/g, " and ")
+      .replace(/[\u0000-\u001F\u007F]/g, " ")
+      // Strip decorative pictographs/emojis that can destabilize SSML synthesis
+      .replace(/\p{Extended_Pictographic}/gu, " ")
       .replace(/\s+/g, " ")
       .trim()
   );
 }
 
-async function synthesizeEdgeNeuralMp3(
+function splitSpokenChunks(text: string, maxChars = 850): string[] {
+  if (text.length <= maxChars) return [text];
+  const sentences = text.split(/(?<=[.!?])\s+/).filter(Boolean);
+  const chunks: string[] = [];
+  let current = "";
+
+  for (const sentence of sentences) {
+    if (sentence.length > maxChars) {
+      if (current) {
+        chunks.push(current);
+        current = "";
+      }
+      const words = sentence.split(/\s+/);
+      let piece = "";
+      for (const word of words) {
+        if (!piece) {
+          piece = word;
+        } else if (piece.length + 1 + word.length <= maxChars) {
+          piece = `${piece} ${word}`;
+        } else {
+          chunks.push(piece);
+          piece = word;
+        }
+      }
+      if (piece) chunks.push(piece);
+      continue;
+    }
+
+    if (!current) {
+      current = sentence;
+    } else if (current.length + 1 + sentence.length <= maxChars) {
+      current = `${current} ${sentence}`;
+    } else {
+      chunks.push(current);
+      current = sentence;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+async function synthesizeEdgeNeuralChunkOnce(
   spokenText: string,
   voiceName: string
 ): Promise<Buffer> {
   const tts = new MsEdgeTTS({
     agent: ipv4Agent,
-    connectionTimeoutMs: 8000,
-    synthesisTimeoutMs: 20000,
+    connectionTimeoutMs: 9000,
+    synthesisTimeoutMs: 22000,
   });
 
   try {
@@ -130,6 +186,36 @@ async function synthesizeEdgeNeuralMp3(
       // Ignore close race
     }
   }
+}
+
+async function synthesizeEdgeNeuralMp3(
+  spokenText: string,
+  voiceName: string
+): Promise<Buffer> {
+  const textChunks = splitSpokenChunks(spokenText, 850);
+  const audioBuffers: Buffer[] = [];
+
+  for (const chunkText of textChunks) {
+    let lastErr: unknown = null;
+    let synthesized: Buffer | null = null;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        synthesized = await synthesizeEdgeNeuralChunkOnce(chunkText, voiceName);
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      }
+    }
+    if (!synthesized) {
+      throw lastErr ?? new Error("Edge Neural TTS synthesis failed.");
+    }
+    audioBuffers.push(synthesized);
+  }
+
+  return Buffer.concat(audioBuffers);
 }
 
 export async function POST(request: Request) {

@@ -3,6 +3,7 @@ import type { ExcalidrawQaMiniNode } from "@/lib/excalidraw/schema";
 import {
   BOARD_GRID,
   EXCALIDRAW_FONT_FAMILY,
+  EXCALIDRAW_LAYOUT_VERSION,
   EXCALIDRAW_PALETTE,
   mapPlanStepMoodToStageMood,
   type BoardBounds,
@@ -10,16 +11,20 @@ import {
   type CompiledExcalidrawElement,
   type CompiledStepSlice,
   type CompiledTopicLayout,
+  type ExcalidrawBoardNoteKind,
+  type ExcalidrawBoardNoteSpec,
   type ExcalidrawBoundElementRef,
   type ExcalidrawCustomData,
   type ExcalidrawDoodleKind,
   type ExcalidrawEdgeSpec,
+  type ExcalidrawGradeResult,
   type ExcalidrawHandwrittenNoteSpec,
   type ExcalidrawNodeColor,
   type ExcalidrawNodeKind,
   type ExcalidrawNodeSpec,
   type ExcalidrawPencilMarkColor,
   type ExcalidrawPencilMarkSpec,
+  type ExcalidrawStepSpec,
   type ExcalidrawTeachingPlan,
   type ExcalidrawTopicSpec,
 } from "@/lib/excalidraw/types";
@@ -93,16 +98,375 @@ function measureTextBlock(
 ): { width: number; height: number; lineCount: number } {
   const lines = text.split("\n");
   const maxChars = lines.reduce((acc, line) => Math.max(acc, line.length), 1);
+  // Conservative width factors matching Excalidraw's Virgil/Excalifont/Nunito/Cascadia canvas metrics
   const charWidthFactor =
     fontFamily === EXCALIDRAW_FONT_FAMILY.CASCADIA
-      ? 0.65
+      ? 0.68
       : fontFamily === EXCALIDRAW_FONT_FAMILY.NUNITO
-        ? 0.58
-        : 0.6;
+        ? 0.63
+        : 0.67;
 
-  const width = Math.ceil(maxChars * fontSize * charWidthFactor) + 8;
-  const height = Math.ceil(lines.length * fontSize * lineHeight) + 4;
+  const width = Math.ceil(maxChars * fontSize * charWidthFactor) + 14;
+  const height = Math.ceil(lines.length * fontSize * lineHeight) + 8;
   return { width, height, lineCount: lines.length };
+}
+
+// ---------------------------------------------------------------------------
+// Exact Collision & Geometry Helpers (Zero-Overlap Guarantee)
+// ---------------------------------------------------------------------------
+
+interface ArrowPolyline {
+  edgeId: string;
+  points: Array<[number, number]>;
+}
+
+function rectsOverlap(a: BoardBounds, b: BoardBounds, pad = 0): boolean {
+  return !(
+    a.x + a.width + pad <= b.x ||
+    a.x >= b.x + b.width + pad ||
+    a.y + a.height + pad <= b.y ||
+    a.y >= b.y + b.height + pad
+  );
+}
+
+function segmentIntersectsRect(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  rect: BoardBounds,
+  pad = 0
+): boolean {
+  const minX = rect.x - pad;
+  const maxX = rect.x + rect.width + pad;
+  const minY = rect.y - pad;
+  const maxY = rect.y + rect.height + pad;
+
+  // Quick AABB reject
+  if (Math.max(x1, x2) < minX || Math.min(x1, x2) > maxX) return false;
+  if (Math.max(y1, y2) < minY || Math.min(y1, y2) > maxY) return false;
+
+  // Liang-Barsky exact segment-box intersection
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  let t0 = 0;
+  let t1 = 1;
+  const checks: Array<[number, number]> = [
+    [-dx, x1 - minX],
+    [dx, maxX - x1],
+    [-dy, y1 - minY],
+    [dy, maxY - y1],
+  ];
+
+  for (const [p, q] of checks) {
+    if (Math.abs(p) < 1e-8) {
+      if (q < 0) return false;
+    } else {
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) return false;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return false;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return t0 <= t1;
+}
+
+function sampleArrowPolyline(
+  originX: number,
+  originY: number,
+  relPoints: Array<[number, number]>
+): Array<[number, number]> {
+  if (relPoints.length === 3) {
+    // Excalidraw curves 3-point arrows smoothly through p1 (quadratic-like spline)
+    const [p0, p1, p2] = relPoints;
+    const sampled: Array<[number, number]> = [];
+    const steps = 10;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const mt = 1 - t;
+      // Approximate Catmull/quadratic curve passing near p1
+      const qx = mt * mt * p0[0] + 2 * mt * t * p1[0] + t * t * p2[0];
+      const qy = mt * mt * p0[1] + 2 * mt * t * p1[1] + t * t * p2[1];
+      sampled.push([originX + qx, originY + qy]);
+    }
+    return sampled;
+  }
+  return relPoints.map(([px, py]) => [originX + px, originY + py]);
+}
+
+function polylineIntersectsRect(
+  pts: Array<[number, number]>,
+  rect: BoardBounds,
+  pad = 0
+): boolean {
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[i + 1];
+    if (segmentIntersectsRect(x1, y1, x2, y2, rect, pad)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function samplePointOnPolyline(
+  pts: Array<[number, number]>,
+  tFrac: number
+): { x: number; y: number; tx: number; ty: number } {
+  if (pts.length < 2) {
+    return { x: pts[0]?.[0] ?? 0, y: pts[0]?.[1] ?? 0, tx: 1, ty: 0 };
+  }
+  const segLens: number[] = [];
+  let total = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const len = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+    segLens.push(len);
+    total += len;
+  }
+  const target = Math.max(0, Math.min(1, tFrac)) * Math.max(1, total);
+  let acc = 0;
+  for (let i = 0; i < segLens.length; i++) {
+    const len = segLens[i];
+    if (acc + len >= target || i === segLens.length - 1) {
+      const localT = len > 0.001 ? (target - acc) / len : 0;
+      const dx = pts[i + 1][0] - pts[i][0];
+      const dy = pts[i + 1][1] - pts[i][1];
+      const norm = Math.max(1, len);
+      return {
+        x: pts[i][0] + dx * localT,
+        y: pts[i][1] + dy * localT,
+        tx: dx / norm,
+        ty: dy / norm,
+      };
+    }
+    acc += len;
+  }
+  const last = pts[pts.length - 1];
+  return { x: last[0], y: last[1], tx: 1, ty: 0 };
+}
+
+/**
+ * Places a detached warm-paper pill label beside an arrow with strict collision avoidance
+ * against ALL nodes, doodles, other arrow labels, and crossing arrow shafts.
+ */
+function placeEdgeLabelPill(params: {
+  edgeId: string;
+  labelText: string;
+  polyline: Array<[number, number]>;
+  allPolylines: ArrowPolyline[];
+  occupiedBoxes: BoardBounds[];
+  minX: number;
+  maxX: number;
+  minY: number;
+}): {
+  bounds: BoardBounds;
+  wrappedText: string;
+  textWidth: number;
+  textHeight: number;
+} {
+  const {
+    edgeId,
+    labelText,
+    polyline,
+    allPolylines,
+    occupiedBoxes,
+    minX,
+    maxX,
+    minY,
+  } = params;
+
+  const wrappedText = wrapText(sanitizeHandwrittenMath(labelText), 14);
+  const measured = measureTextBlock(
+    wrappedText,
+    12,
+    EXCALIDRAW_FONT_FAMILY.VIRGIL,
+    1.16
+  );
+  const pillW = Math.max(48, measured.width + 10);
+  const pillH = Math.max(24, measured.height + 6);
+
+  const otherPolylines = allPolylines.filter((p) => p.edgeId !== edgeId);
+
+  const isHardClear = (rect: BoardBounds, pad = 8): boolean => {
+    if (rect.x < minX || rect.x + rect.width > maxX || rect.y < minY) {
+      return false;
+    }
+    return !occupiedBoxes.some((box) => rectsOverlap(rect, box, pad));
+  };
+
+  const evaluateCandidate = (rect: BoardBounds, distPenalty: number): number => {
+    let score = distPenalty;
+    if (rect.x < minX || rect.x + rect.width > maxX || rect.y < minY) {
+      score += 50000;
+    }
+    for (const box of occupiedBoxes) {
+      if (rectsOverlap(rect, box, 8)) {
+        score += 20000;
+      }
+    }
+    for (const other of otherPolylines) {
+      if (polylineIntersectsRect(other.points, rect, 6)) {
+        score += 800;
+      }
+    }
+    if (polylineIntersectsRect(polyline, rect, 3)) {
+      score += 180;
+    }
+    return score;
+  };
+
+  const tSteps = [0.5, 0.36, 0.64, 0.24, 0.76];
+  const perpSteps = [-26, 26, -42, 42, -58, 58, -76, 76, -96, 96, 0];
+
+  let bestBounds: BoardBounds | null = null;
+  let bestScore = Infinity;
+
+  for (const t of tSteps) {
+    const pt = samplePointOnPolyline(polyline, t);
+    const nx = -pt.ty;
+    const ny = pt.tx;
+    for (const perp of perpSteps) {
+      const cx = pt.x + nx * perp;
+      const cy = pt.y + ny * perp;
+      const rect: BoardBounds = {
+        x: Math.round(cx - pillW / 2),
+        y: Math.round(cy - pillH / 2),
+        width: Math.round(pillW),
+        height: Math.round(pillH),
+      };
+      const score = evaluateCandidate(
+        rect,
+        Math.abs(perp) * 0.55 + Math.abs(t - 0.5) * 65
+      );
+      if (score < bestScore) {
+        bestScore = score;
+        bestBounds = rect;
+      }
+    }
+  }
+
+  // Stage 2: Guaranteed zero-collision radial spiral search around arrow midpoint
+  // if all close perpendicular slots touched a node or sibling arrow label!
+  if (!bestBounds || bestScore >= 20000) {
+    const mid = samplePointOnPolyline(polyline, 0.5);
+    for (let radius = 32; radius <= 280; radius += 18) {
+      for (let a = 0; a < 16; a++) {
+        const angle = (a * Math.PI * 2) / 16;
+        const rect: BoardBounds = {
+          x: Math.round(mid.x + Math.cos(angle) * radius - pillW / 2),
+          y: Math.round(mid.y + Math.sin(angle) * radius - pillH / 2),
+          width: Math.round(pillW),
+          height: Math.round(pillH),
+        };
+        if (!isHardClear(rect, 6)) continue;
+        const score = evaluateCandidate(rect, radius * 0.7);
+        if (score < bestScore) {
+          bestScore = score;
+          bestBounds = rect;
+        }
+      }
+      if (bestBounds && bestScore < 20000) break;
+    }
+  }
+
+  const finalBounds = bestBounds ?? {
+    x: Math.round(samplePointOnPolyline(polyline, 0.5).x - pillW / 2),
+    y: Math.round(samplePointOnPolyline(polyline, 0.5).y - pillH / 2),
+    width: Math.round(pillW),
+    height: Math.round(pillH),
+  };
+
+  return {
+    bounds: finalBounds,
+    wrappedText,
+    textWidth: measured.width,
+    textHeight: measured.height,
+  };
+}
+
+/**
+ * Derives clear, study-ready handwritten Tutor's Notes lines when a step
+ * (e.g., from a legacy cached plan or demo plan) does not explicitly carry `boardNotes`.
+ */
+function resolveStepBoardNotes(
+  step: ExcalidrawStepSpec,
+  promotedHandwritten: ExcalidrawHandwrittenNoteSpec[]
+): { heading: string; notes: ExcalidrawBoardNoteSpec[] } {
+  const mapHandwrittenKind = (
+    k: ExcalidrawHandwrittenNoteSpec["kind"]
+  ): ExcalidrawBoardNoteKind => {
+    if (k === "exam_trap") return "warning";
+    if (k === "example") return "example";
+    if (k === "analogy") return "example";
+    return "definition";
+  };
+
+  const primaryNodeLabel = step.nodes[0]?.label
+    ? sanitizeHandwrittenMath(step.nodes[0].label)
+    : "";
+  const heading =
+    (step.title && sanitizeHandwrittenMath(step.title).trim()) ||
+    (primaryNodeLabel ? primaryNodeLabel : "Step Walkthrough");
+
+  const notes: ExcalidrawBoardNoteSpec[] = [];
+  const seen = new Set<string>();
+  const pushNote = (kind: ExcalidrawBoardNoteKind, raw: string) => {
+    const clean = sanitizeHandwrittenMath(raw)
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!clean || clean.length < 8) return;
+    const key = clean.toLowerCase().slice(0, 48);
+    if (seen.has(key)) return;
+    seen.add(key);
+    notes.push({ kind, text: clean.length > 165 ? `${clean.slice(0, 162)}...` : clean });
+  };
+
+  // 1. Authoritative AI boardNotes first
+  for (const bn of step.boardNotes ?? []) {
+    pushNote(bn.kind, bn.text);
+  }
+
+  // 2. Promoted diagram handwrittenNotes that didn't fit cleanly without crossing arrows
+  for (const hn of promotedHandwritten) {
+    pushNote(mapHandwrittenKind(hn.kind), hn.text);
+  }
+
+  // 3. Fallback synthesis from spokenLine + nodes so legacy/demo plans are equally crystal clear
+  if (notes.length === 0) {
+    const rawSentences = sanitizeHandwrittenMath(step.spokenLine)
+      .replace(/\s+/g, " ")
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 16);
+
+    for (const sentence of rawSentences.slice(0, 3)) {
+      const lower = sentence.toLowerCase();
+      let kind: ExcalidrawBoardNoteKind = "point";
+      if (lower.includes("imagine") || lower.includes("for example") || lower.includes("like a ")) {
+        kind = "example";
+      } else if (lower.includes("because") || lower.includes("why ") || lower.includes("so that")) {
+        kind = "why";
+      } else if (lower.includes("watch out") || lower.includes("never ") || lower.includes("trap") || lower.includes("don't confuse")) {
+        kind = "warning";
+      } else if (lower.includes(" = ") || lower.includes("means ") || lower.includes(" is a ") || lower.includes(" is the ")) {
+        kind = "definition";
+      }
+      pushNote(kind, sentence);
+    }
+
+    if (notes.length === 0) {
+      for (const n of step.nodes.slice(0, 2)) {
+        const line = n.sublabel ? `${n.label}: ${n.sublabel}` : n.label;
+        pushNote(n.kind === "formula_dark" ? "formula" : "point", line);
+      }
+    }
+  }
+
+  return { heading, notes: notes.slice(0, 4) };
 }
 
 function formatSlideRangeLabel(slideNumbers: number[]): string {
@@ -740,26 +1104,32 @@ function emitNodeDoodleElements(params: {
 }
 
 /**
- * Generates an unboxed Virgil handwritten TA margin note + hand-drawn curved
- * pointer squiggle placed cleanly in open Col 2 whitespace (never colliding with boxes).
+ * Generates an unboxed Virgil handwritten TA margin callout + short hand-drawn curved
+ * pointer squiggle ONLY when a strictly collision-free adjacent spot exists (clear of
+ * ALL nodes, doodles, arrow labels, and arrow shafts). Otherwise returns `placed: false`
+ * so the note is cleanly promoted into the ruled Tutor's Notes section with zero overlap!
  */
 function emitHandwrittenNoteElements(params: {
   idPrefix: string;
   note: ExcalidrawHandwrittenNoteSpec;
   target: PlacedNode;
   occupiedBoxes: BoardBounds[];
+  arrowPolylines: ArrowPolyline[];
   innerLeft: number;
   innerRight: number;
+  minY: number;
   topicNumber: number;
   stepId: string;
-}): { elements: CompiledExcalidrawElement[]; bounds: BoardBounds } {
+}): { placed: boolean; elements: CompiledExcalidrawElement[]; bounds: BoardBounds | null } {
   const {
     idPrefix,
     note,
     target,
     occupiedBoxes,
+    arrowPolylines,
     innerLeft,
     innerRight,
+    minY,
     topicNumber,
     stepId,
   } = params;
@@ -777,69 +1147,67 @@ function emitHandwrittenNoteElements(params: {
     exam_trap: EXCALIDRAW_PALETTE.coral,
   };
 
-  const rawPrefixed = note.text.toLowerCase().startsWith("e.g.") ||
+  const rawPrefixed =
+    note.text.toLowerCase().startsWith("e.g.") ||
     note.text.toLowerCase().startsWith("think of") ||
     note.text.toLowerCase().startsWith("like ") ||
     note.text.toLowerCase().startsWith("watch out")
-    ? note.text
-    : `${prefixByKind[note.kind]}${note.text}`;
-  const wrapped = wrapText(rawPrefixed, 30);
+      ? note.text
+      : `${prefixByKind[note.kind]}${note.text}`;
+  const wrapped = wrapText(sanitizeHandwrittenMath(rawPrefixed), 28);
   const measured = measureTextBlock(
     wrapped,
     14,
     EXCALIDRAW_FONT_FAMILY.VIRGIL,
     1.28
   );
-  const noteW = Math.min(280, Math.max(168, measured.width + 12));
-  const noteH = Math.max(36, measured.height + 8);
+  const noteW = Math.min(276, Math.max(156, measured.width + 10));
+  const noteH = Math.max(36, measured.height + 6);
 
-  const overlapsAny = (cand: BoardBounds) =>
-    occupiedBoxes.some((b) => {
-      const pad = 14;
-      return !(
-        cand.x + cand.width + pad <= b.x ||
-        cand.x >= b.x + b.width + pad ||
-        cand.y + cand.height + pad <= b.y ||
-        cand.y >= b.y + b.height + pad
-      );
-    });
+  const isClear = (cand: BoardBounds) => {
+    if (cand.x < innerLeft - 10 || cand.x + cand.width > innerRight + 10 || cand.y < minY) {
+      return false;
+    }
+    if (occupiedBoxes.some((b) => rectsOverlap(cand, b, 16))) {
+      return false;
+    }
+    if (arrowPolylines.some((ap) => polylineIntersectsRect(ap.points, cand, 12))) {
+      return false;
+    }
+    return true;
+  };
 
-  // Candidate slots: below-right, right margin, left margin, below-center, then bottom stack
-  const candidates: Array<{ x: number; y: number; side: "below" | "right" | "left" }> = [
+  // Strict adjacent candidate slots (below, right, left, above) — never shoots across distant boxes
+  const candidates: Array<{ x: number; y: number; side: "below" | "right" | "left" | "above" }> = [
     {
-      x: Math.min(innerRight - noteW, Math.max(innerLeft, target.x + 12)),
-      y: target.y + target.height + 24,
+      x: Math.min(innerRight - noteW, Math.max(innerLeft, target.x + 8)),
+      y: target.y + target.height + 28,
       side: "below",
     },
     {
-      x: Math.min(innerRight - noteW, target.x + target.width + 30),
-      y: target.y + 8,
+      x: target.x + target.width + 28,
+      y: target.y + Math.max(0, (target.height - noteH) / 2),
       side: "right",
     },
     {
-      x: Math.max(innerLeft, target.x - noteW - 30),
-      y: target.y + 8,
+      x: target.x - noteW - 28,
+      y: target.y + Math.max(0, (target.height - noteH) / 2),
       side: "left",
+    },
+    {
+      x: Math.min(innerRight - noteW, Math.max(innerLeft, target.x + (target.spec.doodle ? 52 : 8))),
+      y: target.y - noteH - (target.spec.doodle ? 42 : 24),
+      side: "above",
     },
   ];
 
-  let chosen = candidates.find(
-    (c) =>
-      c.x >= innerLeft &&
-      c.x + noteW <= innerRight &&
-      !overlapsAny({ x: c.x, y: c.y, width: noteW, height: noteH })
+  const chosen = candidates.find((c) =>
+    isClear({ x: c.x, y: c.y, width: noteW, height: noteH })
   );
 
   if (!chosen) {
-    const lowestOccupiedY = occupiedBoxes.reduce(
-      (maxY, b) => Math.max(maxY, b.y + b.height),
-      target.y + target.height
-    );
-    chosen = {
-      x: Math.min(innerRight - noteW, Math.max(innerLeft, target.x)),
-      y: lowestOccupiedY + 26,
-      side: "below",
-    };
+    // Gracefully promote to the ruled Tutor's Notes section instead of overlapping!
+    return { placed: false, elements: [], bounds: null };
   }
 
   const bounds: BoardBounds = {
@@ -858,25 +1226,30 @@ function emitHandwrittenNoteElements(params: {
   };
   const strokeColor = colorByKind[note.kind];
 
-  // Hand-drawn tiny curved pencil pointer from note toward target node
   const pointerPts: Array<[number, number]> =
     chosen.side === "right"
       ? [
-          [bounds.x - 4, bounds.y + 16],
+          [bounds.x - 4, bounds.y + Math.min(18, bounds.height / 2)],
           [target.x + target.width + 14, bounds.y + 10],
           [target.x + target.width + 4, target.y + target.height / 2],
         ]
       : chosen.side === "left"
         ? [
-            [bounds.x + bounds.width + 4, bounds.y + 16],
+            [bounds.x + bounds.width + 4, bounds.y + Math.min(18, bounds.height / 2)],
             [target.x - 14, bounds.y + 10],
             [target.x - 4, target.y + target.height / 2],
           ]
-        : [
-            [bounds.x + 22, bounds.y - 3],
-            [bounds.x + 12, target.y + target.height + 12],
-            [target.x + Math.min(target.width / 2, 36), target.y + target.height + 4],
-          ];
+        : chosen.side === "above"
+          ? [
+              [bounds.x + 22, bounds.y + bounds.height + 3],
+              [bounds.x + 14, target.y - 10],
+              [target.x + Math.min(target.width / 2, 48), target.y - 4],
+            ]
+          : [
+              [bounds.x + 22, bounds.y - 3],
+              [bounds.x + 12, target.y + target.height + 12],
+              [target.x + Math.min(target.width / 2, 36), target.y + target.height + 4],
+            ];
 
   const elements: CompiledExcalidrawElement[] = [
     makeFreedrawElement({
@@ -906,7 +1279,7 @@ function emitHandwrittenNoteElements(params: {
     }),
   ];
 
-  return { elements, bounds };
+  return { placed: true, elements, bounds };
 }
 
 function makeTextElement(params: {
@@ -1052,16 +1425,16 @@ function measureNodeSpec(
   const style = resolveNodeStyle(spec.kind, spec.color);
   const labelWrapChars =
     spec.kind === "formula_dark"
-      ? 34
+      ? 36
       : spec.kind === "hero"
-        ? 24
+        ? 26
         : spec.kind === "decision"
-          ? 18
-          : 22;
+          ? 20
+          : 25;
 
-  const wrappedLabel = wrapText(spec.label, labelWrapChars);
+  const wrappedLabel = wrapText(sanitizeHandwrittenMath(spec.label), labelWrapChars);
   const wrappedSub = spec.sublabel
-    ? wrapText(spec.sublabel, labelWrapChars + 4)
+    ? wrapText(sanitizeHandwrittenMath(spec.sublabel), labelWrapChars + 6)
     : "";
   const displayText = wrappedSub
     ? `${wrappedLabel}\n${wrappedSub}`
@@ -1071,13 +1444,13 @@ function measureNodeSpec(
     displayText,
     style.fontSize,
     style.fontFamily,
-    1.25
+    1.28
   );
 
   if (style.shapeType === "none") {
     // Free-floating handwritten annotation: no heavy container
-    const width = Math.min(maxBoxWidth, Math.max(150, measured.width + 16));
-    const height = Math.max(46, measured.height + 12);
+    const width = Math.min(maxBoxWidth, Math.max(160, measured.width + 18));
+    const height = Math.max(48, measured.height + 14);
     return {
       spec,
       stepId,
@@ -1095,9 +1468,9 @@ function measureNodeSpec(
     // Diamonds have narrower inner text area (~55%), so scale up generously
     const width = Math.min(
       maxBoxWidth,
-      Math.max(210, Math.ceil(measured.width * 1.48) + 36)
+      Math.max(228, Math.ceil(measured.width * 1.52) + 42)
     );
-    const height = Math.max(118, Math.ceil(measured.height * 1.55) + 32);
+    const height = Math.max(126, Math.ceil(measured.height * 1.58) + 38);
     return {
       spec,
       stepId,
@@ -1111,20 +1484,20 @@ function measureNodeSpec(
     };
   }
 
-  const padX = spec.kind === "formula_dark" ? 48 : 38;
-  const padY = spec.kind === "hero" ? 34 : 28;
+  const padX = spec.kind === "formula_dark" ? 56 : 46;
+  const padY = spec.kind === "hero" ? 38 : 32;
   const minW =
     spec.kind === "hero"
-      ? 230
+      ? 248
       : spec.kind === "formula_dark"
-        ? 280
-        : 185;
+        ? 300
+        : 210;
   const minH =
     spec.kind === "hero"
-      ? 88
+      ? 96
       : spec.kind === "formula_dark"
-        ? 84
-        : 76;
+        ? 92
+        : 84;
 
   const width = Math.min(maxBoxWidth, Math.max(minW, measured.width + padX));
   const height = Math.max(minH, measured.height + padY);
@@ -1495,9 +1868,10 @@ function placeNodesByPattern(params: {
   });
 
   // Deterministic AABB Repulsion Safety Pass:
-  // Guarantees ZERO overlaps and >= 96px horizontal OR >= 72px vertical clearance
+  // Uses visual outer footprints (including top doodle headroom + bottom underline space)
+  // to guarantee ZERO overlaps and >= gapX horizontal OR >= gapY vertical clearance
   // while keeping every node strictly inside [innerLeft, innerRight].
-  const maxPasses = 48;
+  const maxPasses = 56;
   for (let pass = 0; pass < maxPasses; pass++) {
     let moved = false;
 
@@ -1506,10 +1880,14 @@ function placeNodesByPattern(params: {
         const a = placed[i];
         const b = placed[j];
 
+        const aTop = a.y - (a.spec.doodle ? 38 : 6);
+        const aBot = a.y + a.height + 16;
+        const bTop = b.y - (b.spec.doodle ? 38 : 6);
+        const bBot = b.y + b.height + 16;
+
         const overlapX =
           Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
-        const overlapY =
-          Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+        const overlapY = Math.min(aBot, bBot) - Math.max(aTop, bTop);
 
         // Already clear horizontally (>= gapX) or vertically (>= gapY)?
         if (-overlapX >= gapX || -overlapY >= gapY) {
@@ -1852,7 +2230,7 @@ export function compileExcalidrawPlan(
     }
 
     const diagramTop =
-      currentTopicY + BOARD_GRID.col2.headerHeight + 48;
+      currentTopicY + BOARD_GRID.col2.headerHeight + 64;
 
     // 2. Run pattern placement + zero-overlap repulsion pass
     const { placed, structuralElements } = placeNodesByPattern({
@@ -1871,36 +2249,59 @@ export function compileExcalidrawPlan(
     }
 
     let lowestDiagramY = placed.reduce(
-      (maxY, p) => Math.max(maxY, p.y + p.height),
-      diagramTop + 120
+      (maxY, p) => Math.max(maxY, p.y + p.height + 16),
+      diagramTop + 130
     );
 
-    // 3. Emit Diagram Nodes, Doodles, Arrows, Pencil Marks & Handwritten TA Notes per step
-    // (Run BEFORE sizing the frame & Takeaway strip so handwritten margin notes expand the frame cleanly!)
+    // 3. Emit Diagram Nodes, Doodles, Arrows, Collision-Free Pill Labels, Pencil Marks & Callouts
     const elementById = new Map<string, CompiledExcalidrawElement>();
     const stepElementsMap = new Map<string, CompiledExcalidrawElement[]>();
+    const stepDiagramElementsMap = new Map<string, CompiledExcalidrawElement[]>();
+    const stepNotesElementsMap = new Map<string, CompiledExcalidrawElement[]>();
     for (const step of topic.steps) {
       stepElementsMap.set(step.stepId, []);
+      stepDiagramElementsMap.set(step.stepId, []);
+      stepNotesElementsMap.set(step.stepId, []);
     }
+
+    // Track ALL occupied visual rectangles for collision-free arrow label & handwritten note placement
+    const occupiedBoxes: BoardBounds[] = [];
 
     // Add structural elements (timeline spines/dots, compare dividers) into their owning step
     for (const se of structuralElements) {
       const bucket = stepElementsMap.get(se.stepId);
-      if (bucket) {
-        bucket.push(se.element);
-      }
+      const diagBucket = stepDiagramElementsMap.get(se.stepId);
+      if (bucket) bucket.push(se.element);
+      if (diagBucket) diagBucket.push(se.element);
       elementById.set(se.element.id, se.element);
+      if (se.element.type === "ellipse") {
+        occupiedBoxes.push({
+          x: se.element.x,
+          y: se.element.y,
+          width: se.element.width,
+          height: se.element.height,
+        });
+      }
     }
 
     // Emit nodes (with authentic hand-drawn roughness + optional domain doodle sketches)
     for (const node of placed) {
       const bucket = stepElementsMap.get(node.stepId)!;
+      const diagBucket = stepDiagramElementsMap.get(node.stepId)!;
       const customData: ExcalidrawCustomData = {
         source: "ai_plan",
         topicNumber,
         stepId: node.stepId,
         nodeId: node.spec.id,
       };
+
+      // Reserve node box (plus underline bottom clearance) in collision map
+      occupiedBoxes.push({
+        x: node.x - 4,
+        y: node.y - 4,
+        width: node.width + 8,
+        height: node.height + 18,
+      });
 
       if (!node.isBindableShape) {
         // Free-floating Virgil handwritten annotation (no box!)
@@ -1920,6 +2321,7 @@ export function compileExcalidrawPlan(
           customData,
         });
         bucket.push(textEl);
+        diagBucket.push(textEl);
         elementById.set(textEl.id, textEl);
       } else {
         const textId = `${node.spec.id}_text`;
@@ -1959,6 +2361,7 @@ export function compileExcalidrawPlan(
         });
 
         bucket.push(shapeEl, textEl);
+        diagBucket.push(shapeEl, textEl);
         elementById.set(shapeEl.id, shapeEl);
         elementById.set(textEl.id, textEl);
       }
@@ -1970,8 +2373,13 @@ export function compileExcalidrawPlan(
           topicNumber,
           stepId: node.stepId,
         });
+        const doodleBounds = computeBoundsForElements(doodleEls, 4);
+        if (doodleBounds) {
+          occupiedBoxes.push(doodleBounds);
+        }
         for (const dEl of doodleEls) {
           bucket.push(dEl);
+          diagBucket.push(dEl);
           elementById.set(dEl.id, dEl);
         }
       }
@@ -1979,9 +2387,17 @@ export function compileExcalidrawPlan(
 
     // Track bidirectional edge pairs so reverse arrows bow cleanly instead of overlapping
     const edgePairSet = new Set(allTopicEdges.map((e) => `${e.from}->${e.to}`));
+    const arrowPolylines: ArrowPolyline[] = [];
+    const pendingEdgeLabels: Array<{
+      stepId: string;
+      edge: ExcalidrawEdgeSpec;
+      polyline: Array<[number, number]>;
+      customData: ExcalidrawCustomData;
+    }> = [];
 
     for (const step of topic.steps) {
       const bucket = stepElementsMap.get(step.stepId)!;
+      const diagBucket = stepDiagramElementsMap.get(step.stepId)!;
       for (const edge of step.edges) {
         const fromNode = placedById.get(edge.from);
         const toNode = placedById.get(edge.to);
@@ -2015,31 +2431,31 @@ export function compileExcalidrawPlan(
         const unitPerpX = -relEndY / dist;
         const unitPerpY = relEndX / dist;
 
-        // Detect if the straight segment cuts across any 3rd node's bounding box
+        // Detect if the straight segment cuts across any 3rd node's visual footprint
         const intersectingObstacles = placed.filter((other) => {
           if (other.spec.id === fromNode.spec.id || other.spec.id === toNode.spec.id) {
             return false;
           }
-          const pad = 20;
-          const minX = other.x - pad;
-          const maxX = other.x + other.width + pad;
-          const minY = other.y - pad;
-          const maxY = other.y + other.height + pad;
-          for (let s = 1; s <= 9; s += 1) {
-            const t = s / 10;
-            const px = startPt.x + relEndX * t;
-            const py = startPt.y + relEndY * t;
-            if (px >= minX && px <= maxX && py >= minY && py <= maxY) {
-              return true;
-            }
-          }
-          return false;
+          const obsRect: BoardBounds = {
+            x: other.x,
+            y: other.y - (other.spec.doodle ? 34 : 0),
+            width: other.width,
+            height: other.height + (other.spec.doodle ? 34 : 0),
+          };
+          return segmentIntersectsRect(
+            startPt.x,
+            startPt.y,
+            endPt.x,
+            endPt.y,
+            obsRect,
+            22
+          );
         });
 
         let points: Array<[number, number]>;
         if (hasReverse) {
-          const perpX = unitPerpX * 42;
-          const perpY = unitPerpY * 42;
+          const perpX = unitPerpX * 48;
+          const perpY = unitPerpY * 48;
           points = [
             [0, 0],
             [Math.round(relEndX / 2 + perpX), Math.round(relEndY / 2 + perpY)],
@@ -2049,7 +2465,7 @@ export function compileExcalidrawPlan(
           const midAbsX = startPt.x + relEndX / 2;
           const midAbsY = startPt.y + relEndY / 2;
           let avgSignedSide = 0;
-          let maxHalfSpan = 48;
+          let maxHalfSpan = 52;
           for (const obs of intersectingObstacles) {
             const obsCx = obs.x + obs.width / 2;
             const obsCy = obs.y + obs.height / 2;
@@ -2062,7 +2478,7 @@ export function compileExcalidrawPlan(
             );
           }
           const bowDir = avgSignedSide >= 0 ? -1 : 1;
-          const bowDist = Math.min(135, Math.max(58, Math.round(maxHalfSpan + 36)));
+          const bowDist = Math.min(148, Math.max(64, Math.round(maxHalfSpan + 42)));
           points = [
             [0, 0],
             [
@@ -2083,7 +2499,6 @@ export function compileExcalidrawPlan(
         const arrowWidth = Math.max(...xs) - Math.min(...xs);
         const arrowHeight = Math.max(...ys) - Math.min(...ys);
 
-        const arrowLabelId = edge.label ? `${edge.id}_label` : null;
         const arrowCustomData: ExcalidrawCustomData = {
           source: "ai_plan",
           topicNumber,
@@ -2104,9 +2519,7 @@ export function compileExcalidrawPlan(
             strokeStyle: edge.style === "dashed" ? "dashed" : "solid",
             roughness: 1.3,
             roundness: { type: 2 },
-            boundElements: arrowLabelId
-              ? [{ id: arrowLabelId, type: "text" }]
-              : null,
+            boundElements: null,
             customData: arrowCustomData,
           }),
           points,
@@ -2151,57 +2564,112 @@ export function compileExcalidrawPlan(
         }
 
         bucket.push(arrowEl);
+        diagBucket.push(arrowEl);
         elementById.set(arrowEl.id, arrowEl);
 
-        if (edge.label && arrowLabelId) {
-          const spanChars =
-            Math.abs(relEndX) >= Math.abs(relEndY)
-              ? Math.max(8, Math.min(14, Math.floor((dist - 22) / 8.2)))
-              : 14;
-          const wrappedEdgeLabel = wrapText(edge.label, spanChars);
-          const lblMeasured = measureTextBlock(
-            wrappedEdgeLabel,
-            12,
-            EXCALIDRAW_FONT_FAMILY.VIRGIL,
-            1.18
-          );
-          const midPt = points.length === 3 ? points[1] : [relEndX / 2, relEndY / 2];
-          const labelEl = makeTextElement({
-            id: arrowLabelId,
-            x: startPt.x + midPt[0] - lblMeasured.width / 2,
-            y: startPt.y + midPt[1] - lblMeasured.height / 2 - 14,
-            width: lblMeasured.width,
-            height: lblMeasured.height,
-            text: wrappedEdgeLabel,
-            fontSize: 12,
-            fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
-            strokeColor: EXCALIDRAW_PALETTE.mutedInk,
-            textAlign: "center",
-            verticalAlign: "middle",
-            containerId: arrowEl.id,
-            customData: arrowCustomData,
+        const polyline = sampleArrowPolyline(startPt.x, startPt.y, points);
+        arrowPolylines.push({ edgeId: edge.id, points: polyline });
+        for (const [, py] of polyline) {
+          lowestDiagramY = Math.max(lowestDiagramY, py + 12);
+        }
+
+        if (edge.label) {
+          pendingEdgeLabels.push({
+            stepId: step.stepId,
+            edge,
+            polyline,
+            customData: {
+              ...arrowCustomData,
+              role: "edge_label",
+            },
           });
-          bucket.push(labelEl);
-          elementById.set(labelEl.id, labelEl);
         }
       }
     }
 
-    // Emit Real Pencil/Highlighter Freedraw Marks & Unboxed Handwritten TA Margin Notes
-    const occupiedBoxes: BoardBounds[] = placed.map((p) => ({
-      x: p.x,
-      y: p.y,
-      width: p.width,
-      height: p.height,
-    }));
+    // Place ALL edge labels as detached warm-paper pills using global collision avoidance
+    // (aware of EVERY node, doodle, arrow shaft, and previously placed arrow label!)
+    const diagramMinY = currentTopicY + BOARD_GRID.col2.headerHeight + 12;
+    for (const pending of pendingEdgeLabels) {
+      const bucket = stepElementsMap.get(pending.stepId)!;
+      const diagBucket = stepDiagramElementsMap.get(pending.stepId)!;
+      const placedPill = placeEdgeLabelPill({
+        edgeId: pending.edge.id,
+        labelText: pending.edge.label!,
+        polyline: pending.polyline,
+        allPolylines: arrowPolylines,
+        occupiedBoxes,
+        minX: innerLeft - 24,
+        maxX: innerRight + 24,
+        minY: diagramMinY,
+      });
 
+      const pillBoxId = `${pending.edge.id}_label_bg`;
+      const pillTextId = `${pending.edge.id}_label`;
+      const pillGroupId = `grp_${pending.edge.id}_lbl`;
+
+      const pillBg = makeBaseElement({
+        id: pillBoxId,
+        type: "rectangle",
+        x: placedPill.bounds.x,
+        y: placedPill.bounds.y,
+        width: placedPill.bounds.width,
+        height: placedPill.bounds.height,
+        strokeColor: EXCALIDRAW_PALETTE.softSand,
+        backgroundColor: EXCALIDRAW_PALETTE.warmPaper,
+        fillStyle: "solid",
+        strokeWidth: 1.2,
+        roughness: 0.6,
+        roundness: { type: 3 },
+        groupIds: [pillGroupId],
+        boundElements: [{ id: pillTextId, type: "text" }],
+        customData: pending.customData,
+      });
+
+      const pillText = makeTextElement({
+        id: pillTextId,
+        x:
+          placedPill.bounds.x +
+          Math.max(4, (placedPill.bounds.width - placedPill.textWidth) / 2),
+        y:
+          placedPill.bounds.y +
+          Math.max(2, (placedPill.bounds.height - placedPill.textHeight) / 2),
+        width: Math.min(placedPill.bounds.width - 8, placedPill.textWidth),
+        height: Math.min(placedPill.bounds.height - 4, placedPill.textHeight),
+        text: placedPill.wrappedText,
+        fontSize: 12,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+        strokeColor: EXCALIDRAW_PALETTE.charcoal,
+        textAlign: "center",
+        verticalAlign: "middle",
+        containerId: pillBoxId,
+        lineHeight: 1.16,
+        groupIds: [pillGroupId],
+        customData: pending.customData,
+      });
+
+      bucket.push(pillBg, pillText);
+      diagBucket.push(pillBg, pillText);
+      elementById.set(pillBg.id, pillBg);
+      elementById.set(pillText.id, pillText);
+      occupiedBoxes.push(placedPill.bounds);
+      lowestDiagramY = Math.max(
+        lowestDiagramY,
+        placedPill.bounds.y + placedPill.bounds.height + 12
+      );
+    }
+
+    // Emit Real Pencil/Highlighter Freedraw Marks & Collision-Free Handwritten Diagram Callouts
+    // (Any callout that cannot fit cleanly without crossing arrows/boxes promotes to Tutor's Notes!)
+    const promotedNotesByStep = new Map<string, ExcalidrawHandwrittenNoteSpec[]>();
     let markIdx = 0;
     let noteIdx = 0;
     for (const step of topic.steps) {
       const bucket = stepElementsMap.get(step.stepId)!;
+      const diagBucket = stepDiagramElementsMap.get(step.stepId)!;
+      const promoted: ExcalidrawHandwrittenNoteSpec[] = [];
+      promotedNotesByStep.set(step.stepId, promoted);
 
-      // Guarantee at least one organic pencil underline on the hero node of Step 0
-      // even for older cached plans that didn't include explicit pencilMarks
       const explicitMarks = step.pencilMarks ?? [];
       const effectiveMarks: ExcalidrawPencilMarkSpec[] =
         explicitMarks.length > 0
@@ -2229,8 +2697,9 @@ export function compileExcalidrawPlan(
         });
         for (const el of markEls) {
           bucket.push(el);
+          diagBucket.push(el);
           elementById.set(el.id, el);
-          lowestDiagramY = Math.max(lowestDiagramY, el.y + el.height + 6);
+          lowestDiagramY = Math.max(lowestDiagramY, el.y + el.height + 10);
         }
       }
 
@@ -2238,33 +2707,285 @@ export function compileExcalidrawPlan(
         const target = placedById.get(note.targetNodeId);
         if (!target) continue;
         noteIdx++;
-        const { elements: noteEls, bounds: noteBounds } =
-          emitHandwrittenNoteElements({
-            idPrefix: `t${topicNumber}_hn${noteIdx}`,
-            note,
-            target,
-            occupiedBoxes,
-            innerLeft,
-            innerRight,
-            topicNumber,
-            stepId: step.stepId,
-          });
-        occupiedBoxes.push(noteBounds);
-        lowestDiagramY = Math.max(
-          lowestDiagramY,
-          noteBounds.y + noteBounds.height + 8
-        );
-        for (const el of noteEls) {
-          bucket.push(el);
-          elementById.set(el.id, el);
+        const res = emitHandwrittenNoteElements({
+          idPrefix: `t${topicNumber}_hn${noteIdx}`,
+          note,
+          target,
+          occupiedBoxes,
+          arrowPolylines,
+          innerLeft,
+          innerRight,
+          minY: diagramMinY,
+          topicNumber,
+          stepId: step.stepId,
+        });
+        if (res.placed && res.bounds) {
+          occupiedBoxes.push(res.bounds);
+          lowestDiagramY = Math.max(
+            lowestDiagramY,
+            res.bounds.y + res.bounds.height + 14
+          );
+          for (const el of res.elements) {
+            bucket.push(el);
+            diagBucket.push(el);
+            elementById.set(el.id, el);
+          }
+        } else {
+          promoted.push(note);
         }
       }
     }
 
-    // 4. Size Key Takeaway Strip & Topic Section Container dynamically (after handwritten notes!)
+    // 3.5. Dedicated Ruled "Tutor's Notes" Paper Section (Crystal-clear handwritten explanation!)
+    const notesPadX = BOARD_GRID.col2.x + 48;
+    const notesPadW = BOARD_GRID.col2.width - 96;
+    const notesPadY = Math.round(lowestDiagramY + 34);
+    const notesMarginLineX = notesPadX + 46;
+    const notesTextX = notesMarginLineX + 18;
+    const notesTextW = notesPadX + notesPadW - notesTextX - 24;
+
+    const notePrefixByKind: Record<
+      ExcalidrawBoardNoteKind,
+      { prefix: string; color: string; fontFamily: number }
+    > = {
+      definition: {
+        prefix: "Def: ",
+        color: EXCALIDRAW_PALETTE.charcoal,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+      },
+      why: {
+        prefix: "Why: ",
+        color: EXCALIDRAW_PALETTE.lavenderStroke,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+      },
+      example: {
+        prefix: "e.g. ",
+        color: "#2E6F40",
+        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+      },
+      formula: {
+        prefix: "Eq: ",
+        color: EXCALIDRAW_PALETTE.charcoal,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.CASCADIA,
+      },
+      warning: {
+        prefix: "Trap! ",
+        color: EXCALIDRAW_PALETTE.coral,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+      },
+      point: {
+        prefix: "→ ",
+        color: EXCALIDRAW_PALETTE.charcoal,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+      },
+    };
+
+    const stepHeadingByStepId = new Map<string, string>();
+    let notesCursorY = notesPadY + 56;
+
+    for (let sIdx = 0; sIdx < topic.steps.length; sIdx++) {
+      const step = topic.steps[sIdx];
+      const bucket = stepElementsMap.get(step.stepId)!;
+      const notesBucket = stepNotesElementsMap.get(step.stepId)!;
+      const { heading, notes } = resolveStepBoardNotes(
+        step,
+        promotedNotesByStep.get(step.stepId) ?? []
+      );
+      const stepCode = `${topicNumber}.${sIdx + 1}`;
+      const fullHeading = `${stepCode} · ${heading}`;
+      stepHeadingByStepId.set(step.stepId, fullHeading);
+
+      const headingCustom: ExcalidrawCustomData = {
+        source: "ai_plan",
+        topicNumber,
+        stepId: step.stepId,
+        role: "notes_heading",
+      };
+
+      // Small coral ink dot on the notebook margin rule + step sub-heading
+      const stepDot = makeDotElement({
+        id: `${step.stepId}_note_dot`,
+        cx: notesMarginLineX - 18,
+        cy: notesCursorY + 12,
+        size: 10,
+        color: EXCALIDRAW_PALETTE.coral,
+        customData: headingCustom,
+      });
+
+      const wrappedHeading = wrapText(fullHeading, 76);
+      const headingMeasured = measureTextBlock(
+        wrappedHeading,
+        16,
+        EXCALIDRAW_FONT_FAMILY.NUNITO,
+        1.25
+      );
+      const headingEl = makeTextElement({
+        id: `${step.stepId}_note_hdr`,
+        x: notesTextX,
+        y: notesCursorY,
+        width: notesTextW,
+        height: headingMeasured.height,
+        text: wrappedHeading,
+        fontSize: 16,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+        strokeColor: EXCALIDRAW_PALETTE.charcoal,
+        textAlign: "left",
+        verticalAlign: "top",
+        lineHeight: 1.25,
+        customData: headingCustom,
+      });
+
+      bucket.push(stepDot, headingEl);
+      notesBucket.push(stepDot, headingEl);
+      elementById.set(stepDot.id, stepDot);
+      elementById.set(headingEl.id, headingEl);
+      notesCursorY += headingMeasured.height + 8;
+
+      const noteCustom: ExcalidrawCustomData = {
+        source: "ai_plan",
+        topicNumber,
+        stepId: step.stepId,
+        role: "board_note",
+      };
+
+      for (let nIdx = 0; nIdx < notes.length; nIdx++) {
+        const bn = notes[nIdx];
+        const token = notePrefixByKind[bn.kind] ?? notePrefixByKind.point;
+        const lowerText = bn.text.toLowerCase();
+        const hasPrefix =
+          lowerText.startsWith("def:") ||
+          lowerText.startsWith("why:") ||
+          lowerText.startsWith("e.g.") ||
+          lowerText.startsWith("eq:") ||
+          lowerText.startsWith("trap!") ||
+          lowerText.startsWith("watch out") ||
+          lowerText.startsWith("→");
+        const fullLine = hasPrefix ? bn.text : `${token.prefix}${bn.text}`;
+        const maxChars = token.fontFamily === EXCALIDRAW_FONT_FAMILY.CASCADIA ? 72 : 84;
+        const wrappedLine = wrapText(fullLine, maxChars);
+        const lineMeasured = measureTextBlock(
+          wrappedLine,
+          15,
+          token.fontFamily,
+          1.3
+        );
+
+        const lineEl = makeTextElement({
+          id: `${step.stepId}_bn_${nIdx + 1}`,
+          x: notesTextX + 12,
+          y: notesCursorY,
+          width: notesTextW - 12,
+          height: lineMeasured.height,
+          text: wrappedLine,
+          fontSize: 15,
+          fontFamily: token.fontFamily,
+          strokeColor: token.color,
+          textAlign: "left",
+          verticalAlign: "top",
+          lineHeight: 1.3,
+          customData: noteCustom,
+        });
+
+        bucket.push(lineEl);
+        notesBucket.push(lineEl);
+        elementById.set(lineEl.id, lineEl);
+        notesCursorY += lineMeasured.height + 10;
+      }
+
+      notesCursorY += 12;
+    }
+
+    const notesPadH = Math.max(120, Math.round(notesCursorY + 10 - notesPadY));
+    const notesPaperCustom: ExcalidrawCustomData = {
+      source: "ai_frame",
+      topicNumber,
+      role: "notes_paper",
+    };
+
+    const notesPaperElements: CompiledExcalidrawElement[] = [
+      makeBaseElement({
+        id: `t${topicNumber}_notes_sheet`,
+        type: "rectangle",
+        x: notesPadX,
+        y: notesPadY,
+        width: notesPadW,
+        height: notesPadH,
+        strokeColor: EXCALIDRAW_PALETTE.softSand,
+        backgroundColor: "#FFFBF2",
+        fillStyle: "solid",
+        strokeWidth: 1.5,
+        roughness: 0.7,
+        roundness: { type: 3 },
+        customData: notesPaperCustom,
+      }),
+      // Notebook red/coral vertical margin line
+      makeLineElement({
+        id: `t${topicNumber}_notes_margin`,
+        x: notesMarginLineX,
+        y: notesPadY + 4,
+        points: [
+          [0, 0],
+          [0, notesPadH - 8],
+        ],
+        strokeColor: EXCALIDRAW_PALETTE.coral,
+        strokeWidth: 1.2,
+        strokeStyle: "solid",
+        customData: notesPaperCustom,
+      }),
+      makeTextElement({
+        id: `t${topicNumber}_notes_title`,
+        x: notesTextX,
+        y: notesPadY + 14,
+        width: 480,
+        height: 26,
+        text: "✎ Tutor's Notes · Step-by-Step Pen Notes",
+        fontSize: 14,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+        strokeColor: EXCALIDRAW_PALETTE.coral,
+        textAlign: "left",
+        verticalAlign: "top",
+        customData: notesPaperCustom,
+      }),
+      makeLineElement({
+        id: `t${topicNumber}_notes_hdr_rule`,
+        x: notesPadX + 12,
+        y: notesPadY + 42,
+        points: [
+          [0, 0],
+          [notesPadW - 24, 0],
+        ],
+        strokeColor: EXCALIDRAW_PALETTE.softSand,
+        strokeWidth: 1.2,
+        customData: notesPaperCustom,
+      }),
+    ];
+
+    // Subtle coral margin opacity + faint horizontal ruled notebook lines
+    notesPaperElements[1].opacity = 38;
+    const ruleSpacing = 34;
+    let ruleIdx = 0;
+    for (let ry = notesPadY + 76; ry < notesPadY + notesPadH - 16; ry += ruleSpacing) {
+      ruleIdx++;
+      const ruleLine = makeLineElement({
+        id: `t${topicNumber}_notes_rule_${ruleIdx}`,
+        x: notesPadX + 12,
+        y: ry,
+        points: [
+          [0, 0],
+          [notesPadW - 24, 0],
+        ],
+        strokeColor: EXCALIDRAW_PALETTE.softSand,
+        strokeWidth: 1,
+        customData: notesPaperCustom,
+      });
+      ruleLine.opacity = 48;
+      notesPaperElements.push(ruleLine);
+    }
+
+    // 4. Size Key Takeaway Strip & Topic Section Container dynamically (below Tutor's Notes!)
     const takeawayWrapped = wrapText(
-      `★ Key Takeaway: ${topic.keyTakeaway}`,
-      88
+      `★ Key Takeaway: ${sanitizeHandwrittenMath(topic.keyTakeaway)}`,
+      92
     );
     const takeawayMeasured = measureTextBlock(
       takeawayWrapped,
@@ -2272,17 +2993,17 @@ export function compileExcalidrawPlan(
       EXCALIDRAW_FONT_FAMILY.NUNITO,
       1.3
     );
-    const takeawayW = BOARD_GRID.col2.width - 96; // 1084
+    const takeawayW = BOARD_GRID.col2.width - 96;
     const takeawayH = Math.max(
       BOARD_GRID.col2.takeawayHeight,
       takeawayMeasured.height + 28
     );
     const takeawayX = BOARD_GRID.col2.x + 48;
-    const takeawayY = lowestDiagramY + 46;
+    const takeawayY = notesPadY + notesPadH + 28;
 
     const frameHeight = Math.max(
-      360,
-      takeawayY + takeawayH + 40 - currentTopicY
+      420,
+      takeawayY + takeawayH + 36 - currentTopicY
     );
     const frameBounds: BoardBounds = {
       x: BOARD_GRID.col2.x,
@@ -2471,7 +3192,8 @@ export function compileExcalidrawPlan(
         strokeWidth: 1.5,
         strokeStyle: "solid",
         customData: { source: "ai_frame", topicNumber },
-      })
+      }),
+      ...notesPaperElements
     );
 
     // 7. Emit Bottom Key Takeaway Strip
@@ -2510,18 +3232,27 @@ export function compileExcalidrawPlan(
       }),
     ];
 
-    // 8. Build CompiledStepSlice[] with exact elementIds & focusBounds
+    // 8. Build CompiledStepSlice[] with exact elementIds, diagramBounds, notesBounds & focusBounds
     const compiledSteps: CompiledStepSlice[] = topic.steps.map((step) => {
       const sliceElements = stepElementsMap.get(step.stepId) ?? [];
+      const diagElements = stepDiagramElementsMap.get(step.stepId) ?? [];
+      const noteElements = stepNotesElementsMap.get(step.stepId) ?? [];
       const focusBounds =
         computeBoundsForElements(sliceElements, 64) ?? frameBounds;
+      const diagramBounds =
+        computeBoundsForElements(diagElements, 64) ?? undefined;
+      const notesBounds =
+        computeBoundsForElements(noteElements, 48) ?? undefined;
 
       return {
         stepId: step.stepId,
+        title: stepHeadingByStepId.get(step.stepId),
         spokenLine: step.spokenLine,
         almyMood: mapPlanStepMoodToStageMood(step.almyMood),
         elementIds: sliceElements.map((el) => el.id),
         focusBounds,
+        diagramBounds,
+        notesBounds,
       };
     });
 
@@ -2561,6 +3292,7 @@ export function compileExcalidrawPlan(
       : 400;
 
   return {
+    layoutVersion: EXCALIDRAW_LAYOUT_VERSION,
     elements: allElements,
     topics: compiledTopics,
     totalBounds: {
@@ -2920,7 +3652,17 @@ function extractTopicSubHeadlines(
       for (const id of step.elementIds) {
         const el = elementLookup.get(id);
         if (!el || el.type !== "text" || !el.text) continue;
-        // Skip arrow labels (containerId points to an arrow)
+        // Skip arrow labels, tutor notes, and margin callouts — keep only primary concept titles
+        const role = el.customData?.role;
+        if (
+          role === "edge_label" ||
+          role === "board_note" ||
+          role === "notes_heading" ||
+          role === "notes_paper" ||
+          role === "handwritten_note"
+        ) {
+          continue;
+        }
         if (el.containerId) {
           const container = elementLookup.get(el.containerId);
           if (container?.type === "arrow" || container?.type === "line") {
@@ -3172,15 +3914,140 @@ export function buildTeachBackOutlineElements(
     customData,
   });
 
-  // Subtle vertical workspace separator + freehand zone hint to the right
+  // Subtle vertical workspace separator + organized, lightly ruled Topic Sketch Pads
   const dividerX = cardX + cardW + 32;
+  const padX = dividerX + 28;
+  const padW = 720;
+  const padH = includedTopics.length === 1 ? 460 : 340;
+  const padGapY = 28;
+
+  const sketchZoneHint = makeTextElement({
+    id: "tb_sketch_hint",
+    x: padX,
+    y: cardY + 6,
+    width: padW,
+    height: 24,
+    text: "✎ YOUR ORGANIZED SKETCH WORKSPACE — draw inside each topic pad while speaking",
+    fontSize: 14,
+    fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+    strokeColor: EXCALIDRAW_PALETTE.coral,
+    textAlign: "left",
+    verticalAlign: "top",
+    customData,
+  });
+
+  const sketchPadEls: CompiledExcalidrawElement[] = [];
+  let padCursorY = cardY + 40;
+
+  for (let idx = 0; idx < includedTopics.length; idx += 1) {
+    const topic = includedTopics[idx];
+    const tNum = String(topic.topicNumber).padStart(2, "0");
+    const padId = `tb_pad_t${topic.topicNumber}`;
+    const padPrompt = wrapText(
+      `Goal: ${sanitizeHandwrittenMath(topic.teachBackPrompt)}`,
+      80
+    );
+    const padPromptMeasured = measureTextBlock(
+      padPrompt,
+      12,
+      EXCALIDRAW_FONT_FAMILY.VIRGIL,
+      1.25
+    );
+
+    sketchPadEls.push(
+      makeBaseElement({
+        id: `${padId}_box`,
+        type: "rectangle",
+        x: padX,
+        y: padCursorY,
+        width: padW,
+        height: padH,
+        strokeColor: EXCALIDRAW_PALETTE.softSand,
+        backgroundColor: "#FFFBF2",
+        fillStyle: "solid",
+        strokeWidth: 1.5,
+        strokeStyle: "dashed",
+        roughness: 0.7,
+        roundness: { type: 3 },
+        customData,
+      }),
+      makeTextElement({
+        id: `${padId}_hdr`,
+        x: padX + 20,
+        y: padCursorY + 14,
+        width: padW - 40,
+        height: 24,
+        text: `${tNum} · ${sanitizeHandwrittenMath(topic.title)}  —  Sketch & Explain Here`,
+        fontSize: 15,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+        strokeColor: EXCALIDRAW_PALETTE.charcoal,
+        textAlign: "left",
+        verticalAlign: "top",
+        customData,
+      }),
+      makeTextElement({
+        id: `${padId}_goal`,
+        x: padX + 20,
+        y: padCursorY + 40,
+        width: padW - 40,
+        height: padPromptMeasured.height,
+        text: padPrompt,
+        fontSize: 12,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+        strokeColor: EXCALIDRAW_PALETTE.mutedInk,
+        textAlign: "left",
+        verticalAlign: "top",
+        lineHeight: 1.25,
+        customData,
+      })
+    );
+
+    // Subtle coral notebook margin rule + faint horizontal paper guides inside each pad
+    const padMargin = makeLineElement({
+      id: `${padId}_margin`,
+      x: padX + 38,
+      y: padCursorY + 72,
+      points: [
+        [0, 0],
+        [0, padH - 84],
+      ],
+      strokeColor: EXCALIDRAW_PALETTE.coral,
+      strokeWidth: 1,
+      customData,
+    });
+    padMargin.opacity = 25;
+    sketchPadEls.push(padMargin);
+
+    let rIdx = 0;
+    for (let ry = padCursorY + 96; ry < padCursorY + padH - 18; ry += 40) {
+      rIdx++;
+      const rLine = makeLineElement({
+        id: `${padId}_rule_${rIdx}`,
+        x: padX + 16,
+        y: ry,
+        points: [
+          [0, 0],
+          [padW - 32, 0],
+        ],
+        strokeColor: EXCALIDRAW_PALETTE.softSand,
+        strokeWidth: 1,
+        customData,
+      });
+      rLine.opacity = 35;
+      sketchPadEls.push(rLine);
+    }
+
+    padCursorY += padH + padGapY;
+  }
+
+  const dividerHeight = Math.max(480, cardH, padCursorY - cardY);
   const workspaceDivider = makeLineElement({
     id: "tb_sketch_divider",
     x: dividerX,
     y: cardY,
     points: [
       [0, 0],
-      [0, Math.max(480, cardH)],
+      [0, dividerHeight],
     ],
     strokeColor: EXCALIDRAW_PALETTE.softSand,
     strokeWidth: 2,
@@ -3188,24 +4055,649 @@ export function buildTeachBackOutlineElements(
     customData,
   });
 
-  const sketchZoneHint = makeTextElement({
-    id: "tb_sketch_hint",
-    x: dividerX + 24,
-    y: cardY + 8,
-    width: 560,
-    height: 24,
-    text: "YOUR SKETCH ZONE — draw freely here while speaking",
-    fontSize: 14,
-    fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
-    strokeColor: EXCALIDRAW_PALETTE.mutedInk,
-    textAlign: "left",
-    verticalAlign: "top",
-    customData,
-  });
-
-  // Lock outline elements so student selections/drags never accidentally move the checklist
-  return [outerBox, ...innerEls, workspaceDivider, sketchZoneHint].map((el) => ({
+  // Lock outline & paper-pad background elements so student strokes sit cleanly on top
+  return [
+    outerBox,
+    ...innerEls,
+    workspaceDivider,
+    sketchZoneHint,
+    ...sketchPadEls,
+  ].map((el) => ({
     ...el,
     locked: true,
   }));
+}
+
+// ---------------------------------------------------------------------------
+// Mode 2.2 Guided Check — On-Board "Your Turn" Sketch Pad Allocator
+// ---------------------------------------------------------------------------
+
+export interface AllocateGuidedCheckPadParams {
+  topicNumber: number;
+  topicTitle: string;
+  challengePrompt: string;
+  topicFrameBounds: BoardBounds;
+  existingCol3BottomY?: number;
+}
+
+export function allocateGuidedCheckPadSlot(
+  params: AllocateGuidedCheckPadParams
+): { elements: CompiledExcalidrawElement[]; bounds: BoardBounds } {
+  const {
+    topicNumber,
+    topicTitle,
+    challengePrompt,
+    topicFrameBounds,
+    existingCol3BottomY = 0,
+  } = params;
+  const tCode = String(topicNumber).padStart(2, "0");
+  const padX = BOARD_GRID.col3.x;
+  const padW = BOARD_GRID.col3.width;
+  const padY = Math.round(
+    Math.max(
+      topicFrameBounds.y,
+      existingCol3BottomY > 0
+        ? existingCol3BottomY + BOARD_GRID.col3.qaGapY
+        : topicFrameBounds.y
+    )
+  );
+  const innerPad = 20;
+  const contentW = padW - innerPad * 2;
+  const wrappedPrompt = wrapText(sanitizeHandwrittenMath(challengePrompt), 44);
+  const promptMeasured = measureTextBlock(
+    wrappedPrompt,
+    13,
+    EXCALIDRAW_FONT_FAMILY.VIRGIL,
+    1.28
+  );
+  const padH = Math.max(320, 108 + promptMeasured.height + 210);
+  const bounds: BoardBounds = {
+    x: padX,
+    y: padY,
+    width: padW,
+    height: padH,
+  };
+  const customData: ExcalidrawCustomData = {
+    source: "ai_frame",
+    topicNumber,
+    role: "notes_paper",
+  };
+  const idBase = `gc_pad_t${topicNumber}`;
+
+  const els: CompiledExcalidrawElement[] = [
+    makeBaseElement({
+      id: `${idBase}_box`,
+      type: "rectangle",
+      x: padX,
+      y: padY,
+      width: padW,
+      height: padH,
+      strokeColor: "#4A8B3B",
+      backgroundColor: "#F6FBF3",
+      fillStyle: "solid",
+      strokeWidth: 2,
+      strokeStyle: "dashed",
+      roughness: 0.8,
+      roundness: { type: 3 },
+      customData,
+    }),
+    makeTextElement({
+      id: `${idBase}_kicker`,
+      x: padX + innerPad,
+      y: padY + 16,
+      width: contentW,
+      height: 22,
+      text: `✎ YOUR TURN · GUIDED CHECK (${tCode} · ${sanitizeHandwrittenMath(topicTitle)})`,
+      fontSize: 12,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+      strokeColor: "#2E6F40",
+      textAlign: "left",
+      verticalAlign: "top",
+      customData,
+    }),
+    makeTextElement({
+      id: `${idBase}_prompt`,
+      x: padX + innerPad,
+      y: padY + 42,
+      width: contentW,
+      height: promptMeasured.height,
+      text: wrappedPrompt,
+      fontSize: 13,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+      strokeColor: EXCALIDRAW_PALETTE.charcoal,
+      textAlign: "left",
+      verticalAlign: "top",
+      lineHeight: 1.28,
+      customData,
+    }),
+    makeLineElement({
+      id: `${idBase}_sep`,
+      x: padX + innerPad,
+      y: padY + 52 + promptMeasured.height,
+      points: [
+        [0, 0],
+        [contentW, 0],
+      ],
+      strokeColor: EXCALIDRAW_PALETTE.mint,
+      strokeWidth: 1.5,
+      customData,
+    }),
+    makeTextElement({
+      id: `${idBase}_hint`,
+      x: padX + innerPad,
+      y: padY + 62 + promptMeasured.height,
+      width: contentW,
+      height: 20,
+      text: "Draw your answer below with the pen or shapes →",
+      fontSize: 12,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+      strokeColor: EXCALIDRAW_PALETTE.mutedInk,
+      textAlign: "left",
+      verticalAlign: "top",
+      customData,
+    }),
+  ];
+
+  // Subtle horizontal notebook guide lines inside the drawing area
+  let rIdx = 0;
+  for (let ry = padY + 102 + promptMeasured.height; ry < padY + padH - 16; ry += 38) {
+    rIdx++;
+    const line = makeLineElement({
+      id: `${idBase}_rule_${rIdx}`,
+      x: padX + innerPad,
+      y: ry,
+      points: [
+        [0, 0],
+        [contentW, 0],
+      ],
+      strokeColor: EXCALIDRAW_PALETTE.mint,
+      strokeWidth: 1,
+      customData,
+    });
+    line.opacity = 42;
+    els.push(line);
+  }
+
+  return {
+    elements: els.map((el) => ({ ...el, locked: true })),
+    bounds,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Handwritten Mentor Feedback Card on the Board (Modes 2.2 & 2.3)
+// ---------------------------------------------------------------------------
+
+export interface BuildMentorFeedbackBoardParams {
+  feedbackId: string;
+  topicNumber: number;
+  topicTitle: string;
+  grade: ExcalidrawGradeResult;
+  anchorX: number;
+  anchorY: number;
+  width?: number;
+}
+
+/**
+ * Compiles a real handwritten Mentor Review Card (`source: "ai_feedback"`)
+ * with score stamp, green checkmarks for strengths, coral notes for missing links,
+ * and a mentor tip — ready to be written live onto the board by the pen engine!
+ */
+export function buildMentorFeedbackBoardElements(
+  params: BuildMentorFeedbackBoardParams
+): { elements: CompiledExcalidrawElement[]; bounds: BoardBounds } {
+  const {
+    feedbackId,
+    topicNumber,
+    topicTitle,
+    grade,
+    anchorX,
+    anchorY,
+    width = 440,
+  } = params;
+
+  const innerPad = 22;
+  const contentW = width - innerPad * 2;
+  const customData: ExcalidrawCustomData = {
+    source: "ai_feedback",
+    topicNumber,
+    role: "feedback",
+  };
+
+  const innerEls: CompiledExcalidrawElement[] = [];
+  let cursorY = anchorY + 18;
+
+  const statusLabel = grade.examReady
+    ? "EXAM READY ★"
+    : grade.passed
+      ? "SOLID GRASP ✓"
+      : "KEEP BUILDING ✎";
+  const badgeBg = grade.passed
+    ? EXCALIDRAW_PALETTE.mint
+    : EXCALIDRAW_PALETTE.butter;
+
+  // Header + score stamp
+  innerEls.push(
+    makeTextElement({
+      id: `${feedbackId}_hdr`,
+      x: anchorX + innerPad,
+      y: cursorY,
+      width: contentW - 110,
+      height: 24,
+      text: `✎ 3almny Mentor Review`,
+      fontSize: 14,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+      strokeColor: EXCALIDRAW_PALETTE.coral,
+      textAlign: "left",
+      verticalAlign: "top",
+      customData,
+    }),
+    makeBaseElement({
+      id: `${feedbackId}_score_box`,
+      type: "rectangle",
+      x: anchorX + width - innerPad - 96,
+      y: cursorY - 4,
+      width: 96,
+      height: 32,
+      strokeColor: EXCALIDRAW_PALETTE.charcoal,
+      backgroundColor: badgeBg,
+      strokeWidth: 1.8,
+      roughness: 1,
+      roundness: { type: 3 },
+      boundElements: [{ id: `${feedbackId}_score_txt`, type: "text" }],
+      customData,
+    }),
+    makeTextElement({
+      id: `${feedbackId}_score_txt`,
+      x: anchorX + width - innerPad - 92,
+      y: cursorY + 2,
+      width: 88,
+      height: 20,
+      text: `${grade.score}/100`,
+      fontSize: 15,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+      strokeColor: EXCALIDRAW_PALETTE.charcoal,
+      textAlign: "center",
+      verticalAlign: "middle",
+      containerId: `${feedbackId}_score_box`,
+      customData,
+    })
+  );
+  cursorY += 32;
+
+  const subTitle = wrapText(
+    `${sanitizeHandwrittenMath(topicTitle)} · ${statusLabel}`,
+    42
+  );
+  const subMeasured = measureTextBlock(
+    subTitle,
+    13,
+    EXCALIDRAW_FONT_FAMILY.NUNITO,
+    1.25
+  );
+  innerEls.push(
+    makeTextElement({
+      id: `${feedbackId}_sub`,
+      x: anchorX + innerPad,
+      y: cursorY,
+      width: contentW,
+      height: subMeasured.height,
+      text: subTitle,
+      fontSize: 13,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+      strokeColor: EXCALIDRAW_PALETTE.charcoal,
+      textAlign: "left",
+      verticalAlign: "top",
+      lineHeight: 1.25,
+      customData,
+    })
+  );
+  cursorY += subMeasured.height + 10;
+
+  innerEls.push(
+    makeLineElement({
+      id: `${feedbackId}_div1`,
+      x: anchorX + innerPad,
+      y: cursorY,
+      points: [
+        [0, 0],
+        [contentW, 0],
+      ],
+      strokeColor: EXCALIDRAW_PALETTE.softSand,
+      strokeWidth: 1.5,
+      customData,
+    })
+  );
+  cursorY += 12;
+
+  // Strengths in forest green ink
+  const strengths = grade.strengths.slice(0, 3);
+  if (strengths.length > 0) {
+    const strText = strengths
+      .map((s) => wrapText(`✓ ${sanitizeHandwrittenMath(s)}`, 44))
+      .join("\n");
+    const strMeasured = measureTextBlock(
+      strText,
+      14,
+      EXCALIDRAW_FONT_FAMILY.VIRGIL,
+      1.3
+    );
+    innerEls.push(
+      makeTextElement({
+        id: `${feedbackId}_strengths`,
+        x: anchorX + innerPad,
+        y: cursorY,
+        width: contentW,
+        height: strMeasured.height,
+        text: strText,
+        fontSize: 14,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+        strokeColor: "#2E6F40",
+        textAlign: "left",
+        verticalAlign: "top",
+        lineHeight: 1.3,
+        customData,
+      })
+    );
+    cursorY += strMeasured.height + 12;
+  }
+
+  // Missing links / corrections in coral ink
+  const missing = grade.missingLinks.slice(0, 3);
+  if (missing.length > 0) {
+    const missText = missing
+      .map((m) => wrapText(`✎ Add/Fix: ${sanitizeHandwrittenMath(m)}`, 44))
+      .join("\n");
+    const missMeasured = measureTextBlock(
+      missText,
+      14,
+      EXCALIDRAW_FONT_FAMILY.VIRGIL,
+      1.3
+    );
+    innerEls.push(
+      makeTextElement({
+        id: `${feedbackId}_missing`,
+        x: anchorX + innerPad,
+        y: cursorY,
+        width: contentW,
+        height: missMeasured.height,
+        text: missText,
+        fontSize: 14,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+        strokeColor: EXCALIDRAW_PALETTE.coral,
+        textAlign: "left",
+        verticalAlign: "top",
+        lineHeight: 1.3,
+        customData,
+      })
+    );
+    cursorY += missMeasured.height + 12;
+  }
+
+  // Gentle Mentor Tip
+  if (grade.gentleHint.trim()) {
+    const tipText = wrapText(
+      `★ Tip: ${sanitizeHandwrittenMath(grade.gentleHint)}`,
+      44
+    );
+    const tipMeasured = measureTextBlock(
+      tipText,
+      13,
+      EXCALIDRAW_FONT_FAMILY.VIRGIL,
+      1.28
+    );
+    innerEls.push(
+      makeTextElement({
+        id: `${feedbackId}_tip`,
+        x: anchorX + innerPad,
+        y: cursorY,
+        width: contentW,
+        height: tipMeasured.height,
+        text: tipText,
+        fontSize: 13,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+        strokeColor: EXCALIDRAW_PALETTE.lavenderStroke,
+        textAlign: "left",
+        verticalAlign: "top",
+        lineHeight: 1.28,
+        customData,
+      })
+    );
+    cursorY += tipMeasured.height + 12;
+  }
+
+  const cardH = Math.max(150, Math.round(cursorY + 10 - anchorY));
+  const cardBox = makeBaseElement({
+    id: `${feedbackId}_card`,
+    type: "rectangle",
+    x: anchorX,
+    y: anchorY,
+    width,
+    height: cardH,
+    strokeColor: grade.passed ? "#4A8B3B" : EXCALIDRAW_PALETTE.coral,
+    backgroundColor: "#FFFDF8",
+    fillStyle: "solid",
+    strokeWidth: 2,
+    roughness: 1,
+    roundness: { type: 3 },
+    customData,
+  });
+
+  // Hand-drawn coral checkmark or underline flourish at the bottom of the card
+  const flourish = makeFreedrawElement({
+    id: `${feedbackId}_flourish`,
+    x: anchorX + innerPad,
+    y: anchorY + cardH - 12,
+    points: [
+      [0, 1],
+      [contentW * 0.33, -1.5],
+      [contentW * 0.66, 1.5],
+      [contentW, 0],
+    ],
+    strokeColor: grade.passed ? "#4A8B3B" : EXCALIDRAW_PALETTE.coral,
+    strokeWidth: 2.2,
+    opacity: 75,
+    customData,
+  });
+
+  return {
+    elements: [cardBox, ...innerEls, flourish],
+    bounds: { x: anchorX, y: anchorY, width, height: cardH },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Permanent Zero-Overlap Board Audit Guardrail (`auditCompiledBoardOverlaps`)
+// ---------------------------------------------------------------------------
+
+export interface BoardOverlapIssue {
+  topicNumber: number;
+  kind:
+    | "node_node"
+    | "edge_label_collision"
+    | "handwritten_note_collision"
+    | "notes_text_overlap"
+    | "section_overlap";
+  aId: string;
+  bId: string;
+  detail: string;
+}
+
+/**
+ * Deterministically audits a compiled Excalidraw bundle for geometric overlaps
+ * (node-vs-node, arrow-label-vs-anything, handwritten-callout-vs-anything,
+ * Tutor's Notes line overlaps, and section collisions).
+ */
+export function auditCompiledBoardOverlaps(
+  bundle: CompiledExcalidrawBundle
+): { ok: boolean; issues: BoardOverlapIssue[] } {
+  const issues: BoardOverlapIssue[] = [];
+  const elById = new Map<string, CompiledExcalidrawElement>();
+  for (const el of bundle.elements) {
+    elById.set(el.id, el);
+  }
+
+  for (const topic of bundle.topics) {
+    const tNum = topic.topicNumber;
+    const stepEls = topic.steps
+      .flatMap((s) => s.elementIds)
+      .map((id) => elById.get(id))
+      .filter((e): e is CompiledExcalidrawElement => Boolean(e));
+
+    const primaryNodes = stepEls.filter(
+      (e) =>
+        e.customData?.nodeId &&
+        !e.customData?.role &&
+        !e.containerId &&
+        (e.type === "rectangle" || e.type === "diamond" || e.type === "text")
+    );
+
+    const edgeLabelPills = stepEls.filter(
+      (e) => e.customData?.role === "edge_label" && e.type === "rectangle"
+    );
+
+    const handwrittenTexts = stepEls.filter(
+      (e) => e.customData?.role === "handwritten_note" && e.type === "text"
+    );
+
+    const notesTexts = stepEls.filter(
+      (e) =>
+        (e.customData?.role === "board_note" ||
+          e.customData?.role === "notes_heading") &&
+        e.type === "text"
+    );
+
+    const boxOf = (el: CompiledExcalidrawElement): BoardBounds => ({
+      x: el.x,
+      y: el.y,
+      width: el.width,
+      height: el.height,
+    });
+
+    // 1. Node vs Node
+    for (let i = 0; i < primaryNodes.length; i++) {
+      for (let j = i + 1; j < primaryNodes.length; j++) {
+        if (rectsOverlap(boxOf(primaryNodes[i]), boxOf(primaryNodes[j]), 0)) {
+          issues.push({
+            topicNumber: tNum,
+            kind: "node_node",
+            aId: primaryNodes[i].id,
+            bId: primaryNodes[j].id,
+            detail: `Diagram nodes "${primaryNodes[i].id}" and "${primaryNodes[j].id}" overlap.`,
+          });
+        }
+      }
+    }
+
+    // 2. Arrow label pills vs Nodes & vs other Arrow label pills
+    for (let i = 0; i < edgeLabelPills.length; i++) {
+      const pill = edgeLabelPills[i];
+      const pBox = boxOf(pill);
+      for (const node of primaryNodes) {
+        if (rectsOverlap(pBox, boxOf(node), 0)) {
+          issues.push({
+            topicNumber: tNum,
+            kind: "edge_label_collision",
+            aId: pill.id,
+            bId: node.id,
+            detail: `Arrow label "${pill.id}" overlaps node "${node.id}".`,
+          });
+        }
+      }
+      for (let j = i + 1; j < edgeLabelPills.length; j++) {
+        if (rectsOverlap(pBox, boxOf(edgeLabelPills[j]), 0)) {
+          issues.push({
+            topicNumber: tNum,
+            kind: "edge_label_collision",
+            aId: pill.id,
+            bId: edgeLabelPills[j].id,
+            detail: `Arrow labels "${pill.id}" and "${edgeLabelPills[j].id}" overlap.`,
+          });
+        }
+      }
+    }
+
+    // 3. Handwritten callout notes vs Nodes, Arrow Labels, and each other
+    for (let i = 0; i < handwrittenTexts.length; i++) {
+      const hn = handwrittenTexts[i];
+      const hBox = boxOf(hn);
+      for (const node of primaryNodes) {
+        if (rectsOverlap(hBox, boxOf(node), 0)) {
+          issues.push({
+            topicNumber: tNum,
+            kind: "handwritten_note_collision",
+            aId: hn.id,
+            bId: node.id,
+            detail: `Handwritten note "${hn.id}" overlaps node "${node.id}".`,
+          });
+        }
+      }
+      for (const pill of edgeLabelPills) {
+        if (rectsOverlap(hBox, boxOf(pill), 0)) {
+          issues.push({
+            topicNumber: tNum,
+            kind: "handwritten_note_collision",
+            aId: hn.id,
+            bId: pill.id,
+            detail: `Handwritten note "${hn.id}" overlaps arrow label "${pill.id}".`,
+          });
+        }
+      }
+      for (let j = i + 1; j < handwrittenTexts.length; j++) {
+        if (rectsOverlap(hBox, boxOf(handwrittenTexts[j]), 0)) {
+          issues.push({
+            topicNumber: tNum,
+            kind: "handwritten_note_collision",
+            aId: hn.id,
+            bId: handwrittenTexts[j].id,
+            detail: `Handwritten notes "${hn.id}" and "${handwrittenTexts[j].id}" overlap.`,
+          });
+        }
+      }
+    }
+
+    // 4. Tutor's Notes text elements vs each other
+    for (let i = 0; i < notesTexts.length; i++) {
+      for (let j = i + 1; j < notesTexts.length; j++) {
+        if (rectsOverlap(boxOf(notesTexts[i]), boxOf(notesTexts[j]), 0)) {
+          issues.push({
+            topicNumber: tNum,
+            kind: "notes_text_overlap",
+            aId: notesTexts[i].id,
+            bId: notesTexts[j].id,
+            detail: `Tutor's Notes lines "${notesTexts[i].id}" and "${notesTexts[j].id}" overlap.`,
+          });
+        }
+      }
+    }
+
+    // 5. Diagram nodes vs Tutor's Notes sheet & Takeaway strip
+    const notesSheet = elById.get(`t${tNum}_notes_sheet`);
+    const takeawayBox = elById.get(`t${tNum}_takeaway_box`);
+    if (notesSheet) {
+      const nBox = boxOf(notesSheet);
+      for (const node of primaryNodes) {
+        if (rectsOverlap(boxOf(node), nBox, 0)) {
+          issues.push({
+            topicNumber: tNum,
+            kind: "section_overlap",
+            aId: node.id,
+            bId: notesSheet.id,
+            detail: `Diagram node "${node.id}" overlaps Tutor's Notes pad.`,
+          });
+        }
+      }
+      if (takeawayBox && rectsOverlap(nBox, boxOf(takeawayBox), 0)) {
+        issues.push({
+          topicNumber: tNum,
+          kind: "section_overlap",
+          aId: notesSheet.id,
+          bId: takeawayBox.id,
+          detail: `Tutor's Notes pad overlaps Key Takeaway strip.`,
+        });
+      }
+    }
+  }
+
+  return { ok: issues.length === 0, issues };
 }

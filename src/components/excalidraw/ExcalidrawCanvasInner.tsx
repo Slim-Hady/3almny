@@ -51,7 +51,16 @@ export interface ExcalidrawCanvasHandle {
     animate?: boolean,
     options?: ScrollCameraOptions
   ) => void;
+  scrollToBounds: (
+    bounds: BoardBounds,
+    animate?: boolean,
+    options?: ScrollCameraOptions
+  ) => void;
   scrollToOverview: (animate?: boolean) => void;
+  sceneToViewport: (
+    sceneX: number,
+    sceneY: number
+  ) => { x: number; y: number } | null;
   getElementsStageAnchor: (ids: string[]) => StageAnchorPoint | null;
   dropVoiceStickyNote: (
     text: string,
@@ -137,6 +146,7 @@ export default function ExcalidrawCanvasInner({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const isProgrammaticRef = useRef(false);
+  const programmaticTimerRef = useRef<number | null>(null);
   const lastFingerprintRef = useRef<string>("");
   const lastViewportKeyRef = useRef<string>("");
   const viewportRafRef = useRef<number | null>(null);
@@ -169,6 +179,9 @@ export default function ExcalidrawCanvasInner({
     return () => {
       if (viewportRafRef.current !== null) {
         window.cancelAnimationFrame(viewportRafRef.current);
+      }
+      if (programmaticTimerRef.current !== null) {
+        window.clearTimeout(programmaticTimerRef.current);
       }
       cancelCameraAnimation();
     };
@@ -287,15 +300,19 @@ export default function ExcalidrawCanvasInner({
         );
         const merged = [...aiElements, ...preservedStudent];
         isProgrammaticRef.current = true;
+        if (programmaticTimerRef.current !== null) {
+          window.clearTimeout(programmaticTimerRef.current);
+        }
         lastFingerprintRef.current = computeElementsFingerprint(merged);
         api.updateScene({
           elements: merged as unknown as Parameters<
             ExcalidrawImperativeAPI["updateScene"]
           >[0]["elements"],
         });
-        window.setTimeout(() => {
+        programmaticTimerRef.current = window.setTimeout(() => {
           isProgrammaticRef.current = false;
-        }, 120);
+          programmaticTimerRef.current = null;
+        }, 140);
       },
 
       replaceSceneElements: (elements, appState) => {
@@ -303,6 +320,9 @@ export default function ExcalidrawCanvasInner({
         if (!api) return;
         cancelCameraAnimation();
         isProgrammaticRef.current = true;
+        if (programmaticTimerRef.current !== null) {
+          window.clearTimeout(programmaticTimerRef.current);
+        }
         lastFingerprintRef.current = computeElementsFingerprint(elements);
         api.updateScene({
           elements: elements as unknown as Parameters<
@@ -322,9 +342,62 @@ export default function ExcalidrawCanvasInner({
             ExcalidrawImperativeAPI["updateScene"]
           >[0]["appState"],
         });
-        window.setTimeout(() => {
+        programmaticTimerRef.current = window.setTimeout(() => {
           isProgrammaticRef.current = false;
-        }, 140);
+          programmaticTimerRef.current = null;
+        }, 160);
+      },
+
+      scrollToBounds: (bounds, animate = true, options) => {
+        const api = apiRef.current;
+        if (!api) return;
+        try {
+          const appState = api.getAppState();
+          const pad = options?.padding ?? 88;
+          const fitted = zoomToFitBounds({
+            bounds: [
+              bounds.x - pad,
+              bounds.y - pad,
+              bounds.x + bounds.width + pad,
+              bounds.y + bounds.height + pad,
+            ],
+            appState,
+            fitToViewport: true,
+            viewportZoomFactor: options?.viewportZoomFactor ?? 0.86,
+            minZoom: options?.minZoom ?? 0.72,
+            maxZoom: options?.maxZoom ?? 1.12,
+            canvasOffsets: { top: 56, bottom: 28, left: 24, right: 24 },
+          });
+          const nextState = fitted.appState as {
+            scrollX: number;
+            scrollY: number;
+            zoom: { value: number };
+          };
+          animateCameraTo(
+            nextState.scrollX,
+            nextState.scrollY,
+            nextState.zoom.value,
+            animate,
+            options?.duration ?? 520
+          );
+        } catch {
+          // Non-fatal camera fallback
+        }
+      },
+
+      sceneToViewport: (sceneX, sceneY) => {
+        const api = apiRef.current;
+        const host = hostRef.current;
+        if (!api || !host) return null;
+        const appState = api.getAppState();
+        const pt = sceneCoordsToViewportCoords({ sceneX, sceneY }, appState);
+        const x = pt.x - appState.offsetLeft;
+        const y = pt.y - appState.offsetTop;
+        const rect = host.getBoundingClientRect();
+        if (x < -40 || x > rect.width + 40 || y < -40 || y > rect.height + 40) {
+          return null;
+        }
+        return { x, y };
       },
 
       scrollToElements: (ids, animate = true, options) => {

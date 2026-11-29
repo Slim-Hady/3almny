@@ -1,5 +1,10 @@
 export const EXCALIDRAW_SCHEMA_VERSION = "1.0" as const;
-export const EXCALIDRAW_PLAN_PROMPT_VERSION = "excalidraw_plan_v3" as const;
+export const EXCALIDRAW_PLAN_PROMPT_VERSION = "excalidraw_plan_v4" as const;
+/**
+ * Bump whenever the deterministic layout compiler changes so cached
+ * `compiled` bundles stored in ExcalidrawPlan.planJson are recompiled on read.
+ */
+export const EXCALIDRAW_LAYOUT_VERSION = "board_v4_notebook_pen" as const;
 export const EXCALIDRAW_QA_PROMPT_VERSION = "excalidraw_qa_v2" as const;
 export const EXCALIDRAW_GRADE_PROMPT_VERSION = "excalidraw_grade_v1" as const;
 
@@ -26,11 +31,14 @@ export const EXCALIDRAW_LIMITS = {
   MAX_QA_MINI_NODES: 3,
   MIN_KEY_CRITERIA: 2,
   MAX_KEY_CRITERIA: 5,
-  MAX_NODE_LABEL_LENGTH: 48,
-  MAX_NODE_SUBLABEL_LENGTH: 72,
-  MAX_EDGE_LABEL_LENGTH: 28,
+  MAX_NODE_LABEL_LENGTH: 56,
+  MAX_NODE_SUBLABEL_LENGTH: 115,
+  MAX_EDGE_LABEL_LENGTH: 32,
+  MAX_STEP_TITLE_LENGTH: 72,
+  MAX_BOARD_NOTES_PER_STEP: 4,
+  MAX_BOARD_NOTE_LENGTH: 170,
   MAX_SPOKEN_LINE_LENGTH: 1300,
-  MAX_KEY_TAKEAWAY_LENGTH: 200,
+  MAX_KEY_TAKEAWAY_LENGTH: 220,
   MAX_QUESTION_LENGTH: 600,
   MAX_TRANSCRIPT_LENGTH: 10000,
   MAX_TRANSCRIPT_ENTRIES: 200,
@@ -44,8 +52,8 @@ export const EXCALIDRAW_LIMITS = {
 /**
  * Super-Organized 3-Column Master Whiteboard Grid (pixels in Excalidraw scene space).
  * - Col 1 (0..140): Left Chapter Index Spine
- * - Col 2 (180..1360): Main Teaching Lane (fixed 1180px width)
- * - Col 3 (1480..1920): Dedicated Right Margin Q&A Lane (+120px clear gutter)
+ * - Col 2 (180..1420): Main Teaching Lane (1240px width — Diagram + Ruled Tutor's Notes)
+ * - Col 3 (1540..2000): Dedicated Right Margin Q&A / Guided-Check Lane (+120px clear gutter)
  */
 export const BOARD_GRID = {
   startY: 60,
@@ -57,19 +65,19 @@ export const BOARD_GRID = {
   },
   col2: {
     x: 180,
-    endX: 1360,
-    width: 1180,
-    innerPadding: 72,
-    headerHeight: 68,
-    takeawayHeight: 64,
+    endX: 1420,
+    width: 1240,
+    innerPadding: 74,
+    headerHeight: 72,
+    takeawayHeight: 68,
     topicGapY: 220,
-    minNodeGapX: 132,
-    minNodeGapY: 96,
+    minNodeGapX: 156,
+    minNodeGapY: 116,
   },
   col3: {
-    x: 1480,
-    endX: 1920,
-    width: 440,
+    x: 1540,
+    endX: 2000,
+    width: 460,
     gutterX: 120,
     qaGapY: 40,
   },
@@ -225,6 +233,26 @@ export type ExcalidrawHandwrittenNoteKind =
   | "plain_english"
   | "exam_trap";
 
+/**
+ * Kinds of handwritten lines the tutor writes in the ruled "Tutor's Notes"
+ * section of each topic (what a private mentor actually writes on paper).
+ */
+export const EXCALIDRAW_BOARD_NOTE_KINDS = [
+  "point",
+  "definition",
+  "example",
+  "formula",
+  "why",
+  "warning",
+] as const;
+
+export type ExcalidrawBoardNoteKind = (typeof EXCALIDRAW_BOARD_NOTE_KINDS)[number];
+
+export interface ExcalidrawBoardNoteSpec {
+  text: string;
+  kind: ExcalidrawBoardNoteKind;
+}
+
 export interface ExcalidrawPencilMarkSpec {
   targetNodeId: string;
   kind: ExcalidrawPencilMarkKind;
@@ -259,7 +287,14 @@ export interface ExcalidrawEdgeSpec {
 
 export interface ExcalidrawStepSpec {
   stepId: string;
+  /** Short 2–6 word handwritten heading for this step in the Tutor's Notes section. */
+  title?: string;
   spokenLine: string;
+  /**
+   * 2–4 complete, study-ready sentences the tutor WRITES with the pen while
+   * speaking (definitions, why, examples, formulas, exam traps).
+   */
+  boardNotes?: ExcalidrawBoardNoteSpec[];
   almyMood: ExcalidrawPlanStepMood;
   nodes: ExcalidrawNodeSpec[];
   edges: ExcalidrawEdgeSpec[];
@@ -316,6 +351,7 @@ export type ExcalidrawElementSource =
   | "ai_plan"
   | "ai_takeaway"
   | "ai_qa"
+  | "ai_feedback"
   | "student_voice"
   | "student";
 
@@ -325,8 +361,18 @@ export interface ExcalidrawCustomData {
   stepId?: string;
   qaId?: string;
   nodeId?: string;
-  role?: "doodle" | "pencil_mark" | "handwritten_note";
+  role?: ExcalidrawElementRole;
 }
+
+export type ExcalidrawElementRole =
+  | "doodle"
+  | "pencil_mark"
+  | "handwritten_note"
+  | "edge_label"
+  | "notes_paper"
+  | "notes_heading"
+  | "board_note"
+  | "feedback";
 
 export interface ExcalidrawBoundElementRef {
   id: string;
@@ -409,10 +455,16 @@ export interface CompiledExcalidrawElement {
 
 export interface CompiledStepSlice {
   stepId: string;
+  /** Short handwritten heading (e.g. "1.2 · Broker forwards messages"). */
+  title?: string;
   spokenLine: string;
   almyMood: AlmyStageMood;
   elementIds: string[];
   focusBounds: BoardBounds;
+  /** Diagram-only bounds (nodes, arrows, marks) for the pen-follow camera. */
+  diagramBounds?: BoardBounds;
+  /** Bounds of this step's block in the ruled Tutor's Notes section. */
+  notesBounds?: BoardBounds;
 }
 
 export interface CompiledTopicLayout {
@@ -434,6 +486,8 @@ export interface CompiledTopicLayout {
 }
 
 export interface CompiledExcalidrawBundle {
+  /** Layout compiler version; stale bundles are recompiled on read. */
+  layoutVersion?: string;
   elements: CompiledExcalidrawElement[];
   topics: CompiledTopicLayout[];
   totalBounds: BoardBounds;
@@ -662,7 +716,8 @@ export function isAiExcalidrawElement(
     source === "ai_frame" ||
     source === "ai_plan" ||
     source === "ai_takeaway" ||
-    source === "ai_qa"
+    source === "ai_qa" ||
+    source === "ai_feedback"
   );
 }
 

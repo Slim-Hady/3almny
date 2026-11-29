@@ -10,18 +10,22 @@ import {
   ChevronDown,
   Download,
   Expand,
+  FastForward,
   HelpCircle,
   Layers,
   Map as MapIcon,
   Mic,
   MicOff,
+  PenLine,
   Presentation,
   RefreshCw,
   RotateCcw,
+  Send,
   Shrink,
   Sparkles,
   Trash2,
   Type,
+  X,
 } from "lucide-react";
 import {
   ExcalidrawCanvas,
@@ -33,6 +37,10 @@ import {
   AlmyLiveTutorOverlay,
   type TutorVoiceStatus,
 } from "@/components/excalidraw/AlmyLiveTutorOverlay";
+import {
+  AlmyPenCursor,
+  type ViewportPenCursor,
+} from "@/components/excalidraw/AlmyPenCursor";
 import {
   AlmyTutorPopup,
   type AlmyPopupState,
@@ -55,7 +63,16 @@ import {
   gradeExcalidrawSubmission,
   saveExcalidrawSession,
 } from "@/lib/excalidraw/client";
-import { buildTeachBackOutlineElements } from "@/lib/excalidraw/layout";
+import {
+  allocateGuidedCheckPadSlot,
+  buildMentorFeedbackBoardElements,
+  buildTeachBackOutlineElements,
+} from "@/lib/excalidraw/layout";
+import {
+  buildPenDrawSequence,
+  samplePenSequenceAt,
+  type PenTipState,
+} from "@/lib/excalidraw/pen-engine";
 import {
   cancelTutorSpeech,
   getSavedTutorVoice,
@@ -70,10 +87,12 @@ import {
   type TutorVoiceId,
 } from "@/lib/excalidraw/speech";
 import {
+  BOARD_GRID,
   createEmptyExcalidrawSessionsMap,
   EXCALIDRAW_PALETTE,
   isStudentExcalidrawElement,
   type AlmyStageMood,
+  type BoardBounds,
   type CompiledExcalidrawBundle,
   type CompiledExcalidrawElement,
   type CompiledTopicLayout,
@@ -195,7 +214,8 @@ function collectRevealedAiElements(
   topicIndex: number,
   stepIndex: number,
   qaBoxes: ExcalidrawQaEntry[],
-  partialNewStepIds?: string[]
+  partialNewStepIds?: string[],
+  extraBoardElements: CompiledExcalidrawElement[] = []
 ): CompiledExcalidrawElement[] {
   const ids: string[] = [];
 
@@ -247,80 +267,78 @@ function collectRevealedAiElements(
     }
   }
 
+  for (const el of extraBoardElements) {
+    if (!seen.has(el.id)) {
+      seen.add(el.id);
+      ordered.push(el);
+    }
+  }
+
   return ordered;
 }
 
-/**
- * Splits a step's elementIds into 4 Private-TA micro-draw beats:
- * 1. Core node shapes & sketched doodles
- * 2. Connector arrows & flow labels
- * 3. Hand-drawn pencil/highlighter freedraw marks (underlines, circles, stars)
- * 4. Unboxed Virgil handwritten TA margin notes & curved pencil pointers
- */
-function buildMicroDrawBatches(
-  stepElementIds: string[],
-  elementMap: Map<string, CompiledExcalidrawElement>
-): string[][] {
-  if (stepElementIds.length <= 2) return [stepElementIds];
+const COVERAGE_STOPWORDS = new Set([
+  "about",
+  "after",
+  "again",
+  "being",
+  "between",
+  "clearly",
+  "concept",
+  "core",
+  "correctly",
+  "explain",
+  "explains",
+  "from",
+  "have",
+  "identifies",
+  "into",
+  "main",
+  "more",
+  "other",
+  "should",
+  "shows",
+  "student",
+  "that",
+  "their",
+  "them",
+  "then",
+  "these",
+  "they",
+  "this",
+  "through",
+  "under",
+  "using",
+  "what",
+  "when",
+  "where",
+  "which",
+  "while",
+  "with",
+]);
 
-  const batchShapes: string[] = [];
-  const batchArrows: string[] = [];
-  const batchPencil: string[] = [];
-  const batchNotes: string[] = [];
-  const boundTextByContainer = new Map<string, string[]>();
-
-  for (const id of stepElementIds) {
-    const el = elementMap.get(id);
-    if (el?.type === "text" && el.containerId) {
-      const list = boundTextByContainer.get(el.containerId) ?? [];
-      list.push(id);
-      boundTextByContainer.set(el.containerId, list);
-    }
-  }
-
-  const assigned = new Set<string>();
-  for (const id of stepElementIds) {
-    if (assigned.has(id)) continue;
-    const el = elementMap.get(id);
-    if (!el) continue;
-    if (el.type === "text" && el.containerId) continue;
-
-    const role = el.customData?.role;
-    if (role === "handwritten_note") {
-      batchNotes.push(id);
-      assigned.add(id);
-    } else if (role === "pencil_mark") {
-      batchPencil.push(id);
-      assigned.add(id);
-    } else if (el.type === "arrow" || el.type === "line") {
-      batchArrows.push(id);
-      assigned.add(id);
-      for (const txtId of boundTextByContainer.get(id) ?? []) {
-        batchArrows.push(txtId);
-        assigned.add(txtId);
-      }
-    } else {
-      batchShapes.push(id);
-      assigned.add(id);
-      for (const txtId of boundTextByContainer.get(id) ?? []) {
-        batchShapes.push(txtId);
-        assigned.add(txtId);
-      }
-    }
-  }
-
-  for (const id of stepElementIds) {
-    if (!assigned.has(id)) {
-      batchShapes.push(id);
-    }
-  }
-
-  const batches: string[][] = [];
-  if (batchShapes.length > 0) batches.push(batchShapes);
-  if (batchArrows.length > 0) batches.push(batchArrows);
-  if (batchPencil.length > 0) batches.push(batchPencil);
-  if (batchNotes.length > 0) batches.push(batchNotes);
-  return batches.length > 0 ? batches : [stepElementIds];
+function computeTeachCriteriaCoverage(
+  topics: CompiledTopicLayout[],
+  spokenText: string
+): Array<{ label: string; covered: boolean }> {
+  const lower = spokenText.toLowerCase();
+  const criteria = topics.flatMap((t) =>
+    topics.length > 1 ? t.keyCriteria.slice(0, 2) : t.keyCriteria
+  );
+  return criteria.slice(0, 6).map((criterion) => {
+    const keywords = criterion
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 4 && !COVERAGE_STOPWORDS.has(w));
+    const uniqueKw = Array.from(new Set(keywords));
+    const hits = uniqueKw.filter((kw) => lower.includes(kw)).length;
+    const threshold = uniqueKw.length <= 2 ? 1 : 2;
+    return {
+      label: criterion.length > 44 ? `${criterion.slice(0, 41)}...` : criterion,
+      covered: uniqueKw.length > 0 && hits >= threshold,
+    };
+  });
 }
 
 /**
@@ -422,6 +440,9 @@ export function ExcalidrawStudio({
   const canvasHandleRef = useRef<ExcalidrawCanvasHandle | null>(null);
   const speechCtrlRef = useRef<SpeechController | null>(null);
   const microDrawTimersRef = useRef<number[]>([]);
+  const penRafRef = useRef<number | null>(null);
+  const penFinishCallbackRef = useRef<(() => void) | null>(null);
+  const penTipSceneRef = useRef<PenTipState | null>(null);
   const anchorTimersRef = useRef<number[]>([]);
   const autosaveTimerRef = useRef<number | null>(null);
   const dictationRef = useRef<DictationHandle | null>(null);
@@ -457,6 +478,33 @@ export function ExcalidrawStudio({
   const [sparkleTrigger, setSparkleTrigger] = useState(0);
   const [roamOnBoard, setRoamOnBoard] = useState(true);
   const [stageAnchor, setStageAnchor] = useState<StageAnchorPoint | null>(null);
+  const [penCursor, setPenCursor] = useState<ViewportPenCursor | null>(null);
+
+  // Per-mode dynamic mentor board artifacts (Guided Check sketch pads + Mentor Review cards)
+  const [extraBoardElsByMode, setExtraBoardElsByMode] = useState<
+    Record<ExcalidrawModeKey, CompiledExcalidrawElement[]>
+  >({
+    LIVE_TUTOR: [],
+    GUIDED_CHECK: [],
+    TEACH_BACK: [],
+  });
+  const extraBoardElsRef = useRef(extraBoardElsByMode);
+  useEffect(() => {
+    extraBoardElsRef.current = extraBoardElsByMode;
+  }, [extraBoardElsByMode]);
+
+  // Mode 2.2 Guided Check on-board sketching banner state
+  const [guidedSketchCheck, setGuidedSketchCheck] = useState<{
+    topicNumber: number;
+    topicTitle: string;
+    question: string;
+    hasNextTopic: boolean;
+    padBounds: BoardBounds;
+  } | null>(null);
+  const [guidedBoardAnswerDraft, setGuidedBoardAnswerDraft] = useState("");
+  const [guidedBoardListening, setGuidedBoardListening] = useState(false);
+  const [guidedBoardGrading, setGuidedBoardGrading] = useState(false);
+  const [guidedBoardError, setGuidedBoardError] = useState<string | null>(null);
 
   const [isOverview, setIsOverview] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -521,6 +569,15 @@ export function ExcalidrawStudio({
     setChosenStartMode("LIVE_TUTOR");
     setCanvasReady(false);
     setStageAnchor(null);
+    setPenCursor(null);
+    setGuidedSketchCheck(null);
+    setGuidedBoardAnswerDraft("");
+    setGuidedBoardError(null);
+    setExtraBoardElsByMode({
+      LIVE_TUTOR: [],
+      GUIDED_CHECK: [],
+      TEACH_BACK: [],
+    });
     setDraftsByScope({});
     teachBackInitializedRef.current = false;
   }, [lectureId]);
@@ -548,7 +605,7 @@ export function ExcalidrawStudio({
   const isWalkthroughMode =
     activeMode === "LIVE_TUTOR" || activeMode === "GUIDED_CHECK";
 
-  // Pinned left-side speaking outline for Mode 2.3 Teach It Back (locked, non-destructive)
+  // Pinned left-side speaking outline + organized right-side Topic Sketch Pads for Mode 2.3 Teach It Back
   const teachOutlineElements = useMemo(() => {
     if (topics.length === 0) return [];
     return buildTeachBackOutlineElements({
@@ -559,6 +616,18 @@ export function ExcalidrawStudio({
       elementLookup: elementMap,
     });
   }, [elementMap, lectureTitle, selectedTeachTopics, teachScope, topics]);
+
+  // Live Mentor Checklist Coverage for Mode 2.3 Teach It Back
+  const teachCriteriaCoverage = useMemo(() => {
+    if (activeMode !== "TEACH_BACK" || topics.length === 0) return [];
+    const activeTeachTopics =
+      teachScope === "whole_lecture"
+        ? topics
+        : topics.filter((t) => selectedTeachTopics.includes(t.topicNumber));
+    const chosen =
+      activeTeachTopics.length > 0 ? activeTeachTopics : topics.slice(0, 1);
+    return computeTeachCriteriaCoverage(chosen, explanationDraft);
+  }, [activeMode, explanationDraft, selectedTeachTopics, teachScope, topics]);
 
   // Hydrate per-mode sessions & default Teach It Back topic selection when sessionData arrives
   useEffect(() => {
@@ -604,6 +673,152 @@ export function ExcalidrawStudio({
     microDrawTimersRef.current = [];
   }, []);
 
+  const stopPenAnimation = useCallback((commitFinal = false) => {
+    if (penRafRef.current !== null) {
+      window.cancelAnimationFrame(penRafRef.current);
+      penRafRef.current = null;
+    }
+    const finish = penFinishCallbackRef.current;
+    penFinishCallbackRef.current = null;
+    penTipSceneRef.current = null;
+    setPenCursor(null);
+    if (commitFinal && finish) {
+      finish();
+    }
+  }, []);
+
+  const projectCurrentPenTip = useCallback(() => {
+    const tip = penTipSceneRef.current;
+    const handle = canvasHandleRef.current;
+    if (!tip || !handle) {
+      setPenCursor(null);
+      return;
+    }
+    const vp = handle.sceneToViewport(tip.sceneX, tip.sceneY);
+    if (!vp) {
+      setPenCursor(null);
+      return;
+    }
+    setPenCursor({
+      x: vp.x,
+      y: vp.y,
+      color: tip.color,
+      mode: tip.mode,
+      phaseLabel: tip.phaseLabel,
+      active: tip.active,
+    });
+  }, []);
+
+  /**
+   * Drives live, stroke-by-stroke & word-by-word pen writing on the real Excalidraw canvas!
+   * Throttled to ~28fps scene updates so Excalidraw renders smoothly without CPU spikes.
+   */
+  const runPenAnimation = useCallback(
+    (params: {
+      baseElements: CompiledExcalidrawElement[];
+      animatedElements: CompiledExcalidrawElement[];
+      rate?: number;
+      maxDurationMs?: number;
+      onEnterNotesZone?: () => void;
+      onComplete?: () => void;
+    }) => {
+      const handle = canvasHandleRef.current;
+      if (!handle) return;
+
+      stopPenAnimation(false);
+      const {
+        baseElements,
+        animatedElements,
+        maxDurationMs = 6600,
+        onEnterNotesZone,
+        onComplete,
+      } = params;
+
+      const commitAll = () => {
+        const seen = new Set<string>();
+        const merged: CompiledExcalidrawElement[] = [];
+        for (const el of [...baseElements, ...animatedElements]) {
+          if (!seen.has(el.id)) {
+            seen.add(el.id);
+            merged.push(el);
+          }
+        }
+        handle.updateSceneNonDestructive(merged);
+        penTipSceneRef.current = null;
+        setPenCursor(null);
+        setSparkleTrigger((n) => n + 1);
+        onComplete?.();
+      };
+
+      if (prefersReduced || animatedElements.length === 0) {
+        commitAll();
+        return;
+      }
+
+      const seq = buildPenDrawSequence(animatedElements, {
+        rate: params.rate ?? rateRef.current,
+        maxDurationMs,
+      });
+
+      if (seq.segments.length === 0) {
+        commitAll();
+        return;
+      }
+
+      penFinishCallbackRef.current = commitAll;
+      const startedAt = performance.now();
+      let lastPushAt = -999;
+      let enteredNotes = false;
+
+      const tick = (now: number) => {
+        const liveHandle = canvasHandleRef.current;
+        if (!liveHandle) {
+          penRafRef.current = null;
+          penFinishCallbackRef.current = null;
+          penTipSceneRef.current = null;
+          setPenCursor(null);
+          return;
+        }
+
+        const elapsed = now - startedAt;
+        if (elapsed >= seq.totalDurationMs) {
+          penRafRef.current = null;
+          penFinishCallbackRef.current = null;
+          commitAll();
+          return;
+        }
+
+        // Throttle Excalidraw scene updates to ~28fps (~36ms) for crisp smoothness
+        if (now - lastPushAt >= 36) {
+          lastPushAt = now;
+          const frame = samplePenSequenceAt(seq, elapsed);
+
+          if (!enteredNotes && frame.activeZone === "notes") {
+            enteredNotes = true;
+            onEnterNotesZone?.();
+          }
+
+          const seen = new Set<string>();
+          const merged: CompiledExcalidrawElement[] = [];
+          for (const el of [...baseElements, ...frame.elements]) {
+            if (!seen.has(el.id)) {
+              seen.add(el.id);
+              merged.push(el);
+            }
+          }
+          liveHandle.updateSceneNonDestructive(merged);
+          penTipSceneRef.current = frame.penTip;
+          projectCurrentPenTip();
+        }
+
+        penRafRef.current = window.requestAnimationFrame(tick);
+      };
+
+      penRafRef.current = window.requestAnimationFrame(tick);
+    },
+    [prefersReduced, projectCurrentPenTip, stopPenAnimation]
+  );
+
   const clearAnchorTimers = useCallback(() => {
     for (const id of anchorTimersRef.current) {
       window.clearTimeout(id);
@@ -625,8 +840,9 @@ export function ExcalidrawStudio({
     setVoiceStatus("idle");
   }, []);
 
-  // Refresh 3almny's pure borderless pixel sprite coordinates beside the active whiteboard box
+  // Refresh 3almny's pure borderless pixel sprite + live pen cursor projection on pan/zoom
   const refreshStageAnchor = useCallback(() => {
+    projectCurrentPenTip();
     if (!isWalkthroughMode || !roamOnBoard || isOverview || !canvasReady) {
       setStageAnchor(null);
       return;
@@ -645,6 +861,7 @@ export function ExcalidrawStudio({
     elementMap,
     isOverview,
     isWalkthroughMode,
+    projectCurrentPenTip,
     roamOnBoard,
     stepIndex,
   ]);
@@ -671,16 +888,19 @@ export function ExcalidrawStudio({
   useEffect(() => {
     if (!isVisible) {
       setIsPlaying(false);
+      stopPenAnimation(true);
       clearQaAutoReturnTimer();
       stopSpeech();
       dictationRef.current?.stop();
       setIsListeningDock(false);
+      setGuidedBoardListening(false);
     }
-  }, [clearQaAutoReturnTimer, isVisible, stopSpeech]);
+  }, [clearQaAutoReturnTimer, isVisible, stopPenAnimation, stopSpeech]);
 
   useEffect(() => {
     return () => {
       clearMicroDrawTimers();
+      stopPenAnimation(false);
       clearAnchorTimers();
       clearQaAutoReturnTimer();
       stopSpeech();
@@ -693,6 +913,7 @@ export function ExcalidrawStudio({
     clearAnchorTimers,
     clearMicroDrawTimers,
     clearQaAutoReturnTimer,
+    stopPenAnimation,
     stopSpeech,
   ]);
 
@@ -763,7 +984,7 @@ export function ExcalidrawStudio({
     [isDemoMode, persistSessionNow, sessionPhase]
   );
 
-  // Render progressive reveal on the real Excalidraw canvas (used by BOTH Live Tutor & Guided Check)
+  // Render progressive pen-written reveal on the real Excalidraw canvas (Modes 1 & 2)
   const renderWalkthroughStep = useCallback(
     (
       targetTopicIdx: number,
@@ -772,6 +993,7 @@ export function ExcalidrawStudio({
         stagger?: boolean;
         scroll?: boolean;
         qaOverride?: ExcalidrawQaEntry[];
+        extraOverride?: CompiledExcalidrawElement[];
       } = {}
     ) => {
       const handle = canvasHandleRef.current;
@@ -781,31 +1003,56 @@ export function ExcalidrawStudio({
       if (!topic || !slice) return;
 
       clearMicroDrawTimers();
-      const modeQaList =
-        activeMode === "GUIDED_CHECK"
-          ? sessions.GUIDED_CHECK.qaBoxes
-          : sessions.LIVE_TUTOR.qaBoxes;
-      const qaList = options.qaOverride ?? modeQaList;
-      const shouldStagger = options.stagger && !prefersReduced;
+      stopPenAnimation(false);
+      const modeKey: ExcalidrawModeKey =
+        activeMode === "GUIDED_CHECK" ? "GUIDED_CHECK" : "LIVE_TUTOR";
+      const qaList = options.qaOverride ?? sessions[modeKey].qaBoxes;
+      const extraEls =
+        options.extraOverride ?? extraBoardElsRef.current[modeKey] ?? [];
+      const shouldAnimatePen = options.stagger && !prefersReduced;
       const stepFocusIds = resolveStepFocusIds(topic, targetStepIdx, elementMap);
 
-      if (!shouldStagger) {
+      if (!shouldAnimatePen) {
         const revealed = collectRevealedAiElements(
           compiled,
           elementMap,
           targetTopicIdx,
           targetStepIdx,
-          qaList
+          qaList,
+          undefined,
+          extraEls
         );
         handle.updateSceneNonDestructive(revealed);
         setSparkleTrigger((n) => n + 1);
         if (options.scroll !== false) {
           window.setTimeout(() => {
-            handle.scrollToElements(stepFocusIds, true, {
-              minZoom: 0.78,
-              maxZoom: 1.15,
-              padding: 92,
-            });
+            if (slice.diagramBounds && slice.notesBounds) {
+              const combined: BoardBounds = {
+                x: Math.min(slice.diagramBounds.x, slice.notesBounds.x),
+                y: Math.min(slice.diagramBounds.y, slice.notesBounds.y),
+                width:
+                  Math.max(
+                    slice.diagramBounds.x + slice.diagramBounds.width,
+                    slice.notesBounds.x + slice.notesBounds.width
+                  ) - Math.min(slice.diagramBounds.x, slice.notesBounds.x),
+                height:
+                  Math.max(
+                    slice.diagramBounds.y + slice.diagramBounds.height,
+                    slice.notesBounds.y + slice.notesBounds.height
+                  ) - Math.min(slice.diagramBounds.y, slice.notesBounds.y),
+              };
+              handle.scrollToBounds(combined, true, {
+                minZoom: 0.68,
+                maxZoom: 1.05,
+                padding: 72,
+              });
+            } else {
+              handle.scrollToElements(stepFocusIds, true, {
+                minZoom: 0.74,
+                maxZoom: 1.12,
+                padding: 88,
+              });
+            }
             scheduleAnchorRefreshes();
           }, 50);
         } else {
@@ -814,34 +1061,53 @@ export function ExcalidrawStudio({
         return;
       }
 
-      const batches = buildMicroDrawBatches(slice.elementIds, elementMap);
-      const accumulatedNewIds: string[] = [];
+      // Base scene BEFORE this step's pen strokes land (frame + ruled notebook paper + previous steps)
+      const baseElements = collectRevealedAiElements(
+        compiled,
+        elementMap,
+        targetTopicIdx,
+        targetStepIdx,
+        qaList,
+        [],
+        extraEls
+      );
 
-      batches.forEach((batch, batchIdx) => {
-        const timerId = window.setTimeout(() => {
-          accumulatedNewIds.push(...batch);
-          const revealed = collectRevealedAiElements(
-            compiled,
-            elementMap,
-            targetTopicIdx,
-            targetStepIdx,
-            qaList,
-            [...accumulatedNewIds]
-          );
-          handle.updateSceneNonDestructive(revealed);
-          setSparkleTrigger((n) => n + 1);
-          if (batchIdx === batches.length - 1) {
-            if (options.scroll !== false) {
-              handle.scrollToElements(stepFocusIds, true, {
-                minZoom: 0.78,
-                maxZoom: 1.15,
-                padding: 92,
-              });
-            }
-            scheduleAnchorRefreshes();
+      // Current step elements to draw live with the animated mentor pen!
+      const animatedElements = slice.elementIds
+        .map((id) => elementMap.get(id))
+        .filter((el): el is CompiledExcalidrawElement => Boolean(el));
+
+      // Paint base frame immediately & frame the diagram area where the pen begins sketching
+      handle.updateSceneNonDestructive(baseElements);
+      if (options.scroll !== false) {
+        const initialTarget = slice.diagramBounds ?? slice.focusBounds;
+        handle.scrollToBounds(initialTarget, true, {
+          minZoom: 0.76,
+          maxZoom: 1.12,
+          padding: 84,
+          duration: 420,
+        });
+      }
+
+      runPenAnimation({
+        baseElements,
+        animatedElements,
+        rate: rateRef.current,
+        maxDurationMs: 6400,
+        onEnterNotesZone: () => {
+          // Gently glide camera down to frame the ruled Tutor's Notes as the pen begins writing!
+          if (options.scroll !== false && slice.notesBounds) {
+            handle.scrollToBounds(slice.notesBounds, true, {
+              minZoom: 0.78,
+              maxZoom: 1.08,
+              padding: 76,
+              duration: 520,
+            });
           }
-        }, batchIdx * 180);
-        microDrawTimersRef.current.push(timerId);
+        },
+        onComplete: () => {
+          scheduleAnchorRefreshes();
+        },
       });
     },
     [
@@ -850,9 +1116,10 @@ export function ExcalidrawStudio({
       compiled,
       elementMap,
       prefersReduced,
+      runPenAnimation,
       scheduleAnchorRefreshes,
-      sessions.GUIDED_CHECK.qaBoxes,
-      sessions.LIVE_TUTOR.qaBoxes,
+      sessions,
+      stopPenAnimation,
     ]
   );
 
@@ -925,8 +1192,9 @@ export function ExcalidrawStudio({
     const savedStudentOnly = sessions.TEACH_BACK.elements.filter(
       (el) => !el.isDeleted && isStudentExcalidrawElement(el)
     );
+    const savedExtras = extraBoardElsRef.current.TEACH_BACK ?? [];
     handle.replaceSceneElements(
-      [...teachOutlineElements, ...savedStudentOnly],
+      [...teachOutlineElements, ...savedExtras, ...savedStudentOnly],
       {
         viewBackgroundColor: EXCALIDRAW_PALETTE.warmPaper,
         gridSize: 20,
@@ -934,16 +1202,19 @@ export function ExcalidrawStudio({
       }
     );
     window.setTimeout(() => {
-      handle.scrollToElements(["tb_outline_panel", "tb_sketch_hint"], false, {
-        minZoom: 0.78,
-        maxZoom: 0.96,
+      const firstPadId = topics[0]
+        ? `tb_pad_t${topics[0].topicNumber}_box`
+        : "tb_sketch_hint";
+      handle.scrollToElements(["tb_outline_panel", firstPadId], false, {
+        minZoom: 0.68,
+        maxZoom: 0.94,
         padding: 36,
       });
     }, 60);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canvasReady, compiled, modeConfirmed, activeMode]);
 
-  // Effect C: Non-destructively update ONLY the left speaking outline when scope/topics change
+  // Effect C: Non-destructively update ONLY the left speaking outline & sketch pads when scope/topics change
   // NEVER touches or wipes live student drawings on the Teach It Back board!
   useEffect(() => {
     if (
@@ -955,7 +1226,10 @@ export function ExcalidrawStudio({
     ) {
       return;
     }
-    canvasHandleRef.current?.updateSceneNonDestructive(teachOutlineElements);
+    canvasHandleRef.current?.updateSceneNonDestructive([
+      ...teachOutlineElements,
+      ...(extraBoardElsRef.current.TEACH_BACK ?? []),
+    ]);
   }, [activeMode, canvasReady, compiled, modeConfirmed, teachOutlineElements]);
 
   // Playback Neural TTS narration effect for BOTH LIVE_TUTOR & GUIDED_CHECK
@@ -1082,12 +1356,15 @@ export function ExcalidrawStudio({
       if (nextMode === activeMode) return;
       const handle = canvasHandleRef.current;
 
-      // Stop playback & mic before switching
+      // Stop playback, pen animation & mic before switching
       setIsPlaying(false);
+      stopPenAnimation(true);
       clearQaAutoReturnTimer();
       stopSpeech();
       dictationRef.current?.stop();
       setIsListeningDock(false);
+      setGuidedBoardListening(false);
+      setGuidedSketchCheck(null);
       setPopup({ kind: "none" });
       setDockNotice(null);
       setIsOverview(false);
@@ -1127,7 +1404,9 @@ export function ExcalidrawStudio({
           elementMap,
           topicIndex,
           stepIndex,
-          savedTarget.qaBoxes
+          savedTarget.qaBoxes,
+          undefined,
+          extraBoardElsRef.current[nextMode] ?? []
         );
         const studentTarget = savedTarget.elements.filter(
           (el) => !el.isDeleted && isStudentExcalidrawElement(el)
@@ -1147,6 +1426,7 @@ export function ExcalidrawStudio({
       persistSessionNow,
       sessions,
       stepIndex,
+      stopPenAnimation,
       stopSpeech,
       topicIndex,
     ]
@@ -1388,20 +1668,31 @@ export function ExcalidrawStudio({
         }));
 
         if (isWalkthroughMode) {
-          renderWalkthroughStep(topicIndex, stepIndex, {
-            stagger: false,
-            scroll: false,
-            qaOverride: nextQaBoxes,
+          const baseBeforeQa = collectRevealedAiElements(
+            compiled,
+            elementMap,
+            topicIndex,
+            stepIndex,
+            existingQas,
+            undefined,
+            extraBoardElsRef.current[targetModeKey] ?? []
+          );
+          // Glide camera smoothly onto the Col 3 Lavender Q&A slot & write it live with the pen!
+          canvasHandleRef.current?.scrollToBounds(res.marginBounds, true, {
+            minZoom: 0.82,
+            maxZoom: 1.1,
+            padding: 84,
+            duration: 420,
           });
-          // Glide camera smoothly onto the newly placed Col 3 Lavender Q&A card ONLY
-          window.setTimeout(() => {
-            canvasHandleRef.current?.scrollToElements(
-              res.qaEntry.elements.map((el) => el.id),
-              true,
-              { minZoom: 0.85, maxZoom: 1.12, padding: 84 }
-            );
-            scheduleAnchorRefreshes();
-          }, 120);
+          runPenAnimation({
+            baseElements: baseBeforeQa,
+            animatedElements: res.qaEntry.elements,
+            rate: rateRef.current,
+            maxDurationMs: 3600,
+            onComplete: () => {
+              scheduleAnchorRefreshes();
+            },
+          });
         }
 
         setCustomCaption(res.ccLine);
@@ -1473,6 +1764,7 @@ export function ExcalidrawStudio({
       lectureId,
       renderWalkthroughStep,
       returnFromQaToActiveStep,
+      runPenAnimation,
       scheduleAnchorRefreshes,
       sessions,
       stepIndex,
@@ -1482,17 +1774,154 @@ export function ExcalidrawStudio({
     ]
   );
 
-  // Submit Written Question inside Mode 2.2 Guided Check Pop-up -> inline AI grading!
+  // Mode 2.2 Guided Check: Pin an on-board "Your Turn" sketch pad in Col 3 & minimize popup
+  const handleStartGuidedBoardSketch = useCallback(() => {
+    if (!activeTopic || !compiled) return;
+    stopPenAnimation(true);
+    clearQaAutoReturnTimer();
+    stopSpeech();
+
+    const existingQas = sessions.GUIDED_CHECK.qaBoxes;
+    const existingExtras = extraBoardElsRef.current.GUIDED_CHECK ?? [];
+    const col3BottomY = Math.max(
+      existingQas.reduce(
+        (m, qa) => Math.max(m, qa.marginBounds.y + qa.marginBounds.height),
+        0
+      ),
+      existingExtras.reduce((m, el) => Math.max(m, el.y + el.height), 0)
+    );
+
+    const question =
+      activeTopic.guidedCheckPrompt ||
+      activeTopic.writtenCheck?.question ||
+      `Sketch and explain ${activeTopic.title} in your own words.`;
+
+    const pad = allocateGuidedCheckPadSlot({
+      topicNumber: activeTopic.topicNumber,
+      topicTitle: activeTopic.title,
+      challengePrompt: question,
+      topicFrameBounds: activeTopic.frameBounds,
+      existingCol3BottomY: col3BottomY,
+    });
+
+    const filteredExtras = existingExtras.filter(
+      (el) => !el.id.startsWith(`gc_pad_t${activeTopic.topicNumber}_`)
+    );
+    const nextExtras = [...filteredExtras, ...pad.elements];
+    setExtraBoardElsByMode((prev) => ({
+      ...prev,
+      GUIDED_CHECK: nextExtras,
+    }));
+
+    const revealed = collectRevealedAiElements(
+      compiled,
+      elementMap,
+      topicIndex,
+      stepIndex,
+      existingQas,
+      undefined,
+      nextExtras
+    );
+    canvasHandleRef.current?.updateSceneNonDestructive(revealed);
+    canvasHandleRef.current?.scrollToBounds(pad.bounds, true, {
+      minZoom: 0.78,
+      maxZoom: 1.04,
+      padding: 64,
+      duration: 480,
+    });
+
+    setPopup({ kind: "none" });
+    setGuidedBoardError(null);
+    setGuidedBoardAnswerDraft("");
+    setGuidedSketchCheck({
+      topicNumber: activeTopic.topicNumber,
+      topicTitle: activeTopic.title,
+      question,
+      hasNextTopic: topicIndex < topics.length - 1,
+      padBounds: pad.bounds,
+    });
+    setAlmyMood("listening");
+  }, [
+    activeTopic,
+    clearQaAutoReturnTimer,
+    compiled,
+    elementMap,
+    sessions.GUIDED_CHECK.qaBoxes,
+    stepIndex,
+    stopPenAnimation,
+    stopSpeech,
+    topicIndex,
+    topics.length,
+  ]);
+
+  const handleToggleGuidedBoardMic = useCallback(() => {
+    if (guidedBoardListening) {
+      dictationRef.current?.stop();
+      dictationRef.current = null;
+      setGuidedBoardListening(false);
+      return;
+    }
+    setGuidedBoardError(null);
+    const handle = startVoiceDictation({
+      onStart: () => setGuidedBoardListening(true),
+      onFinal: (chunk) => {
+        const clean = chunk.trim();
+        if (!clean) return;
+        setGuidedBoardAnswerDraft((prev) =>
+          prev.trim() ? `${prev.trim()} ${clean}` : clean
+        );
+      },
+      onError: (msg) => {
+        setGuidedBoardError(msg);
+        setGuidedBoardListening(false);
+      },
+      onEnd: () => {
+        setGuidedBoardListening(false);
+        dictationRef.current = null;
+      },
+    });
+    dictationRef.current = handle;
+  }, [guidedBoardListening]);
+
+  // Submit Written / On-Board Sketch Check in Mode 2.2 Guided Check -> Multimodal Grading + Board Pen Review!
   const handleSubmitWrittenCheck = useCallback(
-    async (answer: string, question: string) => {
-      if (!activeTopic || !answer.trim()) return;
+    async (
+      answer: string,
+      question: string,
+      options: { fromBoardBanner?: boolean } = {}
+    ) => {
+      if (!activeTopic || !compiled) return;
+      dictationRef.current?.stop();
+      setGuidedBoardListening(false);
+
+      const handle = canvasHandleRef.current;
+      const elementSummary = handle?.getStudentElementSummary() ?? [];
+      const cleanedAnswer = answer.trim();
+      if (!cleanedAnswer && elementSummary.length === 0) {
+        if (options.fromBoardBanner) {
+          setGuidedBoardError(
+            "Sketch on the green pad or speak/type a short explanation first!"
+          );
+        }
+        return;
+      }
 
       setAlmyMood("thinking");
-      setPopup((prev) =>
-        prev.kind === "guided_check"
-          ? { ...prev, gradingWritten: true, writtenError: null }
-          : prev
-      );
+      setGuidedBoardError(null);
+      if (options.fromBoardBanner) {
+        setGuidedBoardGrading(true);
+      } else {
+        setPopup((prev) =>
+          prev.kind === "guided_check"
+            ? { ...prev, gradingWritten: true, writtenError: null }
+            : prev
+        );
+      }
+
+      const boardPngBase64 =
+        !isDemoMode && (options.fromBoardBanner || elementSummary.length > 0)
+          ? await handle?.exportPngBase64()
+          : undefined;
 
       const reqBody = {
         mode: "GUIDED_CHECK" as const,
@@ -1500,8 +1929,9 @@ export function ExcalidrawStudio({
         topicNumber: activeTopic.topicNumber,
         topicNumbers: [activeTopic.topicNumber],
         checkQuestion: question,
-        transcript: answer.trim(),
-        elementSummary: [],
+        boardPngBase64,
+        transcript: cleanedAnswer,
+        elementSummary,
       };
 
       try {
@@ -1522,17 +1952,76 @@ export function ExcalidrawStudio({
           },
         }));
 
-        setAlmyMood(res.grade.almyMood);
-        setPopup((prev) =>
-          prev.kind === "guided_check"
-            ? {
-                ...prev,
-                gradingWritten: false,
-                writtenGrade: res.grade,
-                writtenError: null,
-              }
-            : prev
+        // Write a real handwritten Mentor Review Card onto Column 3 with the live pen!
+        const existingQas = sessions.GUIDED_CHECK.qaBoxes;
+        const prevExtras = (extraBoardElsRef.current.GUIDED_CHECK ?? []).filter(
+          (el) => !el.id.startsWith(`gc_fb_t${activeTopic.topicNumber}_`)
         );
+        const col3BottomY = Math.max(
+          activeTopic.frameBounds.y,
+          existingQas.reduce(
+            (m, qa) => Math.max(m, qa.marginBounds.y + qa.marginBounds.height),
+            0
+          ),
+          prevExtras.reduce((m, el) => Math.max(m, el.y + el.height), 0)
+        );
+        const feedbackAnchorY =
+          col3BottomY > activeTopic.frameBounds.y
+            ? col3BottomY + 28
+            : activeTopic.frameBounds.y;
+
+        const feedbackCard = buildMentorFeedbackBoardElements({
+          feedbackId: `gc_fb_t${activeTopic.topicNumber}`,
+          topicNumber: activeTopic.topicNumber,
+          topicTitle: activeTopic.title,
+          grade: res.grade,
+          anchorX: BOARD_GRID.col3.x,
+          anchorY: feedbackAnchorY,
+          width: BOARD_GRID.col3.width,
+        });
+
+        const baseBeforeFeedback = collectRevealedAiElements(
+          compiled,
+          elementMap,
+          topicIndex,
+          stepIndex,
+          existingQas,
+          undefined,
+          prevExtras
+        );
+        const nextExtras = [...prevExtras, ...feedbackCard.elements];
+        setExtraBoardElsByMode((prev) => ({
+          ...prev,
+          GUIDED_CHECK: nextExtras,
+        }));
+
+        canvasHandleRef.current?.scrollToBounds(feedbackCard.bounds, true, {
+          minZoom: 0.78,
+          maxZoom: 1.06,
+          padding: 72,
+          duration: 460,
+        });
+        runPenAnimation({
+          baseElements: baseBeforeFeedback,
+          animatedElements: feedbackCard.elements,
+          rate: rateRef.current,
+          maxDurationMs: 3600,
+        });
+
+        setAlmyMood(res.grade.almyMood);
+        setGuidedSketchCheck(null);
+        setGuidedBoardGrading(false);
+        setPopup({
+          kind: "guided_check",
+          topicNumber: activeTopic.topicNumber,
+          topicTitle: activeTopic.title,
+          mcq: activeTopic.quickPopCheck ?? null,
+          written: activeTopic.writtenCheck ?? buildFallbackWrittenCheck(activeTopic),
+          hasNextTopic: topicIndex < topics.length - 1,
+          gradingWritten: false,
+          writtenGrade: res.grade,
+          writtenError: null,
+        });
 
         if (!isMuted) {
           stopSpeech();
@@ -1551,16 +2040,35 @@ export function ExcalidrawStudio({
         const msg =
           err instanceof ExcalidrawApiError
             ? err.message
-            : "3almny couldn't grade your written answer right now. Please try again!";
+            : "3almny couldn't grade your answer right now. Please try again!";
         setAlmyMood("hint");
-        setPopup((prev) =>
-          prev.kind === "guided_check"
-            ? { ...prev, gradingWritten: false, writtenError: msg }
-            : prev
-        );
+        setGuidedBoardGrading(false);
+        if (options.fromBoardBanner) {
+          setGuidedBoardError(msg);
+        } else {
+          setPopup((prev) =>
+            prev.kind === "guided_check"
+              ? { ...prev, gradingWritten: false, writtenError: msg }
+              : prev
+          );
+        }
       }
     },
-    [activeTopic, isDemoMode, isMuted, lectureId, stopSpeech, voiceId]
+    [
+      activeTopic,
+      compiled,
+      elementMap,
+      isDemoMode,
+      isMuted,
+      lectureId,
+      runPenAnimation,
+      sessions.GUIDED_CHECK.qaBoxes,
+      stepIndex,
+      stopSpeech,
+      topicIndex,
+      topics.length,
+      voiceId,
+    ]
   );
 
   // Toggle topic chip inside Mode 2.3 Teach It Back ("Specific Part(s)")
@@ -1687,6 +2195,33 @@ export function ExcalidrawStudio({
         },
       }));
 
+      // Write a real handwritten Mentor Review Card beside the student's sketch pads using the live pen!
+      const feedbackCard = buildMentorFeedbackBoardElements({
+        feedbackId: `tb_fb_${primaryTopicNumber}`,
+        topicNumber: primaryTopicNumber,
+        topicTitle: feedbackTitle,
+        grade: res.grade,
+        anchorX: 1244,
+        anchorY: 76,
+        width: 440,
+      });
+      setExtraBoardElsByMode((prev) => ({
+        ...prev,
+        TEACH_BACK: feedbackCard.elements,
+      }));
+      canvasHandleRef.current?.scrollToBounds(feedbackCard.bounds, true, {
+        minZoom: 0.72,
+        maxZoom: 1.02,
+        padding: 72,
+        duration: 480,
+      });
+      runPenAnimation({
+        baseElements: teachOutlineElements,
+        animatedElements: feedbackCard.elements,
+        rate: rateRef.current,
+        maxDurationMs: 3800,
+      });
+
       setAlmyMood(res.grade.almyMood);
       setPopup({
         kind: "grade_feedback",
@@ -1728,8 +2263,10 @@ export function ExcalidrawStudio({
     isDemoMode,
     isMuted,
     lectureId,
+    runPenAnimation,
     selectedTeachTopics,
     stopSpeech,
+    teachOutlineElements,
     teachScope,
     topics,
     voiceId,
@@ -1742,15 +2279,23 @@ export function ExcalidrawStudio({
     if (!handle) return;
 
     setIsPlaying(false);
+    stopPenAnimation(false);
     clearQaAutoReturnTimer();
     stopSpeech();
     setPopup({ kind: "none" });
+    setGuidedSketchCheck(null);
+    setGuidedBoardAnswerDraft("");
+    setGuidedBoardError(null);
     setExplanationDraft("");
     setDockNotice(null);
 
     if (isWalkthroughMode && compiled) {
       const targetModeKey: ExcalidrawModeKey =
         activeMode === "GUIDED_CHECK" ? "GUIDED_CHECK" : "LIVE_TUTOR";
+      setExtraBoardElsByMode((prev) => ({
+        ...prev,
+        [targetModeKey]: [],
+      }));
       const aiEls = collectRevealedAiElements(
         compiled,
         elementMap,
@@ -1770,7 +2315,11 @@ export function ExcalidrawStudio({
       }));
       void persistSessionNow(targetModeKey, { snapshot: snap, qaBoxes: [] });
     } else {
-      // Keep the helpful left speaking outline; wipe ONLY student sketches & active draft
+      // Keep the helpful left speaking outline & organized sketch pads; wipe student sketches, feedback & active draft
+      setExtraBoardElsByMode((prev) => ({
+        ...prev,
+        TEACH_BACK: [],
+      }));
       handle.replaceSceneElements(teachOutlineElements, {
         viewBackgroundColor: EXCALIDRAW_PALETTE.warmPaper,
         gridSize: 20,
@@ -1790,6 +2339,7 @@ export function ExcalidrawStudio({
     activeMode,
     clearQaAutoReturnTimer,
     compiled,
+    stopPenAnimation,
     elementMap,
     isWalkthroughMode,
     persistSessionNow,
@@ -2597,6 +3147,37 @@ export function ExcalidrawStudio({
             ) : null}
           </AnimatePresence>
 
+          {/* Live Mentor Checklist Coverage pills (auto-checks key points as student speaks/types!) */}
+          {teachCriteriaCoverage.length > 0 ? (
+            <div
+              data-testid="teach-live-checklist"
+              className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[#E8E0D0] pt-2"
+            >
+              <span className="font-mono text-[10px] font-bold text-[#57534E]">
+                MENTOR CHECKLIST (
+                {teachCriteriaCoverage.filter((c) => c.covered).length}/
+                {teachCriteriaCoverage.length}):
+              </span>
+              {teachCriteriaCoverage.map((item, idx) => (
+                <span
+                  key={`cov_${idx}`}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                    item.covered
+                      ? "border-[#18181B] bg-[#B8E0A8] text-[#18181B]"
+                      : "border-[#D8CFC0] bg-[#FAF6EE] text-[#57534E]"
+                  }`}
+                >
+                  {item.covered ? (
+                    <CheckCircle2 className="h-3 w-3 shrink-0 text-[#15803D]" />
+                  ) : (
+                    <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#D8CFC0]" />
+                  )}
+                  <span className="max-w-[200px] truncate">{item.label}</span>
+                </span>
+              ))}
+            </div>
+          ) : null}
+
           {dockNotice ? (
             <p
               role="alert"
@@ -2627,6 +3208,146 @@ export function ExcalidrawStudio({
             scheduleAutosave(activeMode, snapshot, topicIndex, stepIndex)
           }
         />
+
+        {/* Live Animated 3almny Pen / Highlighter Cursor writing directly on the whiteboard */}
+        <AlmyPenCursor cursor={penCursor} />
+
+        {/* Compact Top-Right "Finish Sketch" pill while the pen is actively drawing */}
+        <AnimatePresence>
+          {penCursor ? (
+            <motion.button
+              key="skip-pen-btn"
+              type="button"
+              data-testid="excalidraw-finish-sketch-btn"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              onClick={() => stopPenAnimation(true)}
+              className="btn-tactile pointer-events-auto absolute top-3 right-3 z-25 rounded-full bg-[#FFFDF8] px-3 py-1.5 font-mono text-[11px] font-bold text-[#18181B]"
+            >
+              <FastForward className="h-3.5 w-3.5 text-[#E86F51]" />
+              <span>Finish Sketch</span>
+            </motion.button>
+          ) : null}
+        </AnimatePresence>
+
+        {/* Non-Blocking Floating On-Board Guided Check Sketch Banner (Mode 2.2) */}
+        <AnimatePresence>
+          {guidedSketchCheck ? (
+            <motion.div
+              key="guided-sketch-banner"
+              data-testid="guided-sketch-board-banner"
+              initial={{ opacity: 0, y: -12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              className="pointer-events-auto absolute top-3 right-3 left-3 z-30 mx-auto max-w-2xl rounded-xl border-2 border-[#18181B] bg-[#FFFDF8]/95 p-3 shadow-[4px_4px_0px_#18181B] backdrop-blur-sm"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-[4px] border border-[#18181B] bg-[#B8E0A8] px-2 py-0.5 font-mono text-[10px] font-bold text-[#18181B]">
+                      <PenLine className="h-3 w-3" />
+                      YOUR TURN · SKETCH ON THE GREEN PAD
+                    </span>
+                    <span className="font-mono text-[10px] font-bold text-[#57534E]">
+                      Topic {String(guidedSketchCheck.topicNumber).padStart(2, "0")}
+                    </span>
+                  </div>
+                  <p className="mt-1 font-display text-xs leading-snug font-bold text-[#18181B] sm:text-sm">
+                    {guidedSketchCheck.question}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dictationRef.current?.stop();
+                    setGuidedBoardListening(false);
+                    setGuidedSketchCheck(null);
+                    if (activeTopic) {
+                      openGuidedCheckPopup(
+                        activeTopic,
+                        guidedSketchCheck.hasNextTopic
+                      );
+                    }
+                  }}
+                  aria-label="Return to Guided Check popup"
+                  className="cursor-pointer rounded p-1 text-[#57534E] hover:bg-[#FAF6EE] hover:text-[#18181B]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  data-testid="guided-board-note-input"
+                  value={guidedBoardAnswerDraft}
+                  onChange={(e) => {
+                    setGuidedBoardAnswerDraft(e.target.value);
+                    if (guidedBoardError) setGuidedBoardError(null);
+                  }}
+                  placeholder="Optional: speak or add a 1-sentence note to go with your sketch..."
+                  className="input-tactile min-w-[200px] flex-1 bg-[#FAF6EE] py-1.5 text-xs"
+                />
+                {sttSupported ? (
+                  <button
+                    type="button"
+                    data-testid="guided-board-mic-btn"
+                    onClick={handleToggleGuidedBoardMic}
+                    className={`btn-tactile rounded-lg px-2.5 py-1.5 font-mono text-[11px] font-bold ${
+                      guidedBoardListening
+                        ? "bg-[#22C55E] text-[#18181B]"
+                        : "bg-[#F4D37B] text-[#18181B]"
+                    }`}
+                  >
+                    {guidedBoardListening ? (
+                      <>
+                        <MicOff className="h-3.5 w-3.5" />
+                        <span>Stop</span>
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="h-3.5 w-3.5" />
+                        <span>Speak</span>
+                      </>
+                    )}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  data-testid="guided-board-submit-btn"
+                  disabled={guidedBoardGrading}
+                  onClick={() =>
+                    void handleSubmitWrittenCheck(
+                      guidedBoardAnswerDraft,
+                      guidedSketchCheck.question,
+                      { fromBoardBanner: true }
+                    )
+                  }
+                  className="btn-tactile rounded-lg bg-[#E86F51] px-3 py-1.5 font-mono text-[11px] font-bold text-[#FFFDF8]"
+                >
+                  {guidedBoardGrading ? (
+                    <AlmyInlineLoader
+                      sentence="Grading sketch..."
+                      size="xs"
+                      showDots={false}
+                    />
+                  ) : (
+                    <>
+                      <Send className="h-3.5 w-3.5" />
+                      <span>Grade My Sketch</span>
+                    </>
+                  )}
+                </button>
+              </div>
+              {guidedBoardError ? (
+                <p className="mt-1.5 font-mono text-[10.5px] font-semibold text-[#991B1B]">
+                  {guidedBoardError}
+                </p>
+              ) : null}
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
 
         {/* Docked Bottom-Left Chalk-Ledge Controls + Pure Floating 3almny Pixel Sprite */}
         <AlmyLiveTutorOverlay
@@ -2720,6 +3441,11 @@ export function ExcalidrawStudio({
             clearQaAutoReturnTimer();
           }}
           onOpenAskFromPopCheck={handleOpenPauseAndAsk}
+          onStartBoardSketchCheck={
+            activeMode === "GUIDED_CHECK"
+              ? handleStartGuidedBoardSketch
+              : undefined
+          }
           onSubmitQuestion={(q) => void handleSubmitQuestion(q)}
           onSubmitWrittenCheck={(ans, q) =>
             void handleSubmitWrittenCheck(ans, q)

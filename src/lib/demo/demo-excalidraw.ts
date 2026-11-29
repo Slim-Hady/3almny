@@ -1,3 +1,4 @@
+import { compileExcalidrawPlan } from "@/lib/excalidraw/layout";
 import {
   BOARD_GRID,
   createEmptyExcalidrawSessionsMap,
@@ -1642,7 +1643,7 @@ function getCompiledDemoBundle(lectureId: string): CompiledExcalidrawBundle | nu
   if (!plan) return null;
   const cached = COMPILED_DEMO_CACHE.get(lectureId);
   if (cached) return cached;
-  const compiled = compileDemoTeachingPlan(plan);
+  const compiled = compileExcalidrawPlan(plan);
   COMPILED_DEMO_CACHE.set(lectureId, compiled);
   return compiled;
 }

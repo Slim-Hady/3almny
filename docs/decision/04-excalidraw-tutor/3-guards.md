@@ -1,9 +1,11 @@
 # FR-4: Excalidraw Whiteboard Tutor — Guards & Edge Cases
 
 ## 1. Layout & Canvas Guards (Software — Deterministic)
-- **Bounding-Box Collision Guard:** Tracks occupied `(x, y, w, h)` frames for `Topic 01, 02, 03...`; places every Q&A box in a guaranteed free right-margin slot beside the active topic frame (never overlapping AI notes or student drawings!).
-- **Text-Wrap & Length Guard:** Clips/wraps Excalidraw labels (`max 60 chars` per box) so text never overflows borders.
-- **Auto-Save Guard:** Debounced save every 5 seconds + immediate save after each AI step, Q&A box, or grade so page reload/Wi-Fi drop never loses work.
+- **Doodle-Aware AABB Repulsion & Zero-Overlap Audit (`auditCompiledBoardOverlaps`):** Reserves vertical headroom for perched doodles and underlines during node placement, places every arrow label as a detached warm-paper pill via 2-stage radial collision search against ALL nodes, doodles, arrow shafts, and sibling labels, and auto-promotes crowded diagram callouts into the ruled Tutor's Notes pad so words never overlap arrows or each other.
+- **Layout Version Auto-Recompile (`EXCALIDRAW_LAYOUT_VERSION`):** `extractPlanAndCompiled()` automatically recompiles stale cached `planJson` bundles on read so existing lectures immediately inherit the ruled notebook layout and zero-overlap fixes with zero AI cost.
+- **Clarity & Board-Notes Invariant (`checkExcalidrawPlanInvariants`):** Flags plans with missing `boardNotes[]` or >50% vague sublabel-less nodes on Attempt-2 remediation; deterministic fallback synthesizes crisp ruled notes from `spokenLine` for legacy/demo plans.
+- **Bounding-Box Collision Guard (Col 3):** Tracks occupied `(x, y, w, h)` frames for `Topic 01, 02, 03...`; places every Q&A box, Guided Check sketch pad, and Mentor Review card in a guaranteed free right-margin slot beside the active topic frame (never overlapping AI notes or student drawings!).
+- **Auto-Save Guard:** Debounced save + non-destructive student-stroke isolation (`isAiExcalidrawElement`, including `ai_feedback`) so live pen frames and mentor review cards never overwrite or pollute student drawings.
 
 ## 2. AI & Rubric Consistency Guards
 - **Score Math Guard:** Software verifies `readinessScore === accuracy + coverage + logic + clarity` (recomputes if LLM arithmetic is off by 1–2 points!).

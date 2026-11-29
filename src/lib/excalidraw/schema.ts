@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  EXCALIDRAW_BOARD_NOTE_KINDS,
   EXCALIDRAW_DOODLES,
   EXCALIDRAW_LIMITS,
   EXCALIDRAW_MODES,
@@ -82,9 +83,28 @@ export const ExcalidrawHandwrittenNoteSpecSchema = z.object({
     .default("plain_english"),
 });
 
+export const ExcalidrawBoardNoteSpecSchema = z.object({
+  text: z.string().trim().min(1).max(240),
+  kind: z
+    .enum(EXCALIDRAW_BOARD_NOTE_KINDS)
+    .catch("point")
+    .default("point"),
+});
+
 export const ExcalidrawStepSpecSchema = z.object({
   stepId: z.string().trim().min(1).max(64),
+  title: z
+    .string()
+    .trim()
+    .max(110)
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
   spokenLine: z.string().trim().min(1).max(1400),
+  boardNotes: z
+    .array(ExcalidrawBoardNoteSpecSchema)
+    .max(6)
+    .optional()
+    .catch(undefined),
   almyMood: z
     .enum(["explaining", "formula_gold", "question", "pop_quiz"])
     .catch("explaining")

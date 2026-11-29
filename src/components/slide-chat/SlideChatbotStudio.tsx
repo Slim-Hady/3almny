@@ -50,6 +50,7 @@ import {
 } from "@/components/math/MathRenderer";
 import {
   cancelTutorSpeech,
+  getSavedTutorVoice,
   isSttSupported,
   speakTutorLine,
   startVoiceDictation,
@@ -100,9 +101,27 @@ interface FloatingAskPill {
 
 function stripMarkdownForSpeech(raw: string): string {
   return raw
+    // Replace fenced code blocks with a brief spoken cue
+    .replace(/```[\s\S]*?```/g, ". See the code example on screen. ")
+    // Replace display math blocks cleanly
     .replace(/\$\$[\s\S]+?\$\$/g, " equation ")
-    .replace(/\$[^$]+\$/g, (m) => m.slice(1, -1))
-    .replace(/[*_`#>-]+/g, " ")
+    .replace(/\\\[[\s\S]+?\\\]/g, " equation ")
+    // Unwrap inline math delimiters
+    .replace(/\\\(([\s\S]+?)\\\)/g, "$1")
+    .replace(/\$([^$\n]+)\$/g, "$1")
+    // Convert markdown links [label](url) -> label
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    // Remove markdown table separator rows & clean table pipes into natural pauses
+    .replace(/^\|?[\s:-]+(\|[\s:-]+)+\|?$/gm, " ")
+    .replace(/\|/g, ", ")
+    // Strip markdown heading hashes, list markers, blockquote arrows, and emphasis tokens
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^\s*>\s?/gm, "")
+    .replace(/^\s*(?:[-•*]|\d+[.)])\s+/gm, "")
+    .replace(/(\*\*\*|\*\*|__|~~|[*_`])/g, "")
+    // Turn line breaks into sentence pauses
+    .replace(/\n+/g, ". ")
+    .replace(/\.\s*\./g, ".")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -266,6 +285,10 @@ export function SlideChatbotStudio({
 
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [preparingSpeechMsgId, setPreparingSpeechMsgId] = useState<string | null>(
+    null
+  );
+  const [speechNotice, setSpeechNotice] = useState<string | null>(null);
 
   const [sttSupported, setSttSupported] = useState<boolean>(false);
   const [listening, setListening] = useState<boolean>(false);
@@ -580,25 +603,48 @@ export function SlideChatbotStudio({
 
   const handleToggleSpeech = useCallback(
     (msg: SlideChatMessageDto) => {
-      if (speakingMsgId === msg.id) {
+      setSpeechNotice(null);
+      if (speakingMsgId === msg.id || preparingSpeechMsgId === msg.id) {
         speechControllerRef.current?.stop();
         cancelTutorSpeech();
         setSpeakingMsgId(null);
+        setPreparingSpeechMsgId(null);
         return;
       }
 
       speechControllerRef.current?.stop();
       setSpeakingMsgId(msg.id);
+      setPreparingSpeechMsgId(null);
 
       const cleanText = stripMarkdownForSpeech(msg.content);
       speechControllerRef.current = speakTutorLine({
         text: cleanText,
+        voice: getSavedTutorVoice(),
+        onLoadingStart: () => {
+          setPreparingSpeechMsgId(msg.id);
+        },
+        onStart: () => {
+          setPreparingSpeechMsgId((current) =>
+            current === msg.id ? null : current
+          );
+          setSpeakingMsgId(msg.id);
+        },
+        onError: (friendlyMsg) => {
+          setPreparingSpeechMsgId((current) =>
+            current === msg.id ? null : current
+          );
+          setSpeakingMsgId((current) => (current === msg.id ? null : current));
+          setSpeechNotice(friendlyMsg);
+        },
         onEnd: () => {
+          setPreparingSpeechMsgId((current) =>
+            current === msg.id ? null : current
+          );
           setSpeakingMsgId((current) => (current === msg.id ? null : current));
         },
       });
     },
-    [speakingMsgId]
+    [preparingSpeechMsgId, speakingMsgId]
   );
 
   const handleCopyMessage = useCallback((msg: SlideChatMessageDto) => {
@@ -1428,6 +1474,7 @@ export function SlideChatbotStudio({
                   const isUser = msg.role === "user";
                   const isLatestAssistant =
                     !isUser && idx === messages.length - 1;
+                  const isPreparingSpeech = preparingSpeechMsgId === msg.id;
                   const isSpeaking = speakingMsgId === msg.id;
                   const isCopied = copiedMsgId === msg.id;
 
@@ -1516,12 +1563,19 @@ export function SlideChatbotStudio({
                               type="button"
                               onClick={() => handleToggleSpeech(msg)}
                               className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold transition-colors ${
-                                isSpeaking
-                                  ? "border-[#18181B] bg-[#E86F51] text-[#FFFDF8]"
-                                  : "border-[#D8CFC0] bg-[#FAF6EE] text-[#57534E] hover:border-[#18181B] hover:text-[#18181B]"
+                                isPreparingSpeech
+                                  ? "border-[#18181B] bg-[#F4D37B] text-[#18181B]"
+                                  : isSpeaking
+                                    ? "border-[#18181B] bg-[#E86F51] text-[#FFFDF8]"
+                                    : "border-[#D8CFC0] bg-[#FAF6EE] text-[#57534E] hover:border-[#18181B] hover:text-[#18181B]"
                               }`}
                             >
-                              {isSpeaking ? (
+                              {isPreparingSpeech ? (
+                                <>
+                                  <span className="inline-block h-2 w-2 animate-ping rounded-full bg-[#E86F51]" />
+                                  <span>Preparing voice...</span>
+                                </>
+                              ) : isSpeaking ? (
                                 <>
                                   <Square className="h-2.5 w-2.5 fill-current" />
                                   <span>Stop</span>
@@ -1578,6 +1632,21 @@ export function SlideChatbotStudio({
                     className="font-mono text-xs font-bold text-[#18181B]"
                   />
                 </div>
+              </div>
+            ) : null}
+
+            {/* Inline Speech Notice (if neural TTS couldn't connect) */}
+            {speechNotice ? (
+              <div className="flex items-center justify-between gap-2 rounded-xl border-[1.5px] border-[#18181B] bg-[#FEF6DF] px-3.5 py-2 font-mono text-[11px] font-bold text-[#18181B]">
+                <span>{speechNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setSpeechNotice(null)}
+                  className="cursor-pointer rounded p-0.5 hover:bg-[#F4D37B]"
+                  aria-label="Dismiss voice notice"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
             ) : null}
 
