@@ -13,12 +13,30 @@ function getGeminiApiKey(): string {
   return (process.env.GEMINI_API_KEY ?? "").trim();
 }
 
-function parseRetryDelayMs(bodyText: string): number | undefined {
+export function parseGeminiRetryDelayMs(bodyText: string): number | undefined {
   const retryMatch = bodyText.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i);
   if (!retryMatch) return undefined;
   const seconds = Number.parseFloat(retryMatch[1]);
   if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
   return Math.min(20_000, Math.ceil(seconds * 1000));
+}
+
+export function extractGeminiErrorMessage(bodyText: string): string {
+  try {
+    const parsed = JSON.parse(bodyText) as {
+      error?: { message?: unknown; status?: unknown };
+    };
+    const status =
+      typeof parsed.error?.status === "string" ? parsed.error.status : "";
+    const message =
+      typeof parsed.error?.message === "string"
+        ? parsed.error.message.replace(/\s+/g, " ").trim()
+        : "";
+    const detail = [status, message].filter(Boolean).join(": ");
+    return detail.slice(0, 400) || "Gemini returned no error details.";
+  } catch {
+    return "Gemini returned a non-JSON error response.";
+  }
 }
 
 function sleep(ms: number): Promise<void> {
@@ -82,9 +100,21 @@ export async function callGemini(
   };
 
   const totalTimeoutMs = request.timeoutMs ?? 60_000;
-  const idleTimeoutMs = Math.min(90_000, totalTimeoutMs);
+  const requestDeadline = Date.now() + totalTimeoutMs;
+  const maxAttempts = 3;
 
-  for (let attempt = 0; attempt <= 1; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const remainingTimeoutMs = requestDeadline - Date.now();
+    if (remainingTimeoutMs <= 0) {
+      return {
+        ok: false,
+        status: 504,
+        retryable: true,
+        errorCode: "GEMINI_TOTAL_TIMEOUT",
+        message: "Gemini request exceeded its total time limit.",
+      };
+    }
+
     const attemptStart = Date.now();
     try {
       const response = await ipv4HttpsRequest({
@@ -96,26 +126,34 @@ export async function callGemini(
           "x-goog-api-key": apiKey,
         },
         body: JSON.stringify(payload),
-        timeoutMs: idleTimeoutMs,
-        totalTimeoutMs,
+        timeoutMs: Math.min(90_000, remainingTimeoutMs),
+        totalTimeoutMs: remainingTimeoutMs,
         retries: 0,
       });
 
       if (!response.ok) {
-        const retryAfterMs = parseRetryDelayMs(response.text);
+        const retryAfterMs = parseGeminiRetryDelayMs(response.text);
         const isTransient =
           response.status === 429 ||
           response.status === 503 ||
           response.status >= 500;
-
-        if (
+        const retry503 = response.status === 503 && attempt < maxAttempts - 1;
+        const retryWithProviderDelay =
           isTransient &&
           attempt === 0 &&
           typeof retryAfterMs === "number" &&
-          retryAfterMs <= 5_000
-        ) {
-          await sleep(retryAfterMs);
-          continue;
+          retryAfterMs <= 5_000;
+
+        if (retry503 || retryWithProviderDelay) {
+          const backoffMs =
+            retryAfterMs ?? Math.min(1_000 * 2 ** attempt, 3_000);
+          if (Date.now() + backoffMs < requestDeadline) {
+            console.warn(
+              `[Gemini] HTTP ${response.status} for ${request.model}; retry ${attempt + 1}/${maxAttempts} in ${backoffMs}ms. ${extractGeminiErrorMessage(response.text)}`
+            );
+            await sleep(backoffMs);
+            continue;
+          }
         }
 
         return {
@@ -124,7 +162,7 @@ export async function callGemini(
           retryable: isTransient || response.status === 408,
           retryAfterMs,
           errorCode: `GEMINI_HTTP_${response.status}`,
-          message: `Gemini API returned HTTP ${response.status}.`,
+          message: `Gemini API returned HTTP ${response.status}: ${extractGeminiErrorMessage(response.text)}`,
         };
       }
 

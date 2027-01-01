@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { resolveTaskRoute } from "@/lib/ai/routes";
+import {
+  extractGeminiErrorMessage,
+  parseGeminiRetryDelayMs,
+} from "@/lib/ai/providers/gemini";
 
 const originalProvider = process.env.AI_PROVIDER;
 const originalGeminiModel = process.env.GEMINI_MODEL;
@@ -40,7 +44,18 @@ try {
     /Invalid AI provider configuration/
   );
 
-  console.log("AI provider routing tests passed.");
+  assert.equal(
+    parseGeminiRetryDelayMs('{"error":{"details":[{"retryDelay":"2.5s"}]}}'),
+    2_500
+  );
+  assert.equal(
+    extractGeminiErrorMessage(
+      '{"error":{"status":"UNAVAILABLE","message":"Service is overloaded"}}'
+    ),
+    "UNAVAILABLE: Service is overloaded"
+  );
+
+  console.log("AI routing and Gemini error parsing tests passed.");
 } finally {
   restoreEnv("AI_PROVIDER", originalProvider);
   restoreEnv("GEMINI_MODEL", originalGeminiModel);
