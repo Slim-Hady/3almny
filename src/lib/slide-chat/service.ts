@@ -345,7 +345,7 @@ export async function sendSlideChatMessage(
     images: inlineImage ? [inlineImage] : undefined,
     schema: SlideChatAiOutputSchema,
     temperature: 0.25,
-    maxOutputTokens: 2048,
+    maxOutputTokens: 6144,
     allowBestEffortAfterRetry: true,
   });
 

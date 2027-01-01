@@ -62,40 +62,33 @@ Enforcing `AGENTS.md` Invariant #1 (**Single AI Boundary**), FR-3 introduces the
 ### File Layout
 ```text
 src/lib/ai/
-├── types.ts                  # AiTaskName, ModelSpec, InvariantCheck, HarnessResult<T>
-├── routes.ts                 # TASK_ROUTES table + DEV_FREE_MODELS env switch
+├── model-policy.ts           # Hard allowlist: SINGLE_MODEL_SPEC = go:gpt-6-luna
+├── types.ts                  # AiTaskName, ModelSpec (gpt-6-luna only), InvariantCheck, HarnessResult<T>
+├── routes.ts                 # TASK_ROUTES table; every task resolves to gpt-6-luna
 ├── telemetry.ts              # Non-blocking prisma.aiTelemetry.create() writer
 ├── providers/
-│   ├── opencode-go.ts        # Canonical /inference/go/{google/v1beta | openai/v1} adapter
-│   └── gemini-free.ts        # Google AI Studio v1beta adapter (IPv4-safe, retryDelay-aware)
-└── harness.ts                # AIHarness.run<T>() — routing, failover, Zod, invariants, 1x self-heal
+│   └── opencode-go.ts        # OpenCode Go OpenAI Chat Completions SSE adapter
+└── harness.ts                # AIHarness.run<T>() — single-model dispatch, Zod, invariants, 1x self-heal
 ```
 
-### Verified Provider Protocols & Headers
+### Verified Provider Protocol & Headers
 
 | Provider Spec | Endpoint | Auth & Required Headers | Notes |
 | :--- | :--- | :--- | :--- |
-| `go:gemini-4-argon` | `https://opencode.ai/inference/go/google/v1beta/models/gemini-4-argon:generateContent` | `Authorization: Bearer <OPENCODE_API_KEY>`, `x-opencode-session: pdf_<lectureId>`, `User-Agent: 3almny/1.0` | Uses native Gemini `contents` + `generationConfig.responseMimeType: "application/json"`. Never routed to `/openai/v1`. |
-| `go:deepseek-v4.1-flash` | `https://opencode.ai/inference/go/openai/v1/chat/completions` | `Authorization: Bearer <OPENCODE_API_KEY>`, `x-opencode-session: pdf_<lectureId>`, `User-Agent: 3almny/1.0` | Uses OpenAI Chat Completions + `response_format: { type: "json_object" }`. Strips empty-whitespace responses & `<think>` tags if emitted. |
-| `gemini:gemini-2.5-flash` / `gemini:gemini-2.5-flash-lite` | `https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent?key=<GEMINI_API_KEY>` | `Content-Type: application/json` | Reuses our proven `ipv4HttpsRequest()` helper + `thinkingBudget: 0` + `retryDelay` parser from `ocr-slide.ts`. |
+| `go:gpt-6-luna` | `https://opencode.ai/inference/go/openai/v1/chat/completions` | `Authorization: Bearer <OPENCODE_API_KEY>`, `x-opencode-session: pdf_<lectureId>`, `User-Agent: 3almny/1.0` | Uses OpenAI Chat Completions + `response_format: { type: "json_object" }`. Strips `<think>` tags if emitted. This is the only live model endpoint. |
 
-### Task Routing & `DEV_FREE_MODELS` Behavior
+### Task Routing (No `DEV_FREE_MODELS`)
 
 ```ts
 export const TASK_ROUTES = {
-  visual_lesson: {
-    prod: { primary: "go:gemini-4-argon", fallback: "gemini:gemini-2.5-flash" },
-    dev:  { primary: "gemini:gemini-2.5-flash", fallback: "gemini:gemini-2.5-flash-lite" },
-  },
-  checkpoint_grade: {
-    prod: { primary: "go:deepseek-v4.1-flash", fallback: "gemini:gemini-2.5-flash-lite" },
-    dev:  { primary: "gemini:gemini-2.5-flash-lite", fallback: "gemini:gemini-2.5-flash" },
-  },
+  visual_lesson:    { primary: "go:gpt-6-luna", fallback: "go:gpt-6-luna" },
+  checkpoint_grade: { primary: "go:gpt-6-luna", fallback: "go:gpt-6-luna" },
+  // ...every other task is pinned to the same single model.
 } as const;
 ```
 
-- When `process.env.DEV_FREE_MODELS === "true"`, the harness picks the `dev` route (free Gemini API, `$0` OpenCode Go spend).
-- When `DEV_FREE_MODELS === "false"`, the harness picks the `prod` route (`gemini-4-argon` for spatial 2.5D choreography, `deepseek-v4.1-flash` for instant grading) with automatic failover to Gemini Free if OpenCode returns `429`, `5xx`, or times out.
+- `DEV_FREE_MODELS` is ignored. There is no dev route and no free-model route.
+- On `429` / `5xx` / timeout, the harness retries `gpt-6-luna` only. It never fails over to Gemini Free, Gemini 4 Argon, or DeepSeek.
 - Every call logs `{ lectureId, task, promptVersion, model, provider, cacheHit, retries, latencyMs, success, errorCode }` into `AiTelemetry`.
 
 ---

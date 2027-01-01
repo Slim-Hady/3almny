@@ -1,8 +1,8 @@
 export type SummaryModeKey = "DETAILED" | "FAST";
 
 export const SUMMARY_SCHEMA_VERSION = "1.0";
-export const SUMMARY_DETAILED_PROMPT_VERSION = "summary_detailed_v3";
-export const SUMMARY_FAST_PROMPT_VERSION = "summary_fast_v3";
+export const SUMMARY_DETAILED_PROMPT_VERSION = "summary_detailed_v4";
+export const SUMMARY_FAST_PROMPT_VERSION = "summary_fast_v4";
 
 export interface DetailedSummarySection {
   slideNumbers: number[];

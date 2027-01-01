@@ -1,9 +1,8 @@
 # FR-2: PDF Upload & Library — Model
 
-- **Normal Digital PDFs:** **No AI model** (100% local `pdf.js` / `mupdf` parsing — free & instant).
-- **Scanned / Image-Only Slides (`< 30 chars`):**
-  - **Primary:** **`gemini-3.5-flash-lite`** via **Gemini Free API** (**500 RPD free**, native vision) — more than strong enough for accurate slide OCR + full diagram description while costing `$0` of your OpenCode Go cap.
-  - **Fallback:** **`deepseek-v4.1-flash`** via **OpenCode Go** (`$100/mo` cap, native text + image vision) — kicks in automatically if Gemini Free hits its daily limit.
+- **Normal Digital PDFs:** **No AI model** (100% local `pdf.js` parsing — free & instant).
+- **Scanned / Image-Only Slides (`< 30 chars`):** **`gpt-6-luna`** via **OpenCode Go** (native Vision, OpenAI multimodal SSE).
+- **No fallback model:** if `gpt-6-luna` is unavailable, OCR fails with `PROVIDER_UNAVAILABLE`; it never switches to Gemini Free / Argon / DeepSeek.
 
 ## Why
-Using **Gemini Free (`gemini-3.5-flash-lite`)** for OCR keeps your **`gemini-4-argon`** (`$30/mo`) quota 100% reserved for the **hard spatial & grading tasks** (Isometric 2.5D Visual Lesson JSON + Excalidraw Topic Layout & Sketch Grading).
+A single `gpt-6-luna` model handles both text and Vision, so slide OCR uses the same harness policy as every other feature. Batching up to 4 slides per request keeps cost at roughly **~$0.009 per 30-slide lecture**, and parsed slides are cached in PostgreSQL + R2 for `$0` repeat opens.

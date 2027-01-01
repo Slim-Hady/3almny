@@ -2,11 +2,10 @@
 
 | Role | Model | Provider | Why |
 | :--- | :--- | :--- | :--- |
-| **Primary (Prod / Demo)** | **`gemini-4-argon`** | **OpenCode Go** (`$30/mo` cap) | Native **1M context**, **#1 spatial reasoning**, and native **strict JSON Schema** — makes the hackathon demo shine! |
-| **Dev Mode / Backup** | **`gemini-3.5-flash-lite`** (500 RPD) / **`gemini-4-hydrogen`** (20 RPD) | **Gemini Free API** | Flip `DEV_FREE_MODELS=true` in `.env` while coding & testing so you spend **`$0`** of your Argon allowance! |
-| **Fast Check Grader** | **`deepseek-v4.1-flash`** | **OpenCode Go** (`$100/mo` cap) | Instant, super-cheap grading for Draw-to-Unlock checkpoints. |
+| **Visual Lesson Generator** | **`gpt-6-luna`** | **OpenCode Go** | 1M context, text + Vision, and strong structured JSON for 2.5D scene blueprints. |
+| **Checkpoint Grader** | **`gpt-6-luna`** | **OpenCode Go** | Instant, inexpensive short-answer grading through the same harness. |
 
-## Why Keep Argon Here (Instead of Moving 100% to Flash-Lite)?
-- Because every Visual Lesson JSON is **cached per PDF**, generating 1 full lecture takes only **1–2 calls total** (`$30/mo` on OpenCode Go easily covers hundreds of lectures!).
-- Meanwhile, `gemini-3.5-flash-lite` is weaker at multi-step 2.5D spatial choreography, and free `gemini-3.8-flash` / `gemini-4-hydrogen` only allow **20 requests/day**.
-- Using `DEV_FREE_MODELS=true` during dev + `gemini-4-argon` for demo/production gives you **zero wasted tokens AND judge-winning quality**.
+## Policy
+- **No dev-free mode, no backup model.** `DEV_FREE_MODELS` is ignored and `parseModelSpec` rejects any spec other than `go:gpt-6-luna`.
+- Each Visual Lesson is cached per PDF, so a full lecture usually costs **1–2 calls** and repeat opens are **`$0`**.
+- On a `429` / `5xx`, the harness retries `gpt-6-luna` only; it never falls back to Gemini 4 Argon or Gemini Free.

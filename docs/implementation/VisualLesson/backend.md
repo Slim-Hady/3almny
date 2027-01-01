@@ -25,21 +25,18 @@ All FR-3 LLM calls pass through a **Single AI Boundary** — no route handler or
 | File | Responsibility |
 | :--- | :--- |
 | [`src/lib/ai/types.ts`](../../../src/lib/ai/types.ts) | Shared types (`AiTaskName`, `ModelSpec`, `ProviderCallRequest`, `ProviderCallResult`, `HarnessRunOptions`, `HarnessResult`). |
-| [`src/lib/ai/routes.ts`](../../../src/lib/ai/routes.ts) | Central routing table (`TASK_ROUTES`) and `resolveTaskRoute(task)` honoring `DEV_FREE_MODELS`. |
-| [`src/lib/ai/providers/opencode-go.ts`](../../../src/lib/ai/providers/opencode-go.ts) | Canonical OpenCode Go **SSE streaming** adapters for Google v1beta (`go:gemini-4-argon` via `:streamGenerateContent?alt=sse`, `thinkingLevel: "LOW"`) and OpenAI Chat Completions (`go:deepseek-v4.1-flash` via `stream: true`), stripping `<think>` blocks and falling back transparently if plain JSON is returned. |
-| [`src/lib/ai/providers/gemini-free.ts`](../../../src/lib/ai/providers/gemini-free.ts) | Google AI Studio free-tier adapter (`gemini-2.5-flash`, `gemini-2.5-flash-lite`) via IPv4 HTTPS with `responseMimeType: "application/json"`. |
+| [`src/lib/ai/routes.ts`](../../../src/lib/ai/routes.ts) | Central routing table (`TASK_ROUTES`) + `resolveTaskRoute(task)`; every task resolves to `go:gpt-6-luna` only. |
+| [`src/lib/ai/providers/opencode-go.ts`](../../../src/lib/ai/providers/opencode-go.ts) | OpenCode Go **SSE streaming** adapter for OpenAI Chat Completions (`gpt-6-luna` via `stream: true`), stripping `<think>` blocks and accepting plain JSON too. |
 | [`src/lib/ai/telemetry.ts`](../../../src/lib/ai/telemetry.ts) | Non-blocking `recordAiTelemetryNonBlocking()` helper (never blocks or crashes user requests if telemetry insert fails). |
-| [`src/lib/ai/harness.ts`](../../../src/lib/ai/harness.ts) | `AIHarness.run<T>()`: automatic provider failover, JSON extraction, strict Zod schema parsing, domain invariant checks, **1× self-healing remediation retry** (rotating out a candidate that fails schema validation), and telemetry logging. |
+| [`src/lib/ai/harness.ts`](../../../src/lib/ai/harness.ts) | `AIHarness.run<T>()`: single-model dispatch (`gpt-6-luna`), JSON extraction, strict Zod schema parsing, domain invariant checks, **1× self-healing remediation retry**, and telemetry logging. |
 | [`src/lib/http/ipv4-https.ts`](../../../src/lib/http/ipv4-https.ts) | Forced-IPv4 HTTPS client (`family: 4`) supporting both per-chunk socket idle timeout (`timeoutMs`) and hard wall-clock stream cap (`totalTimeoutMs`). |
 
-### Routing & Failover Strategy (`resolveTaskRoute`)
+### Routing Strategy (`resolveTaskRoute`)
 
-- **`DEV_FREE_MODELS=true`:**
-  - `visual_lesson`: `gemini:gemini-2.5-flash` ($0) → `go:gemini-4-argon` (SSE) → `go:deepseek-v4.1-flash` (SSE) → `gemini:gemini-2.5-flash-lite`.
-  - `checkpoint_grade`: `gemini:gemini-2.5-flash-lite` ($0) → `gemini:gemini-2.5-flash` → `go:deepseek-v4.1-flash` → `go:gemini-4-argon`.
-- **`DEV_FREE_MODELS=false` (Production):**
-  - `visual_lesson`: `go:gemini-4-argon` → `gemini:gemini-2.5-flash` → `go:deepseek-v4.1-flash` → `gemini:gemini-2.5-flash-lite`.
-  - `checkpoint_grade`: `go:deepseek-v4.1-flash` → `gemini:gemini-2.5-flash-lite` → `go:gemini-4-argon`.
+- **Every task, every mode:** `go:gpt-6-luna` (OpenCode Go, OpenAI Chat Completions SSE).
+- `visual_lesson`: `go:gpt-6-luna` only — no Gemini / Argon / DeepSeek fallback.
+- `checkpoint_grade`: `go:gpt-6-luna` only — no Gemini / Argon / DeepSeek fallback.
+- `DEV_FREE_MODELS` is ignored; `parseModelSpec` throws `MODEL_POLICY_VIOLATION` for any other model.
 
 ---
 

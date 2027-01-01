@@ -18,14 +18,14 @@ To sign presigned `PUT` / `GET` / `DELETE` requests via `@aws-sdk/client-s3` + `
 | `R2_ACCESS_KEY_ID` | S3 API Access Key ID | Cloudflare Dashboard → R2 → **Manage R2 API Tokens** → Create API Token (Object Read & Write) |
 | `R2_SECRET_ACCESS_KEY` | S3 API Secret Access Key | Shown once when creating the R2 API Token |
 | `R2_BUCKET_NAME` | Target R2 bucket name (e.g. `3almny-lectures`) | Cloudflare Dashboard → R2 → Buckets |
-| `GEMINI_API_KEY` *(optional for Phase 2B OCR)* | Free Vision OCR (`gemini-3.5-flash-lite`) for scanned/diagram slides | Google AI Studio |
+| `OPENCODE_API_KEY` *(required for Vision OCR)* | `gpt-6-luna` multimodal OCR for scanned/diagram slides | OpenCode Go |
 
 ### Cloudflare R2 Bucket CORS Policy (Required for direct browser `PUT` uploads)
 In Cloudflare Dashboard → R2 → `<your-bucket>` → **Settings → CORS Policy**:
 ```json
 [
   {
-    "AllowedOrigins": ["http://localhost:3000"],
+    "AllowedOrigins": ["http://localhost:3005"],
     "AllowedMethods": ["PUT", "GET", "HEAD"],
     "AllowedHeaders": ["Content-Type", "Content-Length"],
     "ExposeHeaders": ["ETag"],
@@ -150,7 +150,7 @@ flowchart LR
 4. **Repeated University Logo Deduplication:** Track image dimensions/hashes across pages; ignore any small graphic repeating on `> 50%` of slides so logos don't trigger unnecessary Vision OCR.
 5. **Incremental Reveal Slides (`> 85%` text overlap):** Store PNG + flag `isIncrementalReveal: true` for downstream FR-3/FR-5 merging.
 6. **Large Decks (`> 100` slides):** Process in batches of 20 pages, cap Vision OCR concurrency to 3 in-flight, and update `processedSlides` progressively so UI shows real progress.
-7. **Single-Page OCR Fault Isolation:** If Vision OCR fails on 1 page (or `GEMINI_API_KEY` isn't configured yet), store local `rawText` + `r2ImageKey` and continue — never block the rest of the deck from reaching `Ready`.
+7. **Single-Page OCR Fault Isolation:** If Vision OCR fails on 1 page (or `OPENCODE_API_KEY` isn't configured), store local `rawText` + `r2ImageKey` and continue — never block the rest of the deck from reaching `Ready`.
 
 ---
 

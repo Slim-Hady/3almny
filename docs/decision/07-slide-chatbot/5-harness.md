@@ -24,6 +24,6 @@ const stream = await harness.stream("slide_chat", {
   - `activeSlide` locked at message-send time and clamped to `1..totalSlides`.
   - Citation post-processor only creates clickable jump-pills for valid `1..totalSlides` citations.
   - Sanitized Markdown + safe KaTeX rendering on stream chunks.
-- **Stream Failover & Telemetry:** If OpenCode Go (`deepseek-v4.1-flash`) drops or returns `429`, harness automatically streams from `gemini-3.5-flash-lite` (Gemini Free), persists completed turns to PostgreSQL, and logs latency/tokens/fallback to `ai_telemetry`.
+- **Stream Failover & Telemetry:** If `gpt-6-luna` drops or returns `429`, the harness retries the same model only (never Gemini Free / Argon / DeepSeek), persists completed turns to PostgreSQL, and logs latency/tokens/retries to `ai_telemetry`.
 
 Full harness internals: [docs/ai/6-observability-and-feedback-loop.md](file:///home/mohamedhady/coding/AI_eduaction/docs/ai/6-observability-and-feedback-loop.md).

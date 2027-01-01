@@ -2,8 +2,8 @@
 
 | Role | Model | Provider | Why |
 | :--- | :--- | :--- | :--- |
-| **Primary** | **`deepseek-v4.1-flash`** | **OpenCode Go** (`$100/mo` cap) | Reads an entire 80-slide lecture in 1 pass, extracts formulas & exam traps cleanly, and costs virtually nothing against your Go allowance. |
-| **Fallback** | **`gemini-3.5-flash-lite`** | **Gemini Free API** (500 RPD) | Fast free failover if OpenCode Go hits its rolling cap. |
+| **Generator** | **`gpt-6-luna`** | **OpenCode Go** | Reads an entire 80-slide lecture in 1 pass, extracts formulas & exam traps cleanly, and keeps the whole app on one model. |
+| **Fallback** | **None** | — | A failed call retries `gpt-6-luna` only; Gemini Free / Argon / DeepSeek are forbidden. |
 
 ## Why
-Cheat sheets are pure synthesis & distillation over extracted slide text + LaTeX—`deepseek-v4.1-flash` is fast, concise, and backed by your largest OpenCode Go quota.
+Cheat sheets are pure synthesis & distillation over extracted slide text + LaTeX. `gpt-6-luna` handles the structured JSON output, and the single-model policy keeps routing predictable and auditable.

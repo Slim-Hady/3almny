@@ -17,5 +17,5 @@
 | **Student highlights a messy broken equation or 1,000-word block** | Trim `highlightedText` to `500 chars` cleanly and still attach `slide_{{activeSlide}}.png` so the AI reads the crisp visual formula directly. |
 | **Student asks "Explain this" with no other words** | Prompt automatically uses `activeSlide` + `highlightedText` so short lazy queries (*"explain this"*, *"why?"*) work effortlessly! |
 | **Student asks about a different slide while standing on Slide 14** | Backend detects explicit `"slide 5"` reference in the student message and dynamically attaches Slide 5's text alongside Slide 14! |
-| **Stream disconnects mid-reply or hits 429** | Harness catches stream failure, switches seamlessly to `gemini-3.5-flash-lite` (Gemini Free), and never leaves a half-broken message saved in DB. |
+| **Stream disconnects mid-reply or hits 429** | Harness catches the stream failure, retries `gpt-6-luna` only (no Gemini Free fallback), and never leaves a half-broken message saved in DB. |
 | **Empty / whitespace message** | Blocked on frontend & backend before touching any AI route. |

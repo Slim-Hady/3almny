@@ -1,6 +1,6 @@
 # FR-3 Prompt & Blueprint Quality Specification (`03-visual-lesson`)
 
-This specification is the production prompt source of truth for Stage 2 (`src/lib/visual-lesson/prompts.ts`) and upgrades the draft prompts in [`docs/decision/03-visual-lesson/2-prompts.md`](file:///home/mohamedhady/coding/AI_eduaction/docs/decision/03-visual-lesson/2-prompts.md) so generated Visual Lessons achieve **Algo Lab** / **Designed to Scale** visual craft on real university lectures across both `gemini-4-argon` (prod) and `gemini-2.5-flash` / `gemini-2.5-flash-lite` (dev free mode).
+This specification is the production prompt source of truth for Stage 2 (`src/lib/visual-lesson/prompts.ts`) and upgrades the draft prompts in [`docs/decision/03-visual-lesson/2-prompts.md`](file:///home/mohamedhady/coding/AI_eduaction/docs/decision/03-visual-lesson/2-prompts.md) so generated Visual Lessons achieve **Algo Lab** / **Designed to Scale** visual craft on real university lectures via the single allowed model `gpt-6-luna`.
 
 ---
 
@@ -23,7 +23,7 @@ Audited against [`5-prompt-engineering-standards.md`](file:///home/mohamedhady/c
 
 ## 2. Visual Lesson Director Prompt (`visual_lesson_v2`)
 
-Use this exact prompt for `TASK_ROUTES.visual_lesson` (`go:gemini-4-argon` in prod, `gemini:gemini-2.5-flash` in dev).
+Use this exact prompt for `TASK_ROUTES.visual_lesson` (`go:gpt-6-luna` only).
 Set `responseMimeType: "application/json"` (Gemini) and temperature `0.2`–`0.3` for crisp spatial determinism.
 
 ### System Prompt (`VISUAL_LESSON_SYSTEM_PROMPT`)
@@ -378,7 +378,7 @@ Generate the complete, schema-valid VisualLessonBlueprint JSON (schemaVersion "1
 
 ## 3. Neutral Checkpoint Grader Prompt (`checkpoint_grade_v2`)
 
-Use this prompt ONLY for `kind === "short_answer"` checkpoints via `TASK_ROUTES.checkpoint_grade` (`go:deepseek-v4.1-flash` in prod, `gemini:gemini-2.5-flash-lite` in dev). (`click_node` and `multiple_choice` are graded deterministically on the server at `0ms`, `$0`.)
+Use this prompt ONLY for `kind === "short_answer"` checkpoints via `TASK_ROUTES.checkpoint_grade` (`go:gpt-6-luna` only). (`click_node` and `multiple_choice` are graded deterministically on the server at `0ms`, `$0`.)
 Set temperature `0.0`–`0.1` for strict grading consistency.
 
 ### System Prompt (`CHECKPOINT_GRADER_SYSTEM_PROMPT`)

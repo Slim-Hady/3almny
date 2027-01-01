@@ -52,7 +52,7 @@ import {
 } from "@/lib/summary/types";
 
 const DETAILED_CHUNK_THRESHOLD = 35;
-const DETAILED_CHUNK_SIZE = 30;
+const DETAILED_CHUNK_SIZE = 24;
 
 const inFlightSummaries = new Map<string, Promise<GenerateSummaryResponse>>();
 
@@ -502,7 +502,7 @@ export async function generateLectureSummary(
             }),
             schema: DetailedSummaryAiOutputSchema,
             temperature: 0.25,
-            maxOutputTokens: 7000,
+            maxOutputTokens: 12000,
             allowBestEffortAfterRetry: true,
           });
 
@@ -566,7 +566,7 @@ export async function generateLectureSummary(
           }),
           schema: DetailedSummaryAiOutputSchema,
           temperature: 0.25,
-          maxOutputTokens: 8192,
+          maxOutputTokens: 12000,
           allowBestEffortAfterRetry: true,
         });
 
@@ -621,7 +621,7 @@ export async function generateLectureSummary(
       }),
       schema: FastSummaryAiOutputSchema,
       temperature: 0.2,
-      maxOutputTokens: 4096,
+      maxOutputTokens: 6144,
       allowBestEffortAfterRetry: true,
     });
 

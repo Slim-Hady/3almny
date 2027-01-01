@@ -2,8 +2,8 @@
 
 | Role | Model | Provider | Why |
 | :--- | :--- | :--- | :--- |
-| **Primary (Streaming + Vision)** | **`deepseek-v4.1-flash`** | **OpenCode Go** (`$100/mo` cap) | Native **text + image** support, super-fast streaming, and huge ~43,300 req/5h allowance for heavy back-and-forth chatting! |
-| **Fallback** | **`gemini-3.5-flash-lite`** | **Gemini Free API** (500 RPD) | Fast, free multimodal failover if OpenCode Go hits a temporary rate limit. |
+| **Streaming + Vision** | **`gpt-6-luna`** | **OpenCode Go** | Native text + image support, fast streaming, and strong lecture grounding. |
+| **Fallback** | **None** | — | Retries `gpt-6-luna` only; no Gemini Free / Argon / DeepSeek failover. |
 
 ## Why
-Students ask 10–30 quick questions per lecture in the Slide Chatbot. `deepseek-v4.1-flash` supports **both slide images and fast streaming** while giving you the highest quota on OpenCode Go—saving `gemini-4-argon` for heavy Visual Lesson & Excalidraw grading tasks!
+Students ask 10–30 quick questions per lecture. Keeping every turn on `gpt-6-luna` means one predictable model, one rate card, and one telemetry label — with slide images sent directly to its multimodal endpoint.

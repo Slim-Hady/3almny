@@ -2,8 +2,8 @@
 
 | Role | Model | Provider | Why |
 | :--- | :--- | :--- | :--- |
-| **Primary** | **`deepseek-v4.1-flash`** | **OpenCode Go** (`$100/mo` cap) | Huge **1M context window** (fits 80–100 slides in one pass), massive ~43k req/5h quota, super fast & crisp simple-English writing. |
-| **Fallback** | **`gemini-3.5-flash-lite`** | **Gemini Free API** (500 RPD) | Free, fast backup if OpenCode Go hits a rate limit. |
+| **Primary** | **`gpt-6-luna`** | **OpenCode Go** | Huge **1M context window** (fits 80–100 slides in one pass), strong simple-English writing, and the only allowed model across the app. |
+| **Fallback** | **None** | — | A failed call retries `gpt-6-luna` only; no Gemini Free / Argon / DeepSeek failover. |
 
 ## Why
-Summaries are text-heavy and benefit from reading the **entire lecture in 1 pass** so topics stay coherent. `deepseek-v4.1-flash` handles 100-slide lectures in one shot while barely touching your OpenCode Go monthly allowance.
+Summaries are text-heavy and benefit from reading the **entire lecture in 1 pass** so topics stay coherent. `gpt-6-luna` handles 100-slide lectures in one shot, and validated summaries are cached per PDF for `$0` repeat opens.

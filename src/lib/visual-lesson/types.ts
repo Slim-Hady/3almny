@@ -1,5 +1,5 @@
 export const VISUAL_LESSON_SCHEMA_VERSION = "1.2" as const;
-export const VISUAL_LESSON_PROMPT_VERSION = "visual_lesson_v3" as const;
+export const VISUAL_LESSON_PROMPT_VERSION = "visual_lesson_v4" as const;
 export const CHECKPOINT_GRADER_PROMPT_VERSION = "checkpoint_grade_v2" as const;
 export const MAX_CHECKPOINT_ATTEMPTS_BEFORE_REVEAL = 3 as const;
 

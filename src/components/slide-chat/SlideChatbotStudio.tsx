@@ -236,6 +236,7 @@ function TextSlideVisual({ slide }: { slide: SlideDetail }) {
 }
 
 export function SlideChatbotStudio({
+  lectureId,
   lectureTitle,
   slides,
   pdfUrl,
@@ -294,6 +295,8 @@ export function SlideChatbotStudio({
   const [listening, setListening] = useState<boolean>(false);
   const [micError, setMicError] = useState<string | null>(null);
   const [isDraggingSplit, setIsDraggingSplit] = useState<boolean>(false);
+  const hasRestoredSlideRef = useRef(false);
+  const lastPersistedSlideRef = useRef<number | null>(null);
 
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const readerPaneRef = useRef<HTMLDivElement | null>(null);
@@ -316,6 +319,70 @@ export function SlideChatbotStudio({
       setActiveSlideNumber(orderedSlides[0].slideNumber);
     }
   }, [activeSlideNumber, orderedSlides]);
+
+  // Restore the last slide this student was viewing in Slide Chat.
+  // Priority: localStorage (last viewed) -> last chat message's slide -> first slide.
+  useEffect(() => {
+    if (hasRestoredSlideRef.current) return;
+    if (loadingHistory || orderedSlides.length === 0) return;
+
+    let restored: number | null = null;
+    try {
+      const raw = window.localStorage.getItem(
+        `3almny:slide-chat:last-slide:${lectureId}`
+      );
+      const parsed = Number(raw);
+      if (
+        Number.isInteger(parsed) &&
+        orderedSlides.some((s) => s.slideNumber === parsed)
+      ) {
+        restored = parsed;
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+
+    if (restored === null) {
+      const lastMessage = [...messages]
+        .reverse()
+        .find((m) =>
+          orderedSlides.some((s) => s.slideNumber === m.activeSlideNumber)
+        );
+      if (lastMessage) restored = lastMessage.activeSlideNumber;
+    }
+
+    if (restored !== null) {
+      setActiveSlideNumber(restored);
+      // Prevent the scroll observer from immediately resetting activeSlide to
+      // the first slide before the restored slide scrolls into view.
+      suppressObserverUntilRef.current = Date.now() + 1200;
+      window.requestAnimationFrame(() => {
+        const el = slideElRefs.current.get(restored);
+        if (el) {
+          el.scrollIntoView({ block: "start" });
+        }
+      });
+    }
+    // Keep the pre-restore value here so the persist effect skips this commit;
+    // the next render (with the restored slide) writes the correct value.
+    lastPersistedSlideRef.current = activeSlideNumber;
+    hasRestoredSlideRef.current = true;
+  }, [activeSlideNumber, lectureId, loadingHistory, messages, orderedSlides]);
+
+  // Persist slide changes so leaving the tab/page and returning restores them.
+  useEffect(() => {
+    if (!hasRestoredSlideRef.current || orderedSlides.length === 0) return;
+    if (lastPersistedSlideRef.current === activeSlideNumber) return;
+    try {
+      window.localStorage.setItem(
+        `3almny:slide-chat:last-slide:${lectureId}`,
+        String(activeSlideNumber)
+      );
+      lastPersistedSlideRef.current = activeSlideNumber;
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, [activeSlideNumber, lectureId, orderedSlides.length]);
 
   // Detect Web Speech STT support on mount
   useEffect(() => {

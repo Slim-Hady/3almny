@@ -9,7 +9,7 @@
   - `cards.length` bounded `3..14`.
   - Each card `title <= 55 chars`, `bullets.length <= 4`, each bullet `<= 130 chars`.
   - `category` must match the 5 allowed color-mapped enum values.
-- **DeepSeek Whitespace Guard + 1x Retry + Gemini Free Fallback.**
+- **Whitespace Guard + 1x Retry on `gpt-6-luna` (no cross-model fallback).**
 - **KaTeX Safe Fallback:** Any malformed LaTeX renders in clean monospace instead of breaking PDF rendering.
 
 ## 3. Edge Cases Handled

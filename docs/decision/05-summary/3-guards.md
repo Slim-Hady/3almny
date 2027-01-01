@@ -6,7 +6,7 @@
 
 ## 2. Output & PDF Export Guards
 - **Valid `slideNumbers` & `primaryImageSlide` Guard:** Software validates every slide index is within `1..totalSlides` before signing R2 PNG URLs (prevents broken images in HTML & exported PDF!).
-- **DeepSeek Whitespace Guard + Zod Self-Healing Retry:** Rejects empty `"   "` replies, validates full schema via Zod, retries once with exact error, falls back to `gemini-3.5-flash-lite`.
+- **Whitespace + Zod Self-Healing Retry:** Rejects empty `"   "` replies, validates full schema via Zod, and retries once with the exact error on `gpt-6-luna` (no cross-model fallback).
 - **KaTeX Safety Guard:** Invalid LaTeX equations gracefully render in a styled monospace box instead of crashing PDF export.
 
 ## 3. Edge Cases Handled

@@ -6,7 +6,7 @@ import { performance } from "node:perf_hooks";
 import { SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth/jwt";
 import { prisma } from "@/lib/db";
 
-const BASE_URL = process.env.TEST_BASE_URL ?? "http://localhost:3000";
+const BASE_URL = process.env.TEST_BASE_URL ?? "http://localhost:3005";
 const PREFERRED_LECTURE_ID = "lec_c8c7a1063f5c536f067497a4";
 const OUT_DIR = process.env.PDF_OUT_DIR ?? "/tmp/3almny-learn-pdfs";
 

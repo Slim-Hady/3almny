@@ -13,9 +13,7 @@ Backend implementation details for `/api/v1/lectures/*`, Cloudflare R2 object st
 | `R2_BUCKET_NAME` | Yes | Target R2 bucket name (`3almny-lectures`) |
 | `R2_ACCESS_KEY_ID` | Yes | Cloudflare R2 S3 API Access Key ID (Object Read & Write) |
 | `R2_SECRET_ACCESS_KEY` | Yes | Cloudflare R2 S3 API Secret Access Key |
-| `GEMINI_API_KEY` | Optional | Primary Vision OCR provider (Gemini Vision) |
-| `OPENCODE_API_KEY` | Optional | Fallback Vision OCR provider if Gemini is unavailable or rate-limited |
-| `DEV_FREE_MODELS` | Optional | `true` for free-tier dev models |
+| `OPENCODE_API_KEY` | Yes | Only AI provider — `gpt-6-luna` Vision OCR for scanned / diagram slides |
 
 ---
 
