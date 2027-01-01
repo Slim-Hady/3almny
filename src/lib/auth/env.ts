@@ -153,7 +153,7 @@ export function getAppOrigin(request: Request): string {
   const requestOrigin = getRequestOrigin(request);
 
   if (!configured) {
-    return requestOrigin ?? "http://localhost:3000";
+    return requestOrigin ?? "http://localhost:3005";
   }
 
   if (!requestOrigin) {

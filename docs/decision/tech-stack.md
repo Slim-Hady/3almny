@@ -34,5 +34,5 @@ flowchart TB
 | **File Storage** | **Cloudflare R2** | Generous free tier, zero egress fees for serving slide PNGs and PDFs back to students. |
 | **Database** | **Standard PostgreSQL 16 (Docker) + Prisma ORM** | Never pauses from inactivity (unlike free Supabase), zero vendor lock-in, works 100% locally via Docker volume. |
 | **Authentication** | **Custom JWT (`jose` + `bcryptjs` + HTTP-only Cookie) + Google OAuth** | Lightweight, self-contained, zero third-party auth lock-in, works identically inside Docker + frontend Demo Mode. |
-| **AI Providers** | **OpenCode Go + Gemini Free API** | Uses your OpenCode Go subscription (`deepseek-v4.1-flash`, `gemini-4-argon`) + free Google AI Studio (`gemini-3.5-flash-lite`). |
+| **AI Providers** | **OpenCode Go (`gpt-6-luna` only)** | Every LLM call (text + Vision) uses `gpt-6-luna` through one harness. No Gemini / Argon / DeepSeek fallback is permitted. |
 | **Voice (TTS / STT)** | **Browser Web Speech API** | 100% free, instant, unlimited—with Mute + YouTube `CC` captions + Type fallback. |

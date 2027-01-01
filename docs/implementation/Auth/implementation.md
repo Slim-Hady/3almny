@@ -46,7 +46,7 @@ docker compose up -d
 # 2. Push schema & generate Prisma 7 client
 npx prisma db push && npx prisma generate
 
-# 3. Start Next.js dev server on http://localhost:3000
+# 3. Start Next.js dev server on http://localhost:3005
 npm run dev
 
 # 4. Typecheck & production build

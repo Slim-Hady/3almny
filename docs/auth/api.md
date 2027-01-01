@@ -36,7 +36,7 @@ Protected server routes call `requireAuth()` to verify `almny_session` via `jose
 | Variable | Required | Rule |
 | :--- | :--- | :--- |
 | `JWT_SECRET` | Yes | String, ≥ 32 chars (Zod-validated at startup) |
-| `APP_URL` | Optional | Public origin for OAuth `redirect_uri` (e.g. `http://localhost:3000`); falls back to request origin |
+| `APP_URL` | Optional | Public origin for OAuth `redirect_uri` (e.g. `http://localhost:3005`); falls back to request origin |
 | `GOOGLE_CLIENT_ID` | Optional | Enables Google OAuth when paired with `GOOGLE_CLIENT_SECRET` |
 | `GOOGLE_CLIENT_SECRET` | Optional | Enables Google OAuth when paired with `GOOGLE_CLIENT_ID` |
 

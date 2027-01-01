@@ -168,7 +168,7 @@ async function runUnitChecks() {
 }
 
 async function runApiChecks() {
-  const baseUrl = "http://127.0.0.1:3000/api/v1";
+  const baseUrl = "http://127.0.0.1:3005/api/v1";
   console.log("4) Testing live /api/v1/lectures endpoints against", baseUrl);
 
   const unauthRes = await fetch(`${baseUrl}/lectures`);

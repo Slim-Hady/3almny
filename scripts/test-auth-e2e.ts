@@ -6,7 +6,7 @@ import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { prisma } from "../src/lib/db";
 
-const BASE_URL = (process.env.BASE_URL ?? "http://localhost:3000").replace(
+const BASE_URL = (process.env.BASE_URL ?? "http://localhost:3005").replace(
   /\/$/,
   ""
 );

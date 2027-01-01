@@ -14,7 +14,7 @@ Deploy **3almny** 24/7 with automatic HTTPS, a custom `.me` domain, PostgreSQL, 
 | **Namecheap (`nc.me`)** | **Free 1-year `.me` domain** *(no organization needed)* | **\$0** |
 | **PostgreSQL 16 + Caddy HTTPS** | Runs in Docker on your Azure VM via `compose.prod.yaml` | **\$0** |
 | **Cloudflare R2** | 10 GB free forever + \$0 egress | **\$0** |
-| **AI & Voice** | Gemini + OpenCode (`DEV_FREE_MODELS="true"`) + Edge TTS / Web Speech | **\$0** |
+| **AI & Voice** | OpenCode Go (`gpt-6-luna` only) + Edge TTS / Web Speech | **\$0** |
 
 ---
 
@@ -142,10 +142,11 @@ R2_BUCKET_NAME="3almny-lectures"
 R2_ACCESS_KEY_ID="<your-r2-access-key>"
 R2_SECRET_ACCESS_KEY="<your-r2-secret-key>"
 
-# AI Providers
-GEMINI_API_KEY="<your-gemini-api-key>"
+# Choose one AI provider: opencode or gemini
+AI_PROVIDER="opencode"
 OPENCODE_API_KEY="<your-opencode-api-key>"
-DEV_FREE_MODELS="true"
+GEMINI_API_KEY=""
+GEMINI_MODEL="gemini-3.5-flash"
 ```
 
 ### 5.4 Build, Start & Push Database Tables

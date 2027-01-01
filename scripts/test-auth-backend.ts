@@ -2,7 +2,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { prisma } from "../src/lib/db";
 
-const BASE_URL = (process.env.BASE_URL ?? "http://localhost:3000").replace(
+const BASE_URL = (process.env.BASE_URL ?? "http://localhost:3005").replace(
   /\/$/,
   ""
 );
