@@ -32,9 +32,6 @@ flowchart LR
 
 ## Detail Docs (Read Only What Your Task Needs)
 
-- **Backend & Persistence:** [`backend.md`](./backend.md) — Docker Postgres, Prisma 7 adapter, `User` model, JWT/bcrypt/Zod helpers, 6 route handlers, and Edge middleware.
-- **Frontend & Theme:** [`frontend.md`](./frontend.md) — Tactile Study Studio CSS tokens, `AuthProvider` precedence, Demo Mode isolation, `AlmyMascot`, and App Router pages.
-- **QA & Verification:** [`verification.md`](./verification.md) — Parallel Backend API (14/14) + Live Playwright E2E (10/10) results, fixes applied, and re-run commands.
 - **API Contract (Source of Truth):** [`docs/auth/api.md`](../../auth/api.md) — Exact request/response shapes, error codes, cookies, and route-protection matrix.
 
 ## Quick Local Run

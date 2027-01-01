@@ -58,10 +58,6 @@ sequenceDiagram
 
 ## Detail Docs (Read Only What Your Task Needs)
 
-- **Backend, R2 Storage & Extraction Pipeline:** [`backend.md`](./backend.md) — Prisma schema (`Lecture`, `Slide`, `AiTelemetry`), IPv4-first R2 client, `/api/v1/lectures/*` endpoints, `pdfjs-dist` + `pdftoppm`, and `ocr_slide_v2` Vision OCR harness.
-- **Frontend UI & Student UX:** [`frontend.md`](./frontend.md) — `LectureUploadZone`, `LectureLibraryWorkspace`, `/lectures/[id]`, XHR upload queue, 2-second polling, sequential multi-select study queue, and non-technical copy guidelines.
-- **Verification & QA:** [`verification.md`](./verification.md) — Automated guard/extraction tests (`scripts/verify-lectures.ts`), live Cloudflare R2 smoke test (`3almny-lectures`), Playwright UI check, and re-run commands.
-- **Original Plan:** [`plan.md`](./plan.md) — Initial FR-2 architecture & rollout plan.
 
 ---
 

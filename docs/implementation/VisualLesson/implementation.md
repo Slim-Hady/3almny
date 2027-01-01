@@ -90,8 +90,5 @@ During live testing on the real 29-slide **Lecture 4 (Adv. ML)** deck, several r
 
 ## 5. Related Documentation
 
-- [Backend & Central AI Harness](./backend.md)
-- [Frontend 2.5D Isometric Engine & Studio](./frontend.md)
-- [Verification & QA Report](./verification.md)
 - [Locked API Contract](./api-contract.md)
 - [Prompt & Blueprint Spec](./prompts-spec.md)
