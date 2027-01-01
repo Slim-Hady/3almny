@@ -1,7 +1,8 @@
 import { ZodError } from "zod";
-import { callGeminiFree } from "@/lib/ai/providers/gemini-free";
 import {
-  callOpenCodeGoogle,
+  callGemini,
+} from "@/lib/ai/providers/gemini";
+import {
   callOpenCodeOpenAI,
   stripThinkBlocks,
 } from "@/lib/ai/providers/opencode-go";
@@ -10,6 +11,7 @@ import { recordAiTelemetryNonBlocking } from "@/lib/ai/telemetry";
 import { addTokenUsage, emptyTokenUsage } from "@/lib/ai/usage";
 import type {
   AiInlineImage,
+  AiProviderKind,
   HarnessResult,
   HarnessRunOptions,
   ParsedModelSpec,
@@ -56,20 +58,15 @@ function defaultRemediationBuilder(errors: string[]): string {
 }
 
 async function dispatchToProvider(
-  candidate: ParsedModelSpec,
+  provider: AiProviderKind,
   request: ProviderCallRequest
 ): Promise<ProviderCallResult> {
-  switch (candidate.protocol) {
-    case "opencode_google":
-      return callOpenCodeGoogle(request);
-    case "opencode_openai":
-      return callOpenCodeOpenAI(request);
-    case "gemini_free":
-      return callGeminiFree(request);
-  }
+  return provider === "gemini"
+    ? callGemini(request)
+    : callOpenCodeOpenAI(request);
 }
 
-async function invokeWithFailover(params: {
+async function invokeCandidates(params: {
   candidates: ParsedModelSpec[];
   systemPrompt: string;
   userPrompt: string;
@@ -83,7 +80,7 @@ async function invokeWithFailover(params: {
       ok: true;
       text: string;
       model: string;
-      provider: "opencode" | "gemini";
+      provider: AiProviderKind;
       usage: TokenUsage;
     }
   | {
@@ -106,7 +103,7 @@ async function invokeWithFailover(params: {
     lastProvider = candidate.provider;
     const callStart = Date.now();
 
-    const reply = await dispatchToProvider(candidate, {
+    const reply = await dispatchToProvider(candidate.provider, {
       model: candidate.model,
       systemPrompt: params.systemPrompt,
       userPrompt: params.userPrompt,
@@ -135,7 +132,8 @@ async function invokeWithFailover(params: {
     lastErrorCode = reply.errorCode;
     lastMessage = reply.message;
 
-    // Automatic failover to next candidate in the route table.
+    // Single-model policy: the route contains exactly one candidate, so this
+    // loop never switches models. It only returns the last failure state.
   }
 
   return {
@@ -150,9 +148,9 @@ async function invokeWithFailover(params: {
 
 /**
  * Central AI Harness (`src/lib/ai/harness.ts`).
- * Enforces Single AI Boundary: routing, DEV_FREE_MODELS switch, automatic failover,
- * strict Zod parsing, domain invariant checks, 1x self-healing remediation retry,
- * and non-blocking `AiTelemetry` recording.
+ * Enforces the selected provider boundary, strict Zod parsing,
+ * domain invariant checks, 1x self-healing remediation retry, and non-blocking
+ * `AiTelemetry` recording.
  */
 export const AIHarness = {
   async run<T>(options: HarnessRunOptions<T>): Promise<HarnessResult<T>> {
@@ -172,7 +170,7 @@ export const AIHarness = {
     let accumulatedUsage = emptyTokenUsage();
 
     for (let attempt = 0; attempt <= 1; attempt++) {
-      const reply = await invokeWithFailover({
+      const reply = await invokeCandidates({
         candidates: attemptCandidates,
         systemPrompt: options.systemPrompt,
         userPrompt: currentUserPrompt,
@@ -205,11 +203,20 @@ export const AIHarness = {
           usage: accumulatedUsage,
         });
 
+        const keyProblem =
+          lastErrorCode === "GEMINI_NOT_CONFIGURED" ||
+          lastErrorCode === "GEMINI_HTTP_401" ||
+          lastErrorCode === "GEMINI_HTTP_403" ||
+          lastErrorCode === "OPENCODE_NOT_CONFIGURED" ||
+          lastErrorCode === "OPENCODE_HTTP_401" ||
+          lastErrorCode === "OPENCODE_HTTP_403";
+
         throw new AppError({
           code: "AI_UPSTREAM_ERROR",
           status: 502,
-          message:
-            "Our AI service is temporarily unavailable. Please try again in a moment.",
+          message: keyProblem
+            ? "The selected AI provider rejected or is missing its API key. Check GEMINI_API_KEY or OPENCODE_API_KEY in .env, then restart the server."
+            : "Our AI service is temporarily unavailable. Please try again in a moment.",
         });
       }
 

@@ -6,7 +6,7 @@ import type {
   ProviderCallResult,
 } from "@/lib/ai/types";
 
-const GEMINI_FREE_BASE_URL =
+const GEMINI_BASE_URL =
   "https://generativelanguage.googleapis.com/v1beta/models";
 
 function getGeminiApiKey(): string {
@@ -35,13 +35,7 @@ function extractNetworkErrorCode(err: unknown): string {
   return "NETWORK_ERROR";
 }
 
-/**
- * Google AI Studio Gemini Free v1beta adapter (`gemini-3.5-flash`, `gemini-3.5-flash-lite`, `gemma-4-*`).
- * Uses IPv4-forced SSE streaming (`:streamGenerateContent?alt=sse`), strips `thought: true` parts,
- * sets `thinkingLevel: "minimal"` for Gemini 3.5, folds system instructions cleanly for Gemma 4,
- * and applies `retryDelay`-aware backoff on HTTP 429/503.
- */
-export async function callGeminiFree(
+export async function callGemini(
   request: ProviderCallRequest
 ): Promise<ProviderCallResult> {
   const apiKey = getGeminiApiKey();
@@ -49,55 +43,37 @@ export async function callGeminiFree(
     return {
       ok: false,
       status: 503,
-      retryable: true,
+      retryable: false,
       errorCode: "GEMINI_NOT_CONFIGURED",
       message: "GEMINI_API_KEY is not configured.",
     };
   }
 
-  const isGemma = request.model.toLowerCase().startsWith("gemma-");
   const isGemini3 = request.model.toLowerCase().startsWith("gemini-3");
-
-  const url = `${GEMINI_FREE_BASE_URL}/${encodeURIComponent(
+  const url = `${GEMINI_BASE_URL}/${encodeURIComponent(
     request.model
-  )}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
-
-  const primaryText = isGemma
-    ? `${request.systemPrompt}\n\n${request.userPrompt}\n\nIMPORTANT: Output ONLY valid JSON with no markdown fences and no commentary.`
-    : request.userPrompt;
-
-  const userParts: Array<
+  )}:streamGenerateContent?alt=sse`;
+  const parts: Array<
     { text: string } | { inlineData: { mimeType: string; data: string } }
-  > = [{ text: primaryText }];
+  > = [{ text: request.userPrompt }];
 
-  if (request.images && request.images.length > 0) {
-    for (const img of request.images) {
-      userParts.push({
-        inlineData: {
-          mimeType: img.mimeType,
-          data: img.dataBase64,
-        },
-      });
-    }
+  for (const image of request.images ?? []) {
+    parts.push({
+      inlineData: {
+        mimeType: image.mimeType,
+        data: image.dataBase64,
+      },
+    });
   }
 
   const payload = {
-    ...(isGemma
-      ? {}
-      : {
-          systemInstruction: {
-            parts: [{ text: request.systemPrompt }],
-          },
-        }),
-    contents: [
-      {
-        role: "user",
-        parts: userParts,
-      },
-    ],
+    ...(request.systemPrompt
+      ? { systemInstruction: { parts: [{ text: request.systemPrompt }] } }
+      : {}),
+    contents: [{ role: "user", parts }],
     generationConfig: {
       temperature: request.temperature ?? 0.25,
-      ...(isGemma ? {} : { responseMimeType: "application/json" }),
+      responseMimeType: "application/json",
       ...(isGemini3 ? { thinkingConfig: { thinkingLevel: "minimal" } } : {}),
       ...(request.maxOutputTokens
         ? { maxOutputTokens: request.maxOutputTokens }
@@ -106,9 +82,8 @@ export async function callGeminiFree(
   };
 
   const totalTimeoutMs = request.timeoutMs ?? 60_000;
-  const idleTimeoutMs = Math.min(30_000, totalTimeoutMs);
+  const idleTimeoutMs = Math.min(90_000, totalTimeoutMs);
 
-  // Allow 1 bounded in-adapter backoff retry if Gemini reports 429/503 with a short retryDelay.
   for (let attempt = 0; attempt <= 1; attempt++) {
     const attemptStart = Date.now();
     try {
@@ -118,6 +93,7 @@ export async function callGeminiFree(
         headers: {
           "Content-Type": "application/json",
           Accept: "text/event-stream",
+          "x-goog-api-key": apiKey,
         },
         body: JSON.stringify(payload),
         timeoutMs: idleTimeoutMs,
@@ -159,7 +135,7 @@ export async function callGeminiFree(
           status: 502,
           retryable: true,
           errorCode: "GEMINI_INVALID_ENVELOPE",
-          message: "Gemini API returned non-JSON envelope.",
+          message: "Gemini API returned a non-JSON response envelope.",
         };
       }
 
@@ -179,7 +155,7 @@ export async function callGeminiFree(
           status: 502,
           retryable: true,
           errorCode: "GEMINI_EMPTY_RESPONSE",
-          message: "Gemini API returned empty text.",
+          message: "Gemini API returned empty content.",
           usage,
         };
       }
@@ -197,6 +173,7 @@ export async function callGeminiFree(
         await sleep(800);
         continue;
       }
+
       return {
         ok: false,
         status: 504,

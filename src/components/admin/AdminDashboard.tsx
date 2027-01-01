@@ -381,10 +381,10 @@ export function AdminDashboard() {
           </div>
 
           <p className="px-1 font-mono text-[10px] leading-relaxed text-[#57534E]">
-            Money uses the provider-reported list cost when available; otherwise
-            it falls back to the 3almny rate card (OpenCode Go rates, Gemini Free
-            = $0). Token counts come from provider usage metadata and are marked
-            estimated only when the upstream proxy omits usage.
+            Money uses provider-reported list cost when available; otherwise
+            it falls back to the 3almny rate card for the model. Token counts
+            come from provider usage metadata and are marked estimated only
+            when the provider omits usage.
           </p>
         </div>
       ) : null}
@@ -1017,7 +1017,10 @@ function ModelsPanel({ models }: { models: AdminModelStats[] }) {
             <span>in / cached / out per 1M</span>
           </div>
           {Object.entries(MODEL_PRICING)
-            .filter(([, pricing]) => !pricing.free)
+            .filter(
+              ([model, pricing]) =>
+                !pricing.free && models.some((entry) => entry.model === model)
+            )
             .map(([model, pricing]) => (
               <div key={model} className="flex justify-between gap-2">
                 <span className="truncate">{model}</span>
@@ -1029,8 +1032,8 @@ function ModelsPanel({ models }: { models: AdminModelStats[] }) {
               </div>
             ))}
           <div className="flex justify-between gap-2 border-t border-[#E8E0D0] pt-1">
-            <span>Gemini Free / Gemma 4</span>
-            <span>$0.00 everywhere</span>
+            <span>Routing policy</span>
+            <span>Provider selected with AI_PROVIDER</span>
           </div>
         </div>
       </details>

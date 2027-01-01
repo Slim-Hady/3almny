@@ -67,7 +67,7 @@ The AI **never writes raw SVG markup** (which breaks layout and animations). Ins
 
 1. **Complete Slide Extraction & Visual Detection:**
    - Parse each PDF page into `{ slideNumber, rawText, equationsLatex, hasEmbeddedVisual, slideImageUrl (stored in R2) }`.
-   - Trigger Free Vision OCR (`gemini-3.5-flash-lite`) whenever **either** `rawText.length < 30` (scanned/photo slide) **OR** `hasEmbeddedVisual === true` (slide contains a chart, figure, or diagram beside digital text, ignoring tiny repeated logos) so **100% of PDF content** is captured.
+   - Trigger Vision OCR through the provider selected by `AI_PROVIDER` (Gemini `GEMINI_MODEL` or OpenCode Go `gpt-6-luna`) whenever **either** `rawText.length < 30` (scanned/photo slide) **OR** `hasEmbeddedVisual === true` (slide contains a chart, figure, or diagram beside digital text, ignoring tiny repeated logos) so **100% of PDF content** is captured.
 2. **AI Logistics Filter, Topic Folder Splitter & Timeline JSON Generation:**
    - Backend filters out `logistics` slides, groups remaining study slides into **Topic Folders → Sub-Topics** (or a single flat module if short), and produces a strict `VisualLessonBlueprint`:
      ```json
@@ -204,7 +204,7 @@ The AI **never writes raw SVG markup** (which breaks layout and animations). Ins
   - `8.1` **Admin-Only Access:** `/admin` is restricted to accounts listed in the comma-separated `ADMIN_EMAILS` environment variable; unauthenticated visitors go to sign in and everyone else sees a clear access-denied state. The admin API re-verifies the session against the database.
   - `8.2` **Per-Feature Generation Ledger:** One row per AI task (Slide Vision OCR, Visual Lesson, checkpoints, Excalidraw plan/Q&A/grading, Detailed & Fast Summary, Cheat Sheet, Slide Chatbot) showing completed generations, cache hits, failures, input/output tokens, average latency, and cost.
   - `8.3` **Real Token Telemetry:** Every harness and Vision OCR call persists provider-reported input, output, and cached-input tokens; a locally estimated fallback is marked as estimated.
-  - `8.4` **Money:** Spend uses the provider-reported OpenCode Go list cost when available and falls back to the documented model rate card (`Gemini Free = $0`).
+  - `8.4` **Money:** Spend uses provider-reported cost when available and otherwise falls back to the documented rate card for the recorded model.
   - `8.5` **Range & Trends:** Switch between last 7 / 30 / 90 days or all time, with daily spend and token bars, a model wallet breakdown, and all-time stored library artifact counts.
   - `8.6` **3almny Style:** The dashboard follows the Warm Paper / Soft Neo-Brutalism theme, uses Space Grotesk / Plus Jakarta Sans / JetBrains Mono, and reuses the unified 3almny pixel loading states.
 - **Done When:** An admin sees accurate per-feature generations, token consumption, and dollar spend for any selected range, and non-admin users cannot read the data or open the dashboard.

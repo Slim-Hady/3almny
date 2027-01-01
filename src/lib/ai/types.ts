@@ -16,22 +16,12 @@ export interface AiInlineImage {
   dataBase64: string;
 }
 
+/** Providers selectable for live AI traffic. */
 export type AiProviderKind = "opencode" | "gemini";
 
-export type ModelProtocol =
-  | "opencode_google"
-  | "opencode_openai"
-  | "gemini_free";
+export type ModelProtocol = "opencode_openai" | "google_generative_ai";
 
-export type ModelSpec =
-  | "go:gpt-6-luna"
-  | "go:gpt-5.6-luna"
-  | "go:gemini-4-argon"
-  | "go:deepseek-v4.1-flash"
-  | "gemini:gemini-3.5-flash"
-  | "gemini:gemini-3.5-flash-lite"
-  | "gemini:gemma-4-31b-it"
-  | "gemini:gemma-4-26b-a4b-it";
+export type ModelSpec = "go:gpt-6-luna" | `gemini:${string}`;
 
 export interface ParsedModelSpec {
   spec: ModelSpec;

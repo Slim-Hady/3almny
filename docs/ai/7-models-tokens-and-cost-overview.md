@@ -1,43 +1,40 @@
 # 7. Models, Token Consumption & Cost Overview
 
-This document gives a transparent breakdown of **every AI model 3almny uses**, **exact failover order**, **estimated token consumption per feature**, and **real monthly cost** on OpenCode Go + Gemini Free fallback.
+This document estimates token consumption and OpenCode Go costs when `AI_PROVIDER=opencode` selects `gpt-6-luna`. The Admin AI Control Room reports telemetry for whichever provider and model are selected.
 
 > **Live numbers:** the admin-only **AI Control Room** at `/admin` reads `AiTelemetry` and shows actual per-feature generations, token usage, and spend for the last 7/30/90 days or all time. Access is controlled by the comma-separated `ADMIN_EMAILS` environment variable (see [`docs/ai/6-observability-and-feedback-loop.md`](./6-observability-and-feedback-loop.md#admin-ai-control-room-admin)).
 
 ---
 
-## 1. Model Architecture & Failover Order
+## 1. Provider Selection (No Cross-Provider Failover)
 
-All LLM traffic runs through our single central boundary ([harness.ts](../../src/lib/ai/harness.ts) + [routes.ts](../../src/lib/ai/routes.ts)) and Vision OCR ([ocr-slide.ts](../../src/lib/ai/ocr-slide.ts)).
+All LLM traffic runs through the central boundary ([harness.ts](../../src/lib/ai/harness.ts) + [routes.ts](../../src/lib/ai/routes.ts)); Vision OCR ([ocr-slide.ts](../../src/lib/ai/ocr-slide.ts)) uses the same `AI_PROVIDER` selection.
 
-| Priority Tier | Provider | Model ID | Protocol | Used For |
+| Tier | Provider | Model ID | Protocol | Used For |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. Primary (All Tasks)** | OpenCode Go | **`gpt-6-luna`** *(override via `OPENCODE_PRIMARY_MODEL`)* | OpenAI Chat Completions SSE + Vision | Vision Slide OCR (`ocr_slide_v4`), Visual Lesson 2.5D, Excalidraw Whiteboard Plan/Q&A/Grade, Detailed & Fast Summary, Cheat Sheet, Slide Chat, Checkpoint Grading |
-| **2. Go Failover A (Vision / Spatial)** | OpenCode Go | **`gemini-4-argon`** | Google v1beta SSE + Vision | Automatic Go failover for Vision OCR, Visual Lesson 2.5D, Excalidraw Plan/Grade, Slide Chat |
-| **3. Go Failover B (Fast Text / Q&A)** | OpenCode Go | **`deepseek-v4.1-flash`** | OpenAI Chat Completions SSE | Automatic Go failover for Summaries, Cheat Sheet, Excalidraw Q&A, Checkpoint Grading |
-| **4. Last-Resort Fallback Only** | Google Gemini Free | **`gemini-3.5-flash-lite`** → **`gemma-4-31b-it` / `26b`** → **`gemini-3.5-flash`** | Google AI Studio v1beta SSE | Used **ONLY** if all OpenCode Go models fail/rate-limit or when `OPENCODE_API_KEY` is unset (or `DEV_FREE_MODELS="true"` locally) |
+| **When `AI_PROVIDER=opencode`** | OpenCode Go | **`gpt-6-luna`** | OpenAI Chat Completions SSE + Vision | All AI tasks, including OCR |
+| **When `AI_PROVIDER=gemini`** | Google Gemini API | `GEMINI_MODEL` (default `gemini-3.5-flash`) | Gemini `streamGenerateContent` + Vision | All AI tasks, including OCR |
 | **Voice (TTS & STT)** | Neural TTS / Browser | **Edge TTS / Web Speech API** | Free audio stream / browser native | Spoken Private-TA narration & student voice dictation (`$0`) |
+
+Select the provider in `.env`, configure its matching API key, then restart the app. A provider failure does not trigger a call to the other provider.
 
 ---
 
-## 2. Per-Model Pricing & OpenCode Go Allowances
+## 2. OpenCode Go Pricing & Allowances
 
 OpenCode Go is a **flat-rate subscription** (`$10/mo` Go or `$40/mo` Go Plus) that gives you a monthly dollar allowance per model, consumed at each model's underlying per-token rate (rolling throttles: `20% / 5h`, `50% / week`; `2x` burn during peak UTC hours `01:00–04:00` and `06:00–10:00` Mon–Fri).
 
 | Model | Provider | Input Cost / 1M Tokens | Cached Input / 1M | Output Cost / 1M Tokens | Go ($10/mo) Allowance | Go Plus ($40/mo) Allowance |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`gpt-6-luna`** *(Primary)* | OpenCode Go | ~$0.10 | ~$0.01 | ~$0.50 | **$15 / mo** | **$60 / mo** |
-| **`gemini-4-argon`** *(Go Failover)* | OpenCode Go | ~$2.00 | ~$0.20 | ~$10.00 | **$30 / mo** | **$120 / mo** |
-| **`deepseek-v4.1-flash`** *(Go Failover)* | OpenCode Go | ~$0.30 | ~$0.03 | ~$1.20 | **$100 / mo** | **$200 / mo** |
-| **Gemini Free (`3.5-flash-lite`, `gemma-4-*`)** | Google AI Studio | **$0.00** | **$0.00** | **$0.00** | Free tier (fallback only) | Free tier (fallback only) |
+| **`gpt-6-luna`** *(when OpenCode is selected)* | OpenCode Go | ~$0.10 | ~$0.01 | ~$0.50 | **$15 / mo** | **$60 / mo** |
 
-> **Total included allowance on a single `$10/mo` OpenCode Go plan:** `$145/mo` of combined model credits across `gpt-6-luna` (`$15`), `gemini-4-argon` (`$30`), and `deepseek-v4.1-flash` (`$100`) — plus `$0` Gemini Free last-resort fallback.
+Gemini usage is billed and quota-limited according to the selected Google AI account and is not included in this OpenCode-only estimate.
 
 ---
 
 ## 3. Token Consumption & Cost Per 30-Slide Lecture
 
-Estimates below assume a typical **30-slide university lecture PDF** (with mixed text, equations, and diagrams) running end-to-end on our primary model **`gpt-6-luna`**, where **every non-blank slide** is visually parsed in 4-slide batches (`ocr_slide_v4`).
+Estimates below assume a typical **30-slide university lecture PDF** (with mixed text, equations, and diagrams) running end-to-end on **`gpt-6-luna`** with `AI_PROVIDER=opencode`, where **every non-blank slide** is visually parsed in 4-slide batches (`ocr_slide_v4`).
 
 | Feature / Task | Calls per Lecture | Est. Input Tokens | Est. Output Tokens | Total Tokens | Est. Cost (`gpt-6-luna`) | Repeat Open Cost |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -68,7 +65,7 @@ Estimates below assume a typical **30-slide university lecture PDF** (with mixed
 | :--- | :---: | :---: | :---: | :--- |
 | **Hackathon / Personal Study** | 25 lectures | ~4.1M tokens | ~$0.74 | **$10 / mo** (OpenCode Go — <5% of Luna quota) |
 | **Small Campus Pilot** | 200 lectures | ~32.7M tokens | ~$5.88 | **$10 / mo** (OpenCode Go — ~39% of Luna quota) |
-| **Heavy Production Class** | 500 lectures | ~81.8M tokens | ~$14.70 | **$10 / mo** (fits inside `$15` Luna quota; overflow auto-routes to `$100` DeepSeek + `$30` Argon) |
+| **Heavy Production Class** | 500 lectures | ~81.8M tokens | ~$14.70 | **$10 / mo** (fits inside `$15` Luna quota; overflow waits for the rolling window or upgrades to Go Plus — no model failover) |
 | **Peak-Hours Worst Case (2x Burn)** | 250 lectures | ~40.9M tokens | ~$14.70 (2x) | **$10 / mo** (or **$40 / mo** Go Plus for 1,000+ peak lectures) |
 
 ### Why Our Cost Stays ~3¢ per Full Lecture

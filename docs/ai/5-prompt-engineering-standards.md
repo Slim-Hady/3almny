@@ -10,7 +10,7 @@ All prompts in **3almny** follow the 7 professional prompting principles from **
 | **4** | **Avoiding Sycophancy** | Use strictly **neutral framing** on all grading & tutoring prompts so the AI never flatters vague student answers (crucial for beating the *Illusion of Competence*). |
 | **5** | **Objective Scoring Rubrics** | Grade *Draw-to-Unlock*, *Guided Check*, and *Teach It Back* using explicit weighted rubrics (Accuracy, Coverage, Logic/Diagram, Clarity) instead of subjective guesses. |
 | **6** | **Images + Clarifying Text** | Always pair slide PNGs or Excalidraw snapshots with clarifying text metadata (slide number, local text snippet, student transcript) so Vision models don't miss fine details. |
-| **7** | **Jagged Intelligence & Multi-Model Routing** | Match each task to the model strongest at it via `AIHarness` (`gemini-4-argon` for spatial/rubric grading, `deepseek-v4.1-flash` for fast text/chat, `gemini-3.5-flash-lite` for OCR). |
+| **7** | **One Strong Model, Deterministic Routing** | Every task goes through `AIHarness` to **`gpt-6-luna` only** — the strongest available model for spatial/rubric/grading/OCR work in this deployment. No multi-model routing or fallback. |
 
 ---
 

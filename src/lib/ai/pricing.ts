@@ -13,6 +13,9 @@ export interface ModelPricing {
   free?: boolean;
 }
 
+/**
+ * Rate card keyed by model ID for admin telemetry estimates.
+ */
 export const MODEL_PRICING: Record<string, ModelPricing> = {
   "gpt-6-luna": {
     inputPer1MUsd: 0.1,

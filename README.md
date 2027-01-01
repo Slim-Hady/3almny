@@ -104,10 +104,11 @@ cp .env.example .env
 | `DATABASE_URL` | **Yes** | PostgreSQL connection string (matches `docker-compose.yml` locally) |
 | `JWT_SECRET` | **Yes** | Random 32+ char secret (`node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"`) |
 | `CLOUD_FLARE_R2_ID`, `S3_API`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | **Yes** | Cloudflare R2 bucket for storing uploaded PDFs & slide PNGs |
-| `GEMINI_API_KEY` | **Yes** | Vision OCR & fast structured extraction |
-| `OPENCODE_API_KEY` | **Yes** | Visual Lessons, Excalidraw Whiteboard Tutor, Summaries, Cheat Sheets & Slide Chat |
-| `DEV_FREE_MODELS` | Optional | Set `"true"` for \$0 free models during development |
-| `APP_URL` | Optional | Public origin (default `http://localhost:3000`) |
+| `AI_PROVIDER` | Optional | Select `opencode` (default) or `gemini` for all text and Vision AI calls |
+| `OPENCODE_API_KEY` | Required when selected | OpenCode Go access using `gpt-6-luna` |
+| `GEMINI_API_KEY` | Required when selected | Google Gemini API access |
+| `GEMINI_MODEL` | Optional | Gemini model ID (default `gemini-3.5-flash`) |
+| `APP_URL` | Optional | Public origin (default `http://localhost:3005`) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional | Leave empty to use Email/Password sign-in only |
 | `ADMIN_EMAILS` | Optional | Comma-separated account emails allowed into the `/admin` AI Control Room (leave empty to disable) |
 
@@ -123,9 +124,9 @@ npx prisma db push
 npm run dev
 ```
 
-Open **[http://localhost:3000](http://localhost:3000)** — sign up, upload a lecture PDF, and study with **3almny Pixel**!
+Open **[http://localhost:3005](http://localhost:3005)** — sign up, upload a lecture PDF, and study with **3almny Pixel**!
 
-> **Admin AI Control Room:** add your account email to `ADMIN_EMAILS` (comma-separated), sign in, and open **[/admin](http://localhost:3000/admin)** to see per-feature generations, token consumption, model spend, cache savings, and all-time library outputs in the same 3almny visual style.
+> **Admin AI Control Room:** add your account email to `ADMIN_EMAILS` (comma-separated), sign in, and open **[/admin](http://localhost:3005/admin)** to see per-feature generations, token consumption, model spend, cache savings, and all-time library outputs in the same 3almny visual style.
 
 > **Production / Free Deployment:** Ready-to-use [`Dockerfile`](./Dockerfile), [`compose.prod.yaml`](./compose.prod.yaml), and [`Caddyfile`](./Caddyfile) are included. See [`docs/implementation/deploy-student-pack.md`](./docs/implementation/deploy-student-pack.md) for the step-by-step free deployment walkthrough.
 

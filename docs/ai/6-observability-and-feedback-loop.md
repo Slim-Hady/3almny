@@ -43,7 +43,7 @@ Every `AIHarness.run()` / `AIHarness.stream()` call and Vision OCR call writes o
 ```
 
 **Why this matters:**
-- Tracks real OpenCode Go & Gemini Free usage so we never surprise-hit a cap on demo day.
+- Tracks real `gpt-6-luna` usage so we never surprise-hit a cap on demo day.
 - Shows immediately which prompt or edge case causes retries (`retryCount > 0`).
 - Captures the provider-reported `opencode.list_cost` when available, so the admin dashboard shows real spend instead of guesses.
 

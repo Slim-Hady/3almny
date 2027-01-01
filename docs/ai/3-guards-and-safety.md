@@ -20,7 +20,7 @@ Every call through `AIHarness` passes through **Input Guards**, **Output Guards*
 
 | Guard | What It Prevents | How It Works |
 | :--- | :--- | :--- |
-| **DeepSeek Whitespace Bug Guard** | Empty `"   "` responses in `json_object` mode | Checks `raw.trim().length === 0` → immediately retries once or fails over to Gemini Free. |
+| **Whitespace Empty-Response Guard** | Empty `"   "` responses in `json_object` mode | Checks `raw.trim().length === 0` → immediately retries `gpt-6-luna` once; no cross-model fallback. |
 | **Fence Stripper + Strict Zod Check** | Crashed UI from missing keys or bad enums | Strips ` ```json ` fences, parses JSON, validates every field/type/min/max with **Zod**. |
 | **1-Shot Self-Healing Retry** | Occasional single-field schema mistake | Retries once passing the exact Zod error message; if still invalid, fails over to backup model. |
 | **Anti-Slop & Neutrality Check** | Flattering grades (*"95/100!"*) or generic fluff | Grading prompts enforce weighted rubrics + neutral tone; writing prompts ban buzzword filler (*"delve"*, *"in today's fast-paced world"*). |
@@ -34,4 +34,4 @@ Every call through `AIHarness` passes through **Input Guards**, **Output Guards*
 - **All-Logistics / Tiny 1-Slide PDF:** If a student uploads a 1-slide PDF or a syllabus-only PDF, `FR-3` returns a clean single flat module (or friendly *"No visualizable study slides found — try Summary or Slide Chat"* state) instead of crashing with an empty array.
 - **Arabic / Mixed-Language Slides:** Prompts preserve exact technical English terms and original equations while still explaining in clear, simple English (never garbling RTL/mixed text).
 - **Duplicate / Near-Duplicate Slides (Incremental Reveal Decks):** Many professors export animations as 5 nearly identical slides (Bullet 1 → Bullet 1+2 → Bullet 1+2+3). Prompts merge incremental reveal slides into **one clean step sequence** instead of repeating the same explanation 5 times!
-- **429 / Timeout / Network Drop:** Automatic fallback from OpenCode Go → Gemini Free (`gemini-3.5-flash-lite`), plus friendly retry banner in UI—never a frozen spinner.
+- **429 / Timeout / Network Drop:** Automatic retry on `gpt-6-luna` only (no cross-model fallback), plus friendly retry banner in UI—never a frozen spinner.

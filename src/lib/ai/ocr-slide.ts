@@ -1,17 +1,14 @@
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { ipv4HttpsRequest } from "@/lib/http/ipv4-https";
-import {
-  parseGoogleSseOrJson,
-  parseOpenAiSseOrJson,
-} from "@/lib/ai/providers/sse-parse";
+import { callGemini } from "@/lib/ai/providers/gemini";
+import { callOpenCodeOpenAI } from "@/lib/ai/providers/opencode-go";
+import { getSelectedAiProviderConfig } from "@/lib/ai/model-policy";
 import {
   addTokenUsage,
   emptyTokenUsage,
-  estimateTokenUsage,
   splitTokenUsage,
 } from "@/lib/ai/usage";
-import type { TokenUsage } from "@/lib/ai/types";
+import type { AiInlineImage, TokenUsage } from "@/lib/ai/types";
 
 export const OCR_PROMPT_VERSION = "ocr_slide_v4" as const;
 
@@ -122,10 +119,6 @@ const BATCH_OCR_SYSTEM_INSTRUCTIONS = [
   "}",
 ].join("\n");
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function extractJsonObject(rawText: string): unknown {
   const trimmed = rawText.trim();
   const withoutFences = trimmed
@@ -145,477 +138,67 @@ function extractJsonObject(rawText: string): unknown {
   }
 }
 
-function getGeminiCandidateModels(): string[] {
-  const configured = (process.env.GEMINI_OCR_MODEL ?? "").trim();
-  const candidates = [
-    ...(configured ? [configured] : []),
-    "gemini-3.5-flash-lite",
-    "gemini-3.5-flash",
-    "gemma-4-31b-it",
-  ];
-  return Array.from(new Set(candidates));
-}
-
-type GeminiPart =
-  | { text: string }
-  | { inline_data: { mime_type: "image/png"; data: string } };
-
-async function callGeminiVisionParts(params: {
-  apiKey: string;
-  model: string;
-  parts: GeminiPart[];
-  timeoutMs?: number;
-}): Promise<
-  | { ok: true; text: string; usage: TokenUsage }
-  | { ok: false; status: number; retryAfterMs?: number; error: string }
-> {
-  const isGemma = params.model.toLowerCase().startsWith("gemma-");
-  const isGemini3 = params.model.toLowerCase().startsWith("gemini-3");
-
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    params.model
-  )}:streamGenerateContent?alt=sse&key=${encodeURIComponent(params.apiKey)}`;
-
-  const payload = {
-    contents: [
-      {
-        role: "user",
-        parts: params.parts,
-      },
-    ],
-    generationConfig: {
-      temperature: 0.15,
-      ...(isGemma ? {} : { responseMimeType: "application/json" }),
-      ...(isGemini3 ? { thinkingConfig: { thinkingLevel: "minimal" } } : {}),
-    },
-  };
-
-  const totalTimeoutMs = params.timeoutMs ?? 60_000;
-  const response = await ipv4HttpsRequest({
-    url,
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "text/event-stream",
-    },
-    body: JSON.stringify(payload),
-    timeoutMs: Math.min(35_000, totalTimeoutMs),
-    totalTimeoutMs,
-    retries: 1,
-  });
-
-  if (!response.ok) {
-    const retryMatch = response.text.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i);
-    const retrySeconds = retryMatch ? Number.parseFloat(retryMatch[1]) : Number.NaN;
-    const retryAfterMs =
-      Number.isFinite(retrySeconds) && retrySeconds > 0
-        ? Math.min(25_000, Math.ceil(retrySeconds * 1000))
-        : undefined;
-
-    return {
-      ok: false,
-      status: response.status,
-      retryAfterMs,
-      error: `Gemini HTTP ${response.status}`,
+type VisionProviderReply =
+  | {
+      ok: true;
+      text: string;
+      model: string;
+      provider: string;
+      usage: TokenUsage;
+    }
+  | {
+      ok: false;
+      model: string;
+      provider: string;
+      errorCode: string;
     };
-  }
 
-  const parsedReply = parseGoogleSseOrJson(response.text);
-  const text = parsedReply?.text.trim() ?? "";
-
-  if (!text) {
-    return { ok: false, status: 502, error: "Gemini returned empty text." };
-  }
-
-  const promptText = params.parts
-    .filter((part): part is { text: string } => "text" in part)
-    .map((part) => part.text)
-    .join("\n");
-  const imageCount = params.parts.filter((part) => "inline_data" in part).length;
-
-  return {
-    ok: true,
-    text,
-    usage:
-      parsedReply?.usage ??
-      estimateTokenUsage({
-        userPrompt: promptText,
-        imageCount,
-        outputText: text,
-      }),
-  };
-}
-
-// In-memory cooldown when Gemini Free daily/minute quota is exhausted
-let geminiQuotaCooldownUntil = 0;
-const GEMINI_QUOTA_COOLDOWN_MS = 5 * 60_000;
-
-function isDevFreeModelsForOcr(): boolean {
-  const raw = (process.env.DEV_FREE_MODELS ?? "").trim().toLowerCase();
-  return raw === "true" || raw === "1" || raw === "yes";
-}
-
-async function callOpenCodeOpenAiVision(params: {
-  apiKey: string;
-  model: string;
+async function invokeVisionProvider(params: {
   prompt: string;
   images: Array<{ label: string; base64: string }>;
   timeoutMs?: number;
-}): Promise<
-  | { ok: true; text: string; model: string; usage: TokenUsage }
-  | { ok: false; error: string }
-> {
-  const url = "https://opencode.ai/inference/go/openai/v1/chat/completions";
-  const contentParts: Array<
-    | { type: "text"; text: string }
-    | { type: "image_url"; image_url: { url: string } }
-  > = [{ type: "text", text: params.prompt }];
-
-  for (const img of params.images) {
-    contentParts.push({ type: "text", text: img.label });
-    contentParts.push({
-      type: "image_url",
-      image_url: { url: `data:image/png;base64,${img.base64}` },
-    });
-  }
-
-  const payload = {
-    model: params.model,
+}): Promise<VisionProviderReply> {
+  const selected = getSelectedAiProviderConfig();
+  const inlineImages: AiInlineImage[] = params.images.map((image) => ({
+    mimeType: "image/png",
+    dataBase64: image.base64,
+  }));
+  const request = {
+    model: selected.model,
+    systemPrompt: "",
+    userPrompt: [
+      params.prompt,
+      ...params.images.map((image) => image.label),
+    ].join("\n\n"),
+    images: inlineImages,
     temperature: 0.15,
-    stream: true,
-    stream_options: { include_usage: true },
-    response_format: { type: "json_object" },
-    messages: [{ role: "user", content: contentParts }],
+    sessionId: "3almny_ocr_vision",
+    timeoutMs: params.timeoutMs,
   };
+  const result =
+    selected.provider === "gemini"
+      ? await callGemini(request)
+      : await callOpenCodeOpenAI(request);
 
-  const totalTimeoutMs = params.timeoutMs ?? 100_000;
-  const response = await ipv4HttpsRequest({
-    url,
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "text/event-stream",
-      Authorization: `Bearer ${params.apiKey}`,
-      "x-opencode-session": "3almny_ocr_vision",
-      "User-Agent": "3almny/1.0",
-    },
-    body: JSON.stringify(payload),
-    timeoutMs: Math.min(60_000, totalTimeoutMs),
-    totalTimeoutMs,
-    retries: 0,
-  });
-
-  if (!response.ok) {
-    return { ok: false, error: `OpenCode OpenAI HTTP ${response.status}` };
-  }
-
-  const parsedReply = parseOpenAiSseOrJson(response.text);
-  const text = (parsedReply?.text ?? "")
-    .replace(/<think>[\s\S]*?<\/think>/gi, "")
-    .trim();
-
-  if (!text) {
-    return { ok: false, error: "OpenCode OpenAI returned empty content." };
+  if (!result.ok) {
+    console.warn(
+      `[OCR] ${selected.provider}:${selected.model} failed: ${result.errorCode}`
+    );
+    return {
+      ok: false,
+      model: selected.model,
+      provider: selected.provider,
+      errorCode: result.errorCode,
+    };
   }
 
   return {
     ok: true,
-    text,
-    model: params.model,
-    usage:
-      parsedReply?.usage ??
-      estimateTokenUsage({
-        userPrompt: [params.prompt, ...params.images.map((img) => img.label)].join(
-          "\n"
-        ),
-        imageCount: params.images.length,
-        outputText: text,
-      }),
+    text: result.text,
+    model: result.model,
+    provider: result.provider,
+    usage: result.usage,
   };
-}
-
-async function callOpenCodeGoogleVision(params: {
-  apiKey: string;
-  geminiParts: GeminiPart[];
-  timeoutMs?: number;
-}): Promise<
-  | { ok: true; text: string; model: string; usage: TokenUsage }
-  | { ok: false; error: string }
-> {
-  const model = (
-    process.env.OPENCODE_OCR_MODEL ?? "gemini-4-argon"
-  ).trim();
-  const url = `https://opencode.ai/inference/go/google/v1beta/models/${encodeURIComponent(
-    model
-  )}:streamGenerateContent?alt=sse`;
-
-  const payload = {
-    contents: [
-      {
-        role: "user",
-        parts: params.geminiParts,
-      },
-    ],
-    generationConfig: {
-      temperature: 0.15,
-      responseMimeType: "application/json",
-      thinkingConfig: { thinkingLevel: "LOW" },
-    },
-  };
-
-  const totalTimeoutMs = params.timeoutMs ?? 90_000;
-  const response = await ipv4HttpsRequest({
-    url,
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "text/event-stream",
-      Authorization: `Bearer ${params.apiKey}`,
-      "x-opencode-session": "3almny_ocr_vision",
-      "User-Agent": "3almny/1.0",
-    },
-    body: JSON.stringify(payload),
-    timeoutMs: Math.min(60_000, totalTimeoutMs),
-    totalTimeoutMs,
-    retries: 0,
-  });
-
-  if (!response.ok) {
-    return { ok: false, error: `OpenCode HTTP ${response.status}` };
-  }
-
-  const parsedReply = parseGoogleSseOrJson(response.text);
-  const text = parsedReply?.text.trim() ?? "";
-
-  if (!text) {
-    return { ok: false, error: "OpenCode returned empty content." };
-  }
-
-  const promptText = params.geminiParts
-    .filter((part): part is { text: string } => "text" in part)
-    .map((part) => part.text)
-    .join("\n");
-  const imageCount = params.geminiParts.filter(
-    (part) => "inline_data" in part
-  ).length;
-
-  return {
-    ok: true,
-    text,
-    model,
-    usage:
-      parsedReply?.usage ??
-      estimateTokenUsage({
-        userPrompt: promptText,
-        imageCount,
-        outputText: text,
-      }),
-  };
-}
-
-async function tryOpenCodeVisionPrimary(params: {
-  openCodeKey: string;
-  geminiParts: GeminiPart[];
-  openCodePrompt: string;
-  openCodeImages: Array<{ label: string; base64: string }>;
-  timeoutMs?: number;
-}): Promise<{
-  text: string;
-  model: string;
-  provider: string;
-  usage: TokenUsage;
-} | null> {
-  const primaryModel = (
-    process.env.OPENCODE_PRIMARY_MODEL ?? "gpt-6-luna"
-  )
-    .trim()
-    .replace(/^go:/, "");
-
-  // 1. Primary OpenCode Go Vision: gpt-6-luna (OpenAI multimodal SSE)
-  try {
-    const lunaResult = await callOpenCodeOpenAiVision({
-      apiKey: params.openCodeKey,
-      model: primaryModel || "gpt-6-luna",
-      prompt: params.openCodePrompt,
-      images: params.openCodeImages,
-      timeoutMs: params.timeoutMs,
-    });
-    if (lunaResult.ok) {
-      return {
-        text: lunaResult.text,
-        model: lunaResult.model,
-        provider: "opencode",
-        usage: lunaResult.usage,
-      };
-    }
-  } catch {
-    // Fail over to OpenCode Google Vision (gemini-4-argon)
-  }
-
-  // 2. Secondary OpenCode Go Vision: gemini-4-argon (Google v1beta SSE)
-  try {
-    const argonResult = await callOpenCodeGoogleVision({
-      apiKey: params.openCodeKey,
-      geminiParts: params.geminiParts,
-      timeoutMs: params.timeoutMs,
-    });
-    if (argonResult.ok) {
-      return {
-        text: argonResult.text,
-        model: argonResult.model,
-        provider: "opencode",
-        usage: argonResult.usage,
-      };
-    }
-  } catch {
-    // Fall through cleanly to last-resort fallback
-  }
-
-  return null;
-}
-
-async function tryGeminiFreeVision(params: {
-  geminiKey: string;
-  hasOpenCode: boolean;
-  geminiParts: GeminiPart[];
-  timeoutMs?: number;
-}): Promise<{
-  text: string;
-  model: string;
-  provider: string;
-  usage: TokenUsage;
-} | null> {
-  const candidateModels = getGeminiCandidateModels();
-  const skipGeminiForCooldown =
-    params.hasOpenCode && Date.now() < geminiQuotaCooldownUntil;
-
-  if (!params.geminiKey || candidateModels.length === 0 || skipGeminiForCooldown) {
-    return null;
-  }
-
-  const maxRounds = params.hasOpenCode ? 1 : 3;
-  let allModelsRateLimited = false;
-
-  for (let round = 0; round < maxRounds; round++) {
-    let sawRateLimitOrBusy = false;
-    let rateLimitedCount = 0;
-    let suggestedDelayMs = 4_500 * (round + 1);
-
-    for (const candidateModel of candidateModels) {
-      try {
-        const result = await callGeminiVisionParts({
-          apiKey: params.geminiKey,
-          model: candidateModel,
-          parts: params.geminiParts,
-          timeoutMs: params.timeoutMs,
-        });
-
-        if (result.ok) {
-          return {
-            text: result.text,
-            model: candidateModel,
-            provider: "gemini",
-            usage: result.usage,
-          };
-        }
-
-        if (result.status === 429 || result.status === 503) {
-          sawRateLimitOrBusy = true;
-          if (result.status === 429) {
-            rateLimitedCount++;
-          }
-          if (result.retryAfterMs) {
-            suggestedDelayMs = Math.max(suggestedDelayMs, result.retryAfterMs);
-          }
-          continue;
-        }
-
-        if (result.status === 404 || result.status === 400) {
-          continue;
-        }
-      } catch {
-        sawRateLimitOrBusy = true;
-      }
-    }
-
-    if (rateLimitedCount === candidateModels.length) {
-      allModelsRateLimited = true;
-    }
-
-    if (!sawRateLimitOrBusy || round === maxRounds - 1) {
-      break;
-    }
-
-    await sleep(Math.min(18_000, suggestedDelayMs));
-  }
-
-  if (allModelsRateLimited && params.hasOpenCode) {
-    geminiQuotaCooldownUntil = Date.now() + GEMINI_QUOTA_COOLDOWN_MS;
-  }
-
-  return null;
-}
-
-async function invokeVisionWithFailover(params: {
-  geminiParts: GeminiPart[];
-  openCodePrompt: string;
-  openCodeImages: Array<{ label: string; base64: string }>;
-  timeoutMs?: number;
-}): Promise<{
-  text: string;
-  model: string;
-  provider: string;
-  usage: TokenUsage;
-} | null> {
-  const geminiKey = (process.env.GEMINI_API_KEY ?? "").trim();
-  const openCodeKey = (process.env.OPENCODE_API_KEY ?? "").trim();
-  const devFree = isDevFreeModelsForOcr();
-
-  // Production policy: OpenCode Go (gpt-6-luna -> gemini-4-argon) is ALWAYS primary.
-  // Gemini Free is strictly last-resort fallback unless DEV_FREE_MODELS="true".
-  if (!devFree && openCodeKey) {
-    const goReply = await tryOpenCodeVisionPrimary({
-      openCodeKey,
-      geminiParts: params.geminiParts,
-      openCodePrompt: params.openCodePrompt,
-      openCodeImages: params.openCodeImages,
-      timeoutMs: params.timeoutMs,
-    });
-    if (goReply) return goReply;
-
-    if (geminiKey) {
-      return tryGeminiFreeVision({
-        geminiKey,
-        hasOpenCode: true,
-        geminiParts: params.geminiParts,
-        timeoutMs: params.timeoutMs,
-      });
-    }
-    return null;
-  }
-
-  // Dev-free mode (or when OPENCODE_API_KEY is not configured)
-  if (geminiKey) {
-    const geminiReply = await tryGeminiFreeVision({
-      geminiKey,
-      hasOpenCode: Boolean(openCodeKey),
-      geminiParts: params.geminiParts,
-      timeoutMs: params.timeoutMs,
-    });
-    if (geminiReply) return geminiReply;
-  }
-
-  if (openCodeKey) {
-    return tryOpenCodeVisionPrimary({
-      openCodeKey,
-      geminiParts: params.geminiParts,
-      openCodePrompt: params.openCodePrompt,
-      openCodeImages: params.openCodeImages,
-      timeoutMs: params.timeoutMs,
-    });
-  }
-
-  return null;
 }
 
 async function recordOcrTelemetry(entry: {
@@ -658,28 +241,16 @@ async function recordOcrTelemetry(entry: {
 }
 
 /**
- * Multi-slide Vision OCR batch call (`ocr_slide_v3`):
- * Processes up to 4 slides in ONE Gemini Vision request (4x fewer RPM calls,
- * stays comfortably within free-tier rate limits, and preserves cross-slide context).
+ * Multi-slide Vision OCR batch call (`ocr_slide_v4`):
+ * Processes up to 4 slides in one multimodal request to the selected provider.
  */
 export async function runSlideBatchVisionOcr(params: {
   lectureId: string;
   totalSlides: number;
   slides: BatchOcrSlideInput[];
 }): Promise<BatchOcrSlideResult> {
-  const geminiKey = (process.env.GEMINI_API_KEY ?? "").trim();
-  const openCodeKey = (process.env.OPENCODE_API_KEY ?? "").trim();
-
   if (params.slides.length === 0) {
     return { ok: true, results: new Map() };
-  }
-
-  if (!geminiKey && !openCodeKey) {
-    return {
-      ok: false,
-      results: new Map(),
-      reason: "NO_OCR_PROVIDER_CONFIGURED",
-    };
   }
 
   const startedAt = Date.now();
@@ -698,45 +269,25 @@ export async function runSlideBatchVisionOcr(params: {
     base64: slide.slidePngBuffer.toString("base64"),
   }));
 
-  function buildParts(introText: string): GeminiPart[] {
-    const parts: GeminiPart[] = [{ text: introText }];
-    for (const slide of encodedSlides) {
-      parts.push({
-        text: [
-          `=== SLIDE ${slide.slideNumber} of ${params.totalSlides} ===`,
-          `local_extracted_text_hint: ${slide.localRawText.slice(0, 1000) || "(none)"}`,
-        ].join("\n"),
-      });
-      parts.push({
-        inline_data: {
-          mime_type: "image/png",
-          data: slide.base64,
-        },
-      });
-    }
-    return parts;
-  }
-
   let promptIntro = baseIntro;
   let retries = 0;
   let accumulatedUsage = emptyTokenUsage();
 
   for (let attempt = 0; attempt <= 1; attempt++) {
-    const providerReply = await invokeVisionWithFailover({
-      geminiParts: buildParts(promptIntro),
-      openCodePrompt: promptIntro,
-      openCodeImages: encodedSlides.map((s) => ({
+    const providerReply = await invokeVisionProvider({
+      prompt: promptIntro,
+      images: encodedSlides.map((s) => ({
         label: `=== SLIDE ${s.slideNumber} ===\nlocal_hint: ${s.localRawText.slice(0, 800) || "(none)"}`,
         base64: s.base64,
       })),
       timeoutMs: 120_000,
     });
 
-    if (providerReply) {
+    if (providerReply.ok) {
       accumulatedUsage = addTokenUsage(accumulatedUsage, providerReply.usage);
     }
 
-    if (!providerReply) {
+    if (!providerReply.ok) {
       const perSlideUsage = splitTokenUsage(
         accumulatedUsage,
         params.slides.length
@@ -745,12 +296,12 @@ export async function runSlideBatchVisionOcr(params: {
         await recordOcrTelemetry({
           lectureId: params.lectureId,
           slideNumber: slide.slideNumber,
-          model: "unknown",
-          provider: "unknown",
+          model: providerReply.model,
+          provider: providerReply.provider,
           retries,
           latencyMs: Date.now() - startedAt,
           success: false,
-          errorCode: "PROVIDER_UNAVAILABLE",
+          errorCode: providerReply.errorCode,
           usage: perSlideUsage,
         });
       }
@@ -857,9 +408,8 @@ export async function runSlideBatchVisionOcr(params: {
 }
 
 /**
- * Single-slide Vision OCR harness (`ocr_slide_v3`) with Zod validation, 1x
- * remediation retry, Gemini model rotation + 429 backoff -> OpenCode failover,
- * and strict single-page fault isolation.
+ * Single-slide Vision OCR harness (`ocr_slide_v4`) with Zod validation,
+ * 1x remediation retry through the selected provider and strict single-page fault isolation.
  */
 export async function runSlideVisionOcr(params: {
   lectureId: string;
@@ -868,13 +418,6 @@ export async function runSlideVisionOcr(params: {
   localRawText: string;
   slidePngBuffer: Buffer;
 }): Promise<OcrSlideResult> {
-  const geminiKey = (process.env.GEMINI_API_KEY ?? "").trim();
-  const openCodeKey = (process.env.OPENCODE_API_KEY ?? "").trim();
-
-  if (!geminiKey && !openCodeKey) {
-    return { ok: false, reason: "NO_OCR_PROVIDER_CONFIGURED" };
-  }
-
   const startedAt = Date.now();
   const slidePngBase64 = params.slidePngBuffer.toString("base64");
   const basePrompt = [
@@ -891,37 +434,28 @@ export async function runSlideVisionOcr(params: {
   let accumulatedUsage = emptyTokenUsage();
 
   for (let attempt = 0; attempt <= 1; attempt++) {
-    const providerReply = await invokeVisionWithFailover({
-      geminiParts: [
-        { text: prompt },
-        {
-          inline_data: {
-            mime_type: "image/png",
-            data: slidePngBase64,
-          },
-        },
-      ],
-      openCodePrompt: prompt,
-      openCodeImages: [
+    const providerReply = await invokeVisionProvider({
+      prompt,
+      images: [
         { label: `Slide ${params.slideNumber}`, base64: slidePngBase64 },
       ],
       timeoutMs: 45_000,
     });
 
-    if (providerReply) {
+    if (providerReply.ok) {
       accumulatedUsage = addTokenUsage(accumulatedUsage, providerReply.usage);
     }
 
-    if (!providerReply) {
+    if (!providerReply.ok) {
       await recordOcrTelemetry({
         lectureId: params.lectureId,
         slideNumber: params.slideNumber,
-        model: "unknown",
-        provider: "unknown",
+        model: providerReply.model,
+        provider: providerReply.provider,
         retries,
         latencyMs: Date.now() - startedAt,
         success: false,
-        errorCode: "PROVIDER_UNAVAILABLE",
+        errorCode: providerReply.errorCode,
         usage: accumulatedUsage,
       });
       return { ok: false, reason: "PROVIDER_UNAVAILABLE" };
