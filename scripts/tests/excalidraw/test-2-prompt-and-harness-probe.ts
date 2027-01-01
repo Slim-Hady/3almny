@@ -237,8 +237,8 @@ const MDP_FIXTURE_SLIDES = [
 ];
 
 async function main(): Promise<void> {
-  console.log("\n=== Gate 1: $0 Free-Gemini Prompt, Multimodal Vision & Harness Probe ===\n");
-  console.log(`DEV_FREE_MODELS=${process.env.DEV_FREE_MODELS ?? "(unset)"}\n`);
+  console.log("\n=== Gate 1: gpt-6-luna Prompt, Multimodal Vision & Harness Probe ===\n");
+  console.log("Model policy: gpt-6-luna only (no free-model switch)\n");
 
   const state: {
     plan: ExcalidrawTeachingPlan | null;

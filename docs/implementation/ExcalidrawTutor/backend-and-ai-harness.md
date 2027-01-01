@@ -35,15 +35,15 @@ Currently `ProviderCallRequest` (`src/lib/ai/types.ts`) only accepts text prompt
 
 ---
 
-## 3. Model Routing & Failover (`src/lib/ai/routes.ts`)
+## 3. Model Routing (`src/lib/ai/routes.ts`)
 
-Add 3 task names to `AiTaskName` (`excalidraw_plan`, `excalidraw_qa`, `excalidraw_grade`):
+Add 3 task names to `AiTaskName` (`excalidraw_plan`, `excalidraw_qa`, `excalidraw_grade`). All three resolve to **`go:gpt-6-luna` only** — there is no dev route and no cross-model failover.
 
-| Task | `DEV_FREE_MODELS=true` (Testing / Dev) | `DEV_FREE_MODELS=false` (Prod / Demo) | Max Tokens / Timeout |
-| :--- | :--- | :--- | :--- |
-| **`excalidraw_plan`** | `gemini:gemini-3.5-flash-lite` ($0) → `gemini:gemma-4-31b-it` → `gemini:gemini-3.5-flash` → `go:gemini-4-argon` | `go:gemini-4-argon` → `gemini:gemini-3.5-flash-lite` → `gemini:gemma-4-31b-it` → `gemini:gemini-3.5-flash` | `8192` / `150s` SSE |
-| **`excalidraw_qa`** | `gemini:gemini-3.5-flash-lite` ($0, ~1.2s) → `gemini:gemma-4-26b-a4b-it` → `gemini:gemini-3.5-flash` → `go:deepseek-v4.1-flash` | `go:deepseek-v4.1-flash` (<1.5s) → `gemini:gemini-3.5-flash-lite` → `gemini:gemma-4-26b-a4b-it` → `go:gemini-4-argon` | `1200` / `30s` SSE |
-| **`excalidraw_grade`** *(Vision)* | `gemini:gemini-3.5-flash-lite` ($0, ~2.4s multimodal) → `gemini:gemma-4-31b-it` → `gemini:gemini-3.5-flash` → `go:gemini-4-argon` | `go:gemini-4-argon` (best sketch Vision) → `gemini:gemini-3.5-flash-lite` → `gemini:gemma-4-31b-it` → `go:deepseek-v4.1-flash` | `2048` / `60s` SSE |
+| Task | Model (all modes) | Max Tokens / Timeout |
+| :--- | :--- | :--- |
+| **`excalidraw_plan`** | `go:gpt-6-luna` | `8192` / `150s` SSE |
+| **`excalidraw_qa`** | `go:gpt-6-luna` | `1200` / `30s` SSE |
+| **`excalidraw_grade`** *(Vision)* | `go:gpt-6-luna` | `2048` / `60s` SSE |
 
 *Token-saving rules:* Compact single-line JSON directive (same proven win from FR-3), logistics/title slides pre-filtered out via `prepareStudySlides()`, and decks `> 22` study slides chunked & stitched cleanly.
 

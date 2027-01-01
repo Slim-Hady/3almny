@@ -32,8 +32,7 @@ import type {
   ExcalidrawGradeResult,
   ExcalidrawModeKey,
   ExcalidrawQaEntry,
-  QuickPopCheck,
-  WrittenCheck,
+  GuidedCheckItem,
 } from "@/lib/excalidraw/types";
 
 export type AlmyPopupState =
@@ -42,8 +41,8 @@ export type AlmyPopupState =
       kind: "guided_check";
       topicNumber: number;
       topicTitle: string;
-      mcq: QuickPopCheck | null;
-      written: WrittenCheck;
+      checks: GuidedCheckItem[];
+      checkIndex: number;
       hasNextTopic: boolean;
       gradingWritten: boolean;
       writtenGrade: ExcalidrawGradeResult | null;
@@ -85,6 +84,7 @@ export interface AlmyTutorPopupProps {
   onStartBoardSketchCheck?: () => void;
   onSubmitQuestion: (question: string) => void;
   onSubmitWrittenCheck: (answer: string, question: string) => void;
+  onNextCheck: () => void;
   onResumeLesson: () => void;
   onRetryGrade: () => void;
 }
@@ -205,16 +205,29 @@ export function AlmyTutorPopup({
   onStartBoardSketchCheck,
   onSubmitQuestion,
   onSubmitWrittenCheck,
+  onNextCheck,
   onResumeLesson,
   onRetryGrade,
 }: AlmyTutorPopupProps) {
   const prefersReduced = useReducedMotion();
 
-  // Guided Check MCQ + Written Question state
-  const [checkTab, setCheckTab] = useState<"mcq" | "written">("mcq");
+  // Guided Check queue state (one adaptive MCQ/written item at a time)
   const [selectedOption, setSelectedOption] = useState<0 | 1 | null>(null);
   const [writtenDraft, setWrittenDraft] = useState("");
   const [showWrittenHint, setShowWrittenHint] = useState(false);
+
+  const activeCheck =
+    popup.kind === "guided_check"
+      ? popup.checks[popup.checkIndex] ?? null
+      : null;
+  const isLastCheck =
+    popup.kind === "guided_check"
+      ? popup.checkIndex >= popup.checks.length - 1
+      : true;
+  const checkTotal =
+    popup.kind === "guided_check" ? popup.checks.length : 0;
+  const checkNumber =
+    popup.kind === "guided_check" ? popup.checkIndex + 1 : 0;
 
   // Pause & Ask / Written Mic Dictation state
   const [questionDraft, setQuestionDraft] = useState("");
@@ -235,7 +248,7 @@ export function AlmyTutorPopup({
         ? popup.topicNumber
         : 0;
 
-  // Reset local interactive state whenever popup kind/topic changes
+  // Reset local interactive state whenever popup kind/topic/check changes
   useEffect(() => {
     setSelectedOption(null);
     setWrittenDraft("");
@@ -246,13 +259,11 @@ export function AlmyTutorPopup({
     dictationRef.current = null;
     setListening(false);
 
-    if (popup.kind === "guided_check") {
-      setCheckTab(popup.mcq ? "mcq" : "written");
-    } else if (popup.kind === "pause_and_ask" && !popup.asking && !popup.latestQa) {
+    if (popup.kind === "pause_and_ask" && !popup.asking && !popup.latestQa) {
       setQuestionDraft("");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [popup.kind, popupTopicKey]);
+  }, [popup.kind, popupTopicKey, popup.kind === "guided_check" ? popup.checkIndex : -1]);
 
   useEffect(() => {
     return () => {
@@ -305,11 +316,13 @@ export function AlmyTutorPopup({
 
   const handleWrittenSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (popup.kind !== "guided_check") return;
+    if (popup.kind !== "guided_check" || !activeCheck || activeCheck.kind !== "written") {
+      return;
+    }
     stopMic();
     const cleaned = writtenDraft.trim();
     if (!cleaned) return;
-    onSubmitWrittenCheck(cleaned, popup.written.question);
+    onSubmitWrittenCheck(cleaned, activeCheck.question);
   };
 
   return (
@@ -334,20 +347,22 @@ export function AlmyTutorPopup({
           data-testid={`almy-popup-${popup.kind}`}
           className="pointer-events-auto absolute right-3 bottom-3 left-3 z-30 mx-auto max-h-[calc(100%-2rem)] w-auto max-w-lg overflow-y-auto sm:right-5 sm:bottom-5 sm:left-auto sm:w-[480px]"
         >
-          {/* ---------------- 1. GUIDED CHECK POP-UP (MCQ + WRITTEN) ---------------- */}
+          {/* ---------------- 1. ADAPTIVE GUIDED CHECK POP-UP (AI-CHOSEN MCQ + WRITTEN QUEUE) ---------------- */}
           {popup.kind === "guided_check" ? (
             <div className="relative rounded-[3px] border-2 border-[#18181B] bg-[#FFFDF8] p-4 shadow-[4px_4px_0px_#18181B]">
-              {(checkTab === "mcq" &&
-                popup.mcq &&
-                selectedOption !== null &&
-                selectedOption === popup.mcq.correctIndex) ||
-              (checkTab === "written" && popup.writtenGrade?.passed) ? (
+              {activeCheck?.kind === "mcq" &&
+              selectedOption !== null &&
+              selectedOption === activeCheck.correctIndex ? (
                 <PixelConfettiBurst
-                  triggerKey={`gc_${popup.topicNumber}_${checkTab}_${selectedOption ?? popup.writtenGrade?.gradedAt ?? ""}`}
+                  triggerKey={`gc_${popup.topicNumber}_${popup.checkIndex}_${selectedOption}`}
+                />
+              ) : null}
+              {activeCheck?.kind === "written" && popup.writtenGrade?.passed ? (
+                <PixelConfettiBurst
+                  triggerKey={`gc_${popup.topicNumber}_${popup.checkIndex}_${popup.writtenGrade.gradedAt}`}
                 />
               ) : null}
 
-              {/* Retro RPG Window Header */}
               <div className="flex items-center justify-between gap-2 border-b-[1.5px] border-[#E8E0D0] pb-2">
                 <div className="flex items-center gap-2">
                   <span className="flex h-6 w-6 items-center justify-center rounded-[3px] border-[1.5px] border-[#18181B] bg-[#B8E0A8] font-mono text-xs font-extrabold text-[#18181B]">
@@ -358,65 +373,45 @@ export function AlmyTutorPopup({
                     {String(popup.topicNumber).padStart(2, "0")}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    stopMic();
-                    onDismiss();
-                  }}
-                  aria-label="Close guided check"
-                  className="cursor-pointer rounded p-0.5 text-[#57534E] hover:bg-[#FAF6EE] hover:text-[#18181B]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              {/* MCQ vs Written Question Switcher */}
-              <div className="mt-2.5 flex items-center gap-1.5 rounded-lg border-[1.5px] border-[#18181B] bg-[#FAF6EE] p-1">
-                {popup.mcq ? (
+                <div className="flex items-center gap-2">
+                  <span
+                    data-testid="guided-check-progress"
+                    className="rounded-[3px] border border-[#18181B] bg-[#DDD6FE] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#18181B]"
+                  >
+                    CHECK {checkNumber}/{checkTotal}
+                  </span>
                   <button
                     type="button"
-                    data-testid="guided-check-tab-mcq"
                     onClick={() => {
                       stopMic();
-                      setCheckTab("mcq");
+                      onDismiss();
                     }}
-                    className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 font-mono text-[11px] font-bold transition-colors ${
-                      checkTab === "mcq"
-                        ? "border border-[#18181B] bg-[#F4D37B] text-[#18181B] shadow-[1.5px_1.5px_0px_#18181B]"
-                        : "text-[#57534E] hover:text-[#18181B]"
-                    }`}
+                    aria-label="Close guided check"
+                    className="cursor-pointer rounded p-0.5 text-[#57534E] hover:bg-[#FAF6EE] hover:text-[#18181B]"
                   >
-                    <Sparkles className="h-3 w-3" />
-                    <span>1. Quick MCQ</span>
-                    {selectedOption !== null ? (
-                      <Check className="h-3 w-3 text-[#15803D]" />
-                    ) : null}
+                    <X className="h-4 w-4" />
                   </button>
-                ) : null}
-
-                <button
-                  type="button"
-                  data-testid="guided-check-tab-written"
-                  onClick={() => setCheckTab("written")}
-                  className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 font-mono text-[11px] font-bold transition-colors ${
-                    checkTab === "written"
-                      ? "border border-[#18181B] bg-[#B8E0A8] text-[#18181B] shadow-[1.5px_1.5px_0px_#18181B]"
-                      : "text-[#57534E] hover:text-[#18181B]"
-                  }`}
-                >
-                  <PenLine className="h-3 w-3" />
-                  <span>{popup.mcq ? "2. Sketch / Explain" : "Sketch / Explain"}</span>
-                  {popup.writtenGrade ? (
-                    <span className="rounded bg-[#18181B] px-1 text-[9px] text-[#FAF6EE]">
-                      {popup.writtenGrade.score}
-                    </span>
-                  ) : null}
-                </button>
+                </div>
               </div>
 
-              {/* TAB 1: QUICK MCQ */}
-              {checkTab === "mcq" && popup.mcq ? (
+              {checkTotal > 1 ? (
+                <div className="mt-2.5 flex items-center gap-1" aria-hidden="true">
+                  {popup.checks.map((_, idx) => (
+                    <span
+                      key={idx}
+                      className={`h-1.5 flex-1 rounded-full border border-[#18181B]/40 ${
+                        idx < popup.checkIndex
+                          ? "bg-[#B8E0A8]"
+                          : idx === popup.checkIndex
+                            ? "bg-[#F4D37B]"
+                            : "bg-[#E8E0D0]"
+                      }`}
+                    />
+                  ))}
+                </div>
+              ) : null}
+
+              {activeCheck?.kind === "mcq" ? (
                 <>
                   <div className="mt-3 flex items-start gap-3">
                     <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border-2 border-[#18181B] bg-[#F4D37B]">
@@ -425,22 +420,22 @@ export function AlmyTutorPopup({
                         mood={
                           selectedOption === null
                             ? "booped"
-                            : selectedOption === popup.mcq.correctIndex
+                            : selectedOption === activeCheck.correctIndex
                               ? "cheering"
                               : "coffee"
                         }
                       />
                     </div>
                     <p className="font-display text-sm leading-snug font-bold text-[#18181B]">
-                      <TypewriterText text={popup.mcq.question} />
+                      <TypewriterText text={activeCheck.question} />
                     </p>
                   </div>
 
                   <div className="mt-3.5 grid gap-2">
-                    {popup.mcq.options.map((opt, idx) => {
+                    {activeCheck.options.map((opt, idx) => {
                       const optIdx = idx as 0 | 1;
                       const chosen = selectedOption === optIdx;
-                      const isCorrect = optIdx === popup.mcq!.correctIndex;
+                      const isCorrect = optIdx === activeCheck.correctIndex;
                       const answered = selectedOption !== null;
 
                       let bgClass =
@@ -477,31 +472,20 @@ export function AlmyTutorPopup({
                       initial={{ opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0 }}
                       className={`mt-3 rounded-lg border-[1.5px] border-[#18181B] p-2.5 text-xs leading-relaxed text-[#18181B] ${
-                        selectedOption === popup.mcq.correctIndex
+                        selectedOption === activeCheck.correctIndex
                           ? "bg-[#B8E0A8]/45"
                           : "bg-[#F4D37B]/45"
                       }`}
                     >
                       <p>
-                        {selectedOption === popup.mcq.correctIndex
-                          ? popup.mcq.reactionRight
-                          : popup.mcq.reactionWrong}
+                        {selectedOption === activeCheck.correctIndex
+                          ? activeCheck.reactionRight
+                          : activeCheck.reactionWrong}
                       </p>
-                      <button
-                        type="button"
-                        data-testid="guided-check-go-written"
-                        onClick={() => setCheckTab("written")}
-                        className="btn-tactile mt-2.5 rounded-md bg-[#FFFDF8] px-3 py-1 font-mono text-[11px] font-bold text-[#18181B]"
-                      >
-                        <PenLine className="h-3 w-3" />
-                        <span>Now Try Written Question</span>
-                        <ArrowRight className="h-3 w-3" />
-                      </button>
                     </motion.div>
                   ) : null}
                 </>
-              ) : (
-                /* TAB 2: WRITTEN QUESTION (MIC WITH LIVE GREEN METER + TYPE + AI GRADE) */
+              ) : activeCheck?.kind === "written" ? (
                 <div className="mt-3">
                   <div className="flex items-start gap-3">
                     <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border-2 border-[#18181B] bg-[#B8E0A8]">
@@ -520,7 +504,7 @@ export function AlmyTutorPopup({
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="font-display text-sm leading-snug font-bold text-[#18181B]">
-                        {popup.written.question}
+                        {activeCheck.question}
                       </p>
                       <button
                         type="button"
@@ -532,7 +516,7 @@ export function AlmyTutorPopup({
                       </button>
                       {showWrittenHint ? (
                         <p className="mt-1 rounded-md border border-[#18181B]/30 bg-[#F4D37B]/35 px-2.5 py-1.5 text-[11px] text-[#18181B]">
-                          {popup.written.hint}
+                          {activeCheck.hint}
                         </p>
                       ) : null}
                     </div>
@@ -595,9 +579,7 @@ export function AlmyTutorPopup({
                         className="input-tactile resize-none text-xs"
                       />
 
-                      {listening ? (
-                        <LiveMicIndicator active={listening} />
-                      ) : null}
+                      {listening ? <LiveMicIndicator active={listening} /> : null}
 
                       {micNote ? (
                         <p className="font-mono text-[11px] text-[#B45309]">
@@ -667,9 +649,13 @@ export function AlmyTutorPopup({
                     </form>
                   )}
                 </div>
+              ) : (
+                <p className="mt-3 rounded-md border border-[#D8CFC0] bg-[#FAF6EE] px-3 py-2 text-xs text-[#57534E]">
+                  This topic has no guided checks yet. Continue the lesson or ask
+                  3almny a question.
+                </p>
               )}
 
-              {/* Footer Actions */}
               <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#E8E0D0] pt-3">
                 <div className="flex items-center gap-1.5">
                   <button
@@ -697,37 +683,61 @@ export function AlmyTutorPopup({
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  {popup.hasNextTopic ? (
+                  {!isLastCheck &&
+                  ((activeCheck?.kind === "mcq" && selectedOption !== null) ||
+                    (activeCheck?.kind === "written" &&
+                      popup.writtenGrade !== null)) ? (
                     <button
                       type="button"
-                      data-testid="pop-check-next-topic"
+                      data-testid="guided-check-next"
                       onClick={() => {
                         stopMic();
-                        onNextTopic();
+                        onNextCheck();
                       }}
                       className="btn-tactile rounded-md bg-[#B8E0A8] px-3.5 py-1.5 font-mono text-[11px] font-bold text-[#18181B]"
                     >
-                      <span>Done · Continue Lesson</span>
+                      <span>Next Check</span>
                       <ArrowRight className="h-3.5 w-3.5" />
                     </button>
-                  ) : (
-                    <button
-                      type="button"
-                      data-testid="pop-check-finish-lecture"
-                      onClick={() => {
-                        stopMic();
-                        if (onFinishLecture) {
-                          onFinishLecture();
-                        } else {
-                          onDismiss();
-                        }
-                      }}
-                      className="btn-tactile rounded-md bg-[#F4D37B] px-3.5 py-1.5 font-mono text-[11px] font-bold text-[#18181B]"
-                    >
-                      <Award className="h-3.5 w-3.5" />
-                      <span>Finish Lecture ★</span>
-                    </button>
-                  )}
+                  ) : null}
+
+                  {isLastCheck &&
+                  ((activeCheck?.kind === "mcq" && selectedOption !== null) ||
+                    (activeCheck?.kind === "written" &&
+                      popup.writtenGrade !== null) ||
+                    !activeCheck) ? (
+                    popup.hasNextTopic ? (
+                      <button
+                        type="button"
+                        data-testid="pop-check-next-topic"
+                        onClick={() => {
+                          stopMic();
+                          onNextTopic();
+                        }}
+                        className="btn-tactile rounded-md bg-[#B8E0A8] px-3.5 py-1.5 font-mono text-[11px] font-bold text-[#18181B]"
+                      >
+                        <span>Done · Continue Lesson</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="pop-check-finish-lecture"
+                        onClick={() => {
+                          stopMic();
+                          if (onFinishLecture) {
+                            onFinishLecture();
+                          } else {
+                            onDismiss();
+                          }
+                        }}
+                        className="btn-tactile rounded-md bg-[#F4D37B] px-3.5 py-1.5 font-mono text-[11px] font-bold text-[#18181B]"
+                      >
+                        <Award className="h-3.5 w-3.5" />
+                        <span>Finish Lecture ★</span>
+                      </button>
+                    )
+                  ) : null}
                 </div>
               </div>
             </div>

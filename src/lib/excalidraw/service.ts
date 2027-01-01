@@ -149,6 +149,11 @@ function buildPlanMeta(
     cached,
     schemaVersion: record.schemaVersion,
     promptVersion: record.promptVersion,
+    // Stale when built with older tutor rules (prompt or layout): the board
+    // still works, but Rebuild unlocks the newest voice+drawing quality.
+    stale:
+      record.promptVersion !== EXCALIDRAW_PLAN_PROMPT_VERSION ||
+      record.schemaVersion !== EXCALIDRAW_SCHEMA_VERSION,
     modelUsed: record.modelUsed,
     providerUsed: record.providerUsed,
     sourceSlideCount: record.sourceSlideCount,
@@ -185,15 +190,15 @@ async function loadUserSessionsMap(
 function toPromptSlidePayload(slides: PreparedExcalidrawSlide[]): unknown[] {
   return slides.map((slide) => ({
     slideNumbers: slide.slideNumbers,
-    rawText: slide.rawText.slice(0, 950),
+    rawText: slide.rawText.slice(0, 1800),
     ...(slide.equationsLatex.length > 0
-      ? { equationsLatex: slide.equationsLatex.slice(0, 8) }
+      ? { equationsLatex: slide.equationsLatex.slice(0, 12) }
       : {}),
     ...(slide.tablesMarkdown.length > 0
-      ? { tablesMarkdown: slide.tablesMarkdown.slice(0, 3) }
+      ? { tablesMarkdown: slide.tablesMarkdown.slice(0, 5) }
       : {}),
     ...(slide.diagramDescription
-      ? { diagramDescription: slide.diagramDescription.slice(0, 700) }
+      ? { diagramDescription: slide.diagramDescription.slice(0, 1000) }
       : {}),
   }));
 }
@@ -486,11 +491,21 @@ export async function generateExcalidrawPlanForUser(
       }
 
       const chunks = chunkExcalidrawStudySlides(prepared.mergedSlides);
+      // Calculation coverage: if slides show numbers/formulas, force worked
+      // examples that actually compute them (never skip "how to calculate").
+      const studyHasNumbers = prepared.mergedSlides.some((s) =>
+        /\d/.test(
+          `${s.rawText} ${(s.equationsLatex ?? []).join(" ")} ${(s.tablesMarkdown ?? []).join(" ")}`
+        )
+      );
       let finalPlan: ExcalidrawTeachingPlan;
       let modelUsed = "unknown";
       let providerUsed = "unknown";
 
       if (chunks.length === 1) {
+        const expectedStudySlideNumbers = Array.from(
+          new Set(chunks[0].flatMap((s) => s.slideNumbers))
+        ).sort((a, b) => a - b);
         const userPrompt = buildExcalidrawPlanUserPrompt({
           lectureId: lecture.id,
           lectureTitle: lecture.title,
@@ -506,7 +521,13 @@ export async function generateExcalidrawPlanForUser(
           systemPrompt: EXCALIDRAW_PLAN_SYSTEM_PROMPT,
           userPrompt,
           schema: ExcalidrawTeachingPlanSchema,
-          invariants: [(p) => checkExcalidrawPlanInvariants(p, totalSlides)],
+          invariants: [
+            (p) =>
+              checkExcalidrawPlanInvariants(p, totalSlides, {
+                studyHasNumbers,
+                expectedStudySlideNumbers,
+              }),
+          ],
           buildRemediationPrompt: buildExcalidrawPlanRemediationPrompt,
           temperature: 0.25,
           timeoutMs: 150_000,
@@ -559,6 +580,10 @@ export async function generateExcalidrawPlanForUser(
                 chunkSlidesPayload: toPromptSlidePayload(chunkSlides),
               });
 
+          const chunkExpectedSlideNumbers = Array.from(
+            new Set(chunkSlides.flatMap((s) => s.slideNumbers))
+          ).sort((a, b) => a - b);
+
           const aiResult = await AIHarness.run<ExcalidrawTeachingPlan>({
             task: "excalidraw_plan",
             promptVersion: isFirst
@@ -568,7 +593,13 @@ export async function generateExcalidrawPlanForUser(
             systemPrompt: EXCALIDRAW_PLAN_SYSTEM_PROMPT,
             userPrompt,
             schema: ExcalidrawTeachingPlanSchema,
-            invariants: [(p) => checkExcalidrawPlanInvariants(p, totalSlides)],
+            invariants: [
+              (p) =>
+                checkExcalidrawPlanInvariants(p, totalSlides, {
+                  studyHasNumbers,
+                  expectedStudySlideNumbers: chunkExpectedSlideNumbers,
+                }),
+            ],
             buildRemediationPrompt: buildExcalidrawPlanRemediationPrompt,
             temperature: 0.25,
             timeoutMs: 150_000,

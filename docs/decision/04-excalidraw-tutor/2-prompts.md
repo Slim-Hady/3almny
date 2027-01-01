@@ -1,6 +1,8 @@
-# FR-4: Excalidraw Whiteboard Tutor — Prompts (v2)
+# FR-4: Excalidraw Whiteboard Tutor — Prompts (v11)
 
-## 1. Topic & Board Plan Prompt (`excalidraw_plan_v2`)
+> **Current implementation:** `src/lib/excalidraw/prompts.ts` (`excalidraw_plan_v11`). This document keeps the original v2 sketch for reference; the live v11 prompt adds the concept-first primer, route map, concrete-example rule, 30–70 word spoken beats + short captions, named-platform breakdowns, and adaptive `guidedChecks`.
+
+## 1. Topic & Board Plan Prompt (`excalidraw_plan_v11`)
 
 ```text
 ROLE:

@@ -69,18 +69,26 @@ import {
   buildTeachBackOutlineElements,
 } from "@/lib/excalidraw/layout";
 import {
+  buildBeatDrawSequences,
+  buildCompiledBeatDrawSequences,
   buildPenDrawSequence,
   samplePenSequenceAt,
+  samplePenSequenceByFraction,
+  type BeatDrawChunk,
   type PenTipState,
 } from "@/lib/excalidraw/pen-engine";
 import {
   cancelTutorSpeech,
+  estimateSpeechDurationMs,
   getSavedTutorVoice,
   isSttSupported,
-  prefetchTutorSpeech,
+  prefetchTutorBeats,
   saveTutorVoice,
+  speakTutorBeats,
   speakTutorLine,
+  splitSpokenLineToBeats,
   startVoiceDictation,
+  warmTutorVoice,
   type DictationHandle,
   type SpeechController,
   type SpeechPlaybackRate,
@@ -95,6 +103,7 @@ import {
   type BoardBounds,
   type CompiledExcalidrawBundle,
   type CompiledExcalidrawElement,
+  type CompiledStepSlice,
   type CompiledTopicLayout,
   type ExcalidrawModeKey,
   type ExcalidrawQaEntry,
@@ -102,8 +111,17 @@ import {
   type ExcalidrawTranscriptEntry,
   type GenerateExcalidrawPlanResponse,
   type GetExcalidrawReadyResponse,
+  type GuidedCheckItem,
   type WrittenCheck,
 } from "@/lib/excalidraw/types";
+
+function getStepSpokenBeats(slice: CompiledStepSlice | null | undefined): string[] {
+  if (!slice) return [];
+  if (slice.compiledBeats && slice.compiledBeats.length > 0) {
+    return slice.compiledBeats.map((b) => b.say.trim()).filter(Boolean);
+  }
+  return splitSpokenLineToBeats(slice.spokenLine);
+}
 
 export type ExcalidrawSessionPhase =
   | "idle"
@@ -409,6 +427,29 @@ function buildFallbackWrittenCheck(topic: CompiledTopicLayout): WrittenCheck {
   };
 }
 
+function buildGuidedChecksForTopic(
+  topic: CompiledTopicLayout
+): GuidedCheckItem[] {
+  if (topic.guidedChecks && topic.guidedChecks.length > 0) {
+    return topic.guidedChecks;
+  }
+
+  const legacy: GuidedCheckItem[] = [];
+  if (topic.quickPopCheck) {
+    legacy.push({ ...topic.quickPopCheck, kind: "mcq" });
+  }
+  if (topic.writtenCheck) {
+    legacy.push({ ...topic.writtenCheck, kind: "written" });
+  }
+  if (legacy.length === 0) {
+    legacy.push({
+      ...buildFallbackWrittenCheck(topic),
+      kind: "written",
+    });
+  }
+  return legacy;
+}
+
 export function ExcalidrawStudio({
   lectureId,
   lectureTitle,
@@ -443,6 +484,22 @@ export function ExcalidrawStudio({
   const penRafRef = useRef<number | null>(null);
   const penFinishCallbackRef = useRef<(() => void) | null>(null);
   const penTipSceneRef = useRef<PenTipState | null>(null);
+  const audioSyncedPenRef = useRef<{
+    stepKey: string;
+    baseElements: CompiledExcalidrawElement[];
+    /** Full voice beats (global indices drive TTS + captions). */
+    beats: string[];
+    /** Pen chunks aligned 1-to-1 to beats.slice(beatOffset) — remaining ink only. */
+    beatChunks: BeatDrawChunk[];
+    /** Global beat index where pen chunks start (0 fresh, N on resume). */
+    beatOffset: number;
+    stepHeight: number;
+    currentBeat: number;
+    lastPushedAt: number;
+    committed: boolean;
+    started: boolean;
+    frameStepBand: () => void;
+  } | null>(null);
   const anchorTimersRef = useRef<number[]>([]);
   const autosaveTimerRef = useRef<number | null>(null);
   const dictationRef = useRef<DictationHandle | null>(null);
@@ -450,6 +507,26 @@ export function ExcalidrawStudio({
   const qaStayOnNoteRef = useRef(false);
   const qaAutoReturnTimerRef = useRef<number | null>(null);
   const teachBackInitializedRef = useRef(false);
+  // When user hits Pause mid-stroke, freeze the partial board exactly as-is.
+  // Effect A must NOT repaint the full step (that would reveal the future).
+  // Navigation (Prev/Next/jump) clears the freeze so browsing shows full steps.
+  const freezeBoardRef = useRef(false);
+  // Frozen partial scene captured at pause time so resume continues from it.
+  const pausedSnapshotRef = useRef<{
+    stepKey: string;
+    elements: CompiledExcalidrawElement[];
+    startBeat: number;
+    startBeatFraction?: number;
+  } | null>(null);
+  // Beat + fraction to resume voice from after a mid-step pause.
+  const resumeBeatRef = useRef<number | null>(null);
+  const resumeBeatFractionRef = useRef(0);
+  // Latest speaking beat + local audio fraction (mirrors audioSyncedPenRef for pause capture).
+  const currentBeatRef = useRef(0);
+  const currentBeatFractionRef = useRef(0);
+  // Steps already fully drawn this session: replaying them shows the complete
+  // board + voice (teacher pointing), never erases + redraws. Play = continue.
+  const completedStepsRef = useRef<Set<string>>(new Set());
 
   // Mode Chooser FIRST gate: student selects their preferred mode & confirms before starting
   const [modeConfirmed, setModeConfirmed] = useState(false);
@@ -461,6 +538,10 @@ export function ExcalidrawStudio({
   const [sessions, setSessions] = useState<ExcalidrawSessionsMap>(() =>
     createEmptyExcalidrawSessionsMap()
   );
+  const sessionsRef = useRef(sessions);
+  useEffect(() => {
+    sessionsRef.current = sessions;
+  }, [sessions]);
 
   const [topicIndex, setTopicIndex] = useState(0);
   const [stepIndex, setStepIndex] = useState(0);
@@ -469,16 +550,25 @@ export function ExcalidrawStudio({
   const [showCaptions, setShowCaptions] = useState(true);
   const [rate, setRate] = useState<SpeechPlaybackRate>(1);
   const rateRef = useRef<SpeechPlaybackRate>(1);
+  const [playbackNonce, setPlaybackNonce] = useState(0);
   const [voiceId, setVoiceId] = useState<TutorVoiceId>("andrew");
   const [voiceStatus, setVoiceStatus] = useState<TutorVoiceStatus>("idle");
+  const [speechProgress, setSpeechProgress] = useState(0);
+  const [beatSpeechProgress, setBeatSpeechProgress] = useState(0);
+  const lastReportedProgressRef = useRef(0);
+  const lastReportedBeatProgressRef = useRef(0);
 
   const [customCaption, setCustomCaption] = useState<string | null>(null);
   const [almyMood, setAlmyMood] = useState<AlmyStageMood>("idle");
   const [speakBeatCount, setSpeakBeatCount] = useState(0);
   const [sparkleTrigger, setSparkleTrigger] = useState(0);
-  const [roamOnBoard, setRoamOnBoard] = useState(true);
+  const [roamOnBoard, setRoamOnBoard] = useState(false);
   const [stageAnchor, setStageAnchor] = useState<StageAnchorPoint | null>(null);
   const [penCursor, setPenCursor] = useState<ViewportPenCursor | null>(null);
+  const [beatProgress, setBeatProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
 
   // Per-mode dynamic mentor board artifacts (Guided Check sketch pads + Mentor Review cards)
   const [extraBoardElsByMode, setExtraBoardElsByMode] = useState<
@@ -500,6 +590,8 @@ export function ExcalidrawStudio({
     question: string;
     hasNextTopic: boolean;
     padBounds: BoardBounds;
+    checkIndex: number;
+    checks: GuidedCheckItem[];
   } | null>(null);
   const [guidedBoardAnswerDraft, setGuidedBoardAnswerDraft] = useState("");
   const [guidedBoardListening, setGuidedBoardListening] = useState(false);
@@ -573,6 +665,7 @@ export function ExcalidrawStudio({
     setGuidedSketchCheck(null);
     setGuidedBoardAnswerDraft("");
     setGuidedBoardError(null);
+    completedStepsRef.current.clear();
     setExtraBoardElsByMode({
       LIVE_TUTOR: [],
       GUIDED_CHECK: [],
@@ -580,6 +673,12 @@ export function ExcalidrawStudio({
     });
     setDraftsByScope({});
     teachBackInitializedRef.current = false;
+    freezeBoardRef.current = false;
+    pausedSnapshotRef.current = null;
+    resumeBeatRef.current = null;
+    resumeBeatFractionRef.current = 0;
+    currentBeatRef.current = 0;
+    currentBeatFractionRef.current = 0;
   }, [lectureId]);
 
   const handleVoiceChange = useCallback((nextVoice: TutorVoiceId) => {
@@ -680,6 +779,7 @@ export function ExcalidrawStudio({
     }
     const finish = penFinishCallbackRef.current;
     penFinishCallbackRef.current = null;
+    audioSyncedPenRef.current = null;
     penTipSceneRef.current = null;
     setPenCursor(null);
     if (commitFinal && finish) {
@@ -709,6 +809,226 @@ export function ExcalidrawStudio({
     });
   }, []);
 
+  const beginAudioSyncedPen = useCallback(() => {
+    const state = audioSyncedPenRef.current;
+    const handle = canvasHandleRef.current;
+    if (!state || state.committed || !handle) return;
+    if (!state.started) {
+      state.started = true;
+      state.currentBeat = -1;
+      state.lastPushedAt = -999;
+      handle.updateSceneNonDestructive(state.baseElements);
+      try {
+        state.frameStepBand();
+      } catch {
+        // Ignore camera race
+      }
+    }
+  }, []);
+
+  /**
+   * ONE-TUTOR beat engine: beat N's pen only moves while beat N's voice speaks.
+   * Previous beats stay fully drawn, future beats stay blank — drawing can
+   * never run ahead of the narration. beatIndex is the GLOBAL voice beat;
+   * chunks are offset by beatOffset on mid-step resume.
+   */
+  const beginBeatPen = useCallback(
+    (beatIndex: number) => {
+      const state = audioSyncedPenRef.current;
+      const handle = canvasHandleRef.current;
+      if (!state || state.committed || !handle) return;
+      if (!state.started) beginAudioSyncedPen();
+      if (state.currentBeat === beatIndex) return;
+      state.currentBeat = beatIndex;
+      currentBeatRef.current = beatIndex;
+      state.lastPushedAt = -999;
+      if (state.beats.length > 0) {
+        setBeatProgress({
+          current: Math.min(beatIndex + 1, state.beats.length),
+          total: state.beats.length,
+        });
+      }
+
+      // Lock in all previous beats fully drawn before this beat starts.
+      const chunkIdx = beatIndex - state.beatOffset;
+      const chunk = chunkIdx >= 0 ? state.beatChunks[chunkIdx] : undefined;
+      const seen = new Set<string>();
+      const merged: CompiledExcalidrawElement[] = [];
+      for (const el of [
+        ...state.baseElements,
+        ...state.beatChunks.slice(0, Math.max(0, chunkIdx)).flatMap((c) => c.elements),
+      ]) {
+        if (!seen.has(el.id)) {
+          seen.add(el.id);
+          merged.push(el);
+        }
+      }
+      handle.updateSceneNonDestructive(merged);
+
+      if (chunk?.mood) {
+        setAlmyMood(chunk.mood);
+      }
+
+      // On tall visual steps (e.g. 4-step worked examples or tall stacks), smoothly glide
+      // camera to keep the active beat front-and-center at comfortable reading scale.
+      if (chunk?.focusBounds && state.stepHeight > 540) {
+        try {
+          handle.scrollToBounds(chunk.focusBounds, true, {
+            minZoom: 0.86,
+            maxZoom: 1.32,
+            viewportZoomFactor: 0.94,
+            padding: 56,
+            duration: 420,
+          });
+        } catch {
+          // Ignore camera race
+        }
+      }
+
+      // If this beat is a pure pointer / emphasis beat, place the Mentor Laser Pointer immediately!
+      if (chunk && chunk.elements.length === 0 && chunk.pointTargetBounds) {
+        const pt = chunk.pointTargetBounds;
+        penTipSceneRef.current = {
+          sceneX: pt.x + pt.width * 0.5,
+          sceneY: pt.y + pt.height * 0.5,
+          color: EXCALIDRAW_PALETTE.coral,
+          mode: "point",
+          phaseLabel: chunk.penPhaseLabel || "Pointing to diagram...",
+          zone: "diagram",
+          active: true,
+        };
+        projectCurrentPenTip();
+      } else {
+        penTipSceneRef.current = null;
+      }
+    },
+    [beginAudioSyncedPen, projectCurrentPenTip]
+  );
+
+  const syncBeatPenAtFraction = useCallback(
+    (beatIndex: number, localFraction: number) => {
+      const state = audioSyncedPenRef.current;
+      const handle = canvasHandleRef.current;
+      if (!state || state.committed || !handle) return;
+      if (!state.started) beginAudioSyncedPen();
+      if (state.currentBeat !== beatIndex) {
+        beginBeatPen(beatIndex);
+      }
+
+      const clamped = Math.max(0, Math.min(1, localFraction));
+      const chunkIdx = beatIndex - state.beatOffset;
+      const chunk =
+        chunkIdx >= 0 ? state.beatChunks[chunkIdx] : undefined;
+      if (!chunk || chunk.elements.length === 0) {
+        // Point-at beat: smoothly glide the Mentor Laser Pointer across the referenced element!
+        if (chunk?.pointTargetBounds && clamped < 0.96) {
+          const pt = chunk.pointTargetBounds;
+          const angle = clamped * Math.PI * 2;
+          penTipSceneRef.current = {
+            sceneX: pt.x + pt.width * 0.5 + Math.cos(angle) * Math.min(28, pt.width * 0.16),
+            sceneY: pt.y + pt.height * 0.5 + Math.sin(angle) * Math.min(16, pt.height * 0.16),
+            color: EXCALIDRAW_PALETTE.coral,
+            mode: "point",
+            phaseLabel: chunk.penPhaseLabel || "Pointing to diagram...",
+            zone: "diagram",
+            active: true,
+          };
+          projectCurrentPenTip();
+          return;
+        }
+        penTipSceneRef.current = null;
+        setPenCursor(null);
+        return;
+      }
+      if (clamped >= 0.995) {
+        // Beat complete: lock its ink in.
+        const seen = new Set<string>();
+        const merged: CompiledExcalidrawElement[] = [];
+        for (const el of [
+          ...state.baseElements,
+          ...state.beatChunks.slice(0, chunkIdx + 1).flatMap((c) => c.elements),
+        ]) {
+          if (!seen.has(el.id)) {
+            seen.add(el.id);
+            merged.push(el);
+          }
+        }
+        handle.updateSceneNonDestructive(merged);
+        penTipSceneRef.current = null;
+        setPenCursor(null);
+        setSparkleTrigger((n) => n + 1);
+        return;
+      }
+
+      const now = performance.now();
+      if (now - state.lastPushedAt < 32 && clamped > 0.01) return;
+      state.lastPushedAt = now;
+
+      const frame = samplePenSequenceByFraction(chunk.sequence, clamped);
+      const seen = new Set<string>();
+      const merged: CompiledExcalidrawElement[] = [];
+      for (const el of [
+        ...state.baseElements,
+        ...state.beatChunks.slice(0, Math.max(0, chunkIdx)).flatMap((c) => c.elements),
+        ...frame.elements,
+      ]) {
+        if (!seen.has(el.id)) {
+          seen.add(el.id);
+          merged.push(el);
+        }
+      }
+      handle.updateSceneNonDestructive(merged);
+      if (frame.penTip && chunk.penPhaseLabel) {
+        penTipSceneRef.current = {
+          ...frame.penTip,
+          phaseLabel: chunk.penPhaseLabel,
+        };
+      } else if (!frame.penTip && chunk.pointTargetBounds && clamped < 0.96) {
+        const pt = chunk.pointTargetBounds;
+        penTipSceneRef.current = {
+          sceneX: pt.x + pt.width * 0.5,
+          sceneY: pt.y + pt.height * 0.5,
+          color: EXCALIDRAW_PALETTE.coral,
+          mode: "point",
+          phaseLabel: chunk.penPhaseLabel || "Highlighting key idea...",
+          zone: "diagram",
+          active: true,
+        };
+      } else {
+        penTipSceneRef.current = frame.penTip;
+      }
+      projectCurrentPenTip();
+    },
+    [beginAudioSyncedPen, beginBeatPen, projectCurrentPenTip]
+  );
+
+  const commitBeatPenFinal = useCallback(() => {
+    const state = audioSyncedPenRef.current;
+    const handle = canvasHandleRef.current;
+    if (!state) return;
+    state.committed = true;
+    completedStepsRef.current.add(state.stepKey);
+    audioSyncedPenRef.current = null;
+    penFinishCallbackRef.current = null;
+    if (handle) {
+      const seen = new Set<string>();
+      const merged: CompiledExcalidrawElement[] = [];
+      for (const el of [
+        ...state.baseElements,
+        ...state.beatChunks.flatMap((c) => c.elements),
+      ]) {
+        if (!seen.has(el.id)) {
+          seen.add(el.id);
+          merged.push(el);
+        }
+      }
+      handle.updateSceneNonDestructive(merged);
+    }
+    penTipSceneRef.current = null;
+    setPenCursor(null);
+    setSparkleTrigger((n) => n + 1);
+  }, []);
+
   /**
    * Drives live, stroke-by-stroke & word-by-word pen writing on the real Excalidraw canvas!
    * Throttled to ~28fps scene updates so Excalidraw renders smoothly without CPU spikes.
@@ -719,6 +1039,7 @@ export function ExcalidrawStudio({
       animatedElements: CompiledExcalidrawElement[];
       rate?: number;
       maxDurationMs?: number;
+      targetDurationMs?: number;
       onEnterNotesZone?: () => void;
       onComplete?: () => void;
     }) => {
@@ -729,7 +1050,8 @@ export function ExcalidrawStudio({
       const {
         baseElements,
         animatedElements,
-        maxDurationMs = 6600,
+        maxDurationMs = 12000,
+        targetDurationMs,
         onEnterNotesZone,
         onComplete,
       } = params;
@@ -758,6 +1080,7 @@ export function ExcalidrawStudio({
       const seq = buildPenDrawSequence(animatedElements, {
         rate: params.rate ?? rateRef.current,
         maxDurationMs,
+        ...(targetDurationMs ? { targetDurationMs } : {}),
       });
 
       if (seq.segments.length === 0) {
@@ -838,6 +1161,7 @@ export function ExcalidrawStudio({
     speechCtrlRef.current = null;
     cancelTutorSpeech();
     setVoiceStatus("idle");
+    setBeatProgress(null);
   }, []);
 
   // Refresh 3almny's pure borderless pixel sprite + live pen cursor projection on pan/zoom
@@ -991,6 +1315,7 @@ export function ExcalidrawStudio({
       targetStepIdx: number,
       options: {
         stagger?: boolean;
+        syncWithAudio?: boolean;
         scroll?: boolean;
         qaOverride?: ExcalidrawQaEntry[];
         extraOverride?: CompiledExcalidrawElement[];
@@ -1006,13 +1331,25 @@ export function ExcalidrawStudio({
       stopPenAnimation(false);
       const modeKey: ExcalidrawModeKey =
         activeMode === "GUIDED_CHECK" ? "GUIDED_CHECK" : "LIVE_TUTOR";
-      const qaList = options.qaOverride ?? sessions[modeKey].qaBoxes;
+      const qaList = options.qaOverride ?? sessionsRef.current[modeKey].qaBoxes;
       const extraEls =
         options.extraOverride ?? extraBoardElsRef.current[modeKey] ?? [];
-      const shouldAnimatePen = options.stagger && !prefersReduced;
-      const stepFocusIds = resolveStepFocusIds(topic, targetStepIdx, elementMap);
+      const shouldSyncAudio = Boolean(options.syncWithAudio && !prefersReduced);
+      const shouldAnimatePen = Boolean(options.stagger && !prefersReduced);
 
-      if (!shouldAnimatePen) {
+      // Calmly frame the unified per-step Mentor Band (Left Sketch + Right Explanation together!)
+      const frameStepBand = () => {
+        if (options.scroll === false) return;
+        handle.scrollToBounds(slice.focusBounds, true, {
+          minZoom: 0.82,
+          maxZoom: 1.38,
+          viewportZoomFactor: 0.96,
+          padding: 30,
+          duration: 420,
+        });
+      };
+
+      if (!shouldSyncAudio && !shouldAnimatePen) {
         const revealed = collectRevealedAiElements(
           compiled,
           elementMap,
@@ -1026,33 +1363,7 @@ export function ExcalidrawStudio({
         setSparkleTrigger((n) => n + 1);
         if (options.scroll !== false) {
           window.setTimeout(() => {
-            if (slice.diagramBounds && slice.notesBounds) {
-              const combined: BoardBounds = {
-                x: Math.min(slice.diagramBounds.x, slice.notesBounds.x),
-                y: Math.min(slice.diagramBounds.y, slice.notesBounds.y),
-                width:
-                  Math.max(
-                    slice.diagramBounds.x + slice.diagramBounds.width,
-                    slice.notesBounds.x + slice.notesBounds.width
-                  ) - Math.min(slice.diagramBounds.x, slice.notesBounds.x),
-                height:
-                  Math.max(
-                    slice.diagramBounds.y + slice.diagramBounds.height,
-                    slice.notesBounds.y + slice.notesBounds.height
-                  ) - Math.min(slice.diagramBounds.y, slice.notesBounds.y),
-              };
-              handle.scrollToBounds(combined, true, {
-                minZoom: 0.68,
-                maxZoom: 1.05,
-                padding: 72,
-              });
-            } else {
-              handle.scrollToElements(stepFocusIds, true, {
-                minZoom: 0.74,
-                maxZoom: 1.12,
-                padding: 88,
-              });
-            }
+            frameStepBand();
             scheduleAnchorRefreshes();
           }, 50);
         } else {
@@ -1061,7 +1372,7 @@ export function ExcalidrawStudio({
         return;
       }
 
-      // Base scene BEFORE this step's pen strokes land (frame + ruled notebook paper + previous steps)
+      // Base scene BEFORE this step's Mentor Band writes (Topic frame + previous steps)
       const baseElements = collectRevealedAiElements(
         compiled,
         elementMap,
@@ -1072,39 +1383,173 @@ export function ExcalidrawStudio({
         extraEls
       );
 
-      // Current step elements to draw live with the animated mentor pen!
       const animatedElements = slice.elementIds
         .map((id) => elementMap.get(id))
         .filter((el): el is CompiledExcalidrawElement => Boolean(el));
 
-      // Paint base frame immediately & frame the diagram area where the pen begins sketching
-      handle.updateSceneNonDestructive(baseElements);
-      if (options.scroll !== false) {
-        const initialTarget = slice.diagramBounds ?? slice.focusBounds;
-        handle.scrollToBounds(initialTarget, true, {
-          minZoom: 0.76,
-          maxZoom: 1.12,
-          padding: 84,
-          duration: 420,
-        });
+      if (shouldSyncAudio) {
+        // ONE-TUTOR BEATS: each spoken sentence draws its own ink. HOLD previous
+        // board visible until TTS onStart fires. No blank flash, no future reveal.
+        const stepKey = `${targetTopicIdx}:${targetStepIdx}:${slice.stepId}`;
+
+        // Continue, never restart: already-drawn steps replay voice over the
+        // complete board (teacher pointing) instead of erasing + redrawing.
+        if (completedStepsRef.current.has(stepKey)) {
+          const seen = new Set<string>();
+          const merged: CompiledExcalidrawElement[] = [];
+          for (const el of [...baseElements, ...animatedElements]) {
+            if (!seen.has(el.id)) {
+              seen.add(el.id);
+              merged.push(el);
+            }
+          }
+          handle.updateSceneNonDestructive(merged);
+          frameStepBand();
+          scheduleAnchorRefreshes();
+          audioSyncedPenRef.current = null;
+          penFinishCallbackRef.current = null;
+          penTipSceneRef.current = null;
+          setPenCursor(null);
+          return;
+        }
+
+        // Beat-Locked Mentor Choreography:
+        // Prefer first-class 1-to-1 `slice.compiledBeats` (zero heuristic mismatch!);
+        // gracefully fall back to sentence beat splitting for older cached plans.
+        const hasCompiledBeats =
+          Array.isArray(slice.compiledBeats) && slice.compiledBeats.length > 0;
+        const beatsForStep = getStepSpokenBeats(slice);
+        let effectiveBase = baseElements;
+        let effectiveAnimated = animatedElements;
+        let alreadyDrawnIds: Set<string> | undefined;
+        let usedPausedSnapshot = false;
+        const paused = pausedSnapshotRef.current;
+        if (paused && paused.stepKey === stepKey && paused.elements.length > 0) {
+          const snapIds = new Set(paused.elements.map((el) => el.id));
+          const remaining = animatedElements.filter((el) => !snapIds.has(el.id));
+          resumeBeatRef.current = Math.max(
+            0,
+            Math.min(paused.startBeat, Math.max(0, beatsForStep.length - 1))
+          );
+          resumeBeatFractionRef.current = Math.max(
+            0,
+            Math.min(0.98, paused.startBeatFraction ?? 0)
+          );
+          if (remaining.length > 0) {
+            effectiveBase = paused.elements;
+            effectiveAnimated = remaining;
+            alreadyDrawnIds = snapIds;
+            usedPausedSnapshot = true;
+          } else {
+            handle.updateSceneNonDestructive(paused.elements);
+            frameStepBand();
+            scheduleAnchorRefreshes();
+            audioSyncedPenRef.current = null;
+            penFinishCallbackRef.current = null;
+            penTipSceneRef.current = null;
+            setPenCursor(null);
+            pausedSnapshotRef.current = null;
+            return;
+          }
+          pausedSnapshotRef.current = null;
+        }
+
+        const startBeatIdx = Math.max(
+          0,
+          Math.min(resumeBeatRef.current ?? 0, Math.max(0, beatsForStep.length - 1))
+        );
+
+        // Beat navigation: when jumping forward inside a step (without a pause
+        // snapshot), keep all earlier beats of this step visible as the base.
+        // This prevents the board from going blank or losing context.
+        if (!usedPausedSnapshot && startBeatIdx > 0 && hasCompiledBeats) {
+          const previousBeatElements = slice.compiledBeats!
+            .slice(0, startBeatIdx)
+            .flatMap((beat) => beat.elementIds)
+            .map((id) => elementMap.get(id))
+            .filter((el): el is CompiledExcalidrawElement => Boolean(el));
+          const seen = new Set(effectiveBase.map((el) => el.id));
+          effectiveBase = [
+            ...effectiveBase,
+            ...previousBeatElements.filter((el) => !seen.has(el.id)),
+          ];
+        }
+        const beats = beatsForStep;
+        const penBeats = beatsForStep.slice(startBeatIdx);
+        const beatChunks: BeatDrawChunk[] = hasCompiledBeats
+          ? buildCompiledBeatDrawSequences(slice.compiledBeats!, elementMap, {
+              rate: 1,
+              startBeat: startBeatIdx,
+              alreadyDrawnIds,
+            })
+          : buildBeatDrawSequences(
+              effectiveAnimated,
+              penBeats.length > 0 ? penBeats : beatsForStep,
+              { rate: 1 }
+            );
+        const beatOffset = hasCompiledBeats
+          ? startBeatIdx
+          : beatsForStep.length - penBeats.length;
+
+        const commitFinal = () => {
+          completedStepsRef.current.add(stepKey);
+          const seen = new Set<string>();
+          const merged: CompiledExcalidrawElement[] = [];
+          for (const el of [...effectiveBase, ...effectiveAnimated]) {
+            if (!seen.has(el.id)) {
+              seen.add(el.id);
+              merged.push(el);
+            }
+          }
+          handle.updateSceneNonDestructive(merged);
+          audioSyncedPenRef.current = null;
+          penTipSceneRef.current = null;
+          setPenCursor(null);
+          setSparkleTrigger((n) => n + 1);
+          scheduleAnchorRefreshes();
+        };
+
+        audioSyncedPenRef.current = {
+          stepKey,
+          baseElements: effectiveBase,
+          beats,
+          beatChunks,
+          beatOffset,
+          stepHeight: slice.focusBounds.height,
+          currentBeat: -1,
+          lastPushedAt: -999,
+          committed: false,
+          started: false,
+          frameStepBand,
+        };
+        penFinishCallbackRef.current = commitFinal;
+
+        // Show hovering tutor pen at step start while voice warms up (no drawing yet).
+        const firstChunkEl = beatChunks.flatMap((c) => c.elements)[0];
+        if (firstChunkEl) {
+          const first = firstChunkEl;
+          penTipSceneRef.current = {
+            sceneX: first.x + first.width * 0.5,
+            sceneY: first.y + Math.min(24, first.height * 0.5),
+            color: "#E86F51",
+            mode: "sketch",
+            phaseLabel: "Warming up voice...",
+            zone: "diagram",
+            active: false,
+          };
+          projectCurrentPenTip();
+        }
+        return;
       }
+
+      handle.updateSceneNonDestructive(baseElements);
+      frameStepBand();
 
       runPenAnimation({
         baseElements,
         animatedElements,
         rate: rateRef.current,
-        maxDurationMs: 6400,
-        onEnterNotesZone: () => {
-          // Gently glide camera down to frame the ruled Tutor's Notes as the pen begins writing!
-          if (options.scroll !== false && slice.notesBounds) {
-            handle.scrollToBounds(slice.notesBounds, true, {
-              minZoom: 0.78,
-              maxZoom: 1.08,
-              padding: 76,
-              duration: 520,
-            });
-          }
-        },
+        maxDurationMs: 5200,
         onComplete: () => {
           scheduleAnchorRefreshes();
         },
@@ -1116,9 +1561,9 @@ export function ExcalidrawStudio({
       compiled,
       elementMap,
       prefersReduced,
+      projectCurrentPenTip,
       runPenAnimation,
       scheduleAnchorRefreshes,
-      sessions,
       stopPenAnimation,
     ]
   );
@@ -1134,8 +1579,8 @@ export function ExcalidrawStudio({
         kind: "guided_check",
         topicNumber: topic.topicNumber,
         topicTitle: topic.title,
-        mcq: topic.quickPopCheck ?? null,
-        written: topic.writtenCheck ?? buildFallbackWrittenCheck(topic),
+        checks: buildGuidedChecksForTopic(topic),
+        checkIndex: 0,
         hasNextTopic,
         gradingWritten: false,
         writtenGrade: null,
@@ -1145,6 +1590,17 @@ export function ExcalidrawStudio({
     [clearQaAutoReturnTimer, stopSpeech]
   );
 
+  // Proactive Early Voice Warm-up + Exact-Beat Pre-Fetch!
+  // Fires as soon as the plan loads (even while on the Mode Chooser!) so hitting Play starts in 0ms.
+  useEffect(() => {
+    if (!isVisible || isMuted || !compiled || !activeStep) return;
+    warmTutorVoice(voiceId);
+    const currentBeats = getStepSpokenBeats(activeStep);
+    if (currentBeats.length > 0) {
+      prefetchTutorBeats(currentBeats, voiceId, 3);
+    }
+  }, [activeStep, compiled, isMuted, isVisible, voiceId]);
+
   // Effect A: Sync walkthrough canvas (LIVE_TUTOR & GUIDED_CHECK)
   useEffect(() => {
     if (!canvasReady || !compiled || !modeConfirmed || !isWalkthroughMode) {
@@ -1153,10 +1609,24 @@ export function ExcalidrawStudio({
 
     teachBackInitializedRef.current = false;
     setIsOverview(false);
-    renderWalkthroughStep(topicIndex, stepIndex, {
-      stagger: true,
-      scroll: true,
-    });
+    // When paused/browsing manually, render cleanly right away AND prefetch exact step beats
+    // so clicking Play starts neural voice + live pen writing instantaneously in 0ms!
+    if (!isPlaying) {
+      if (freezeBoardRef.current) {
+        if (!isMuted && activeStep) {
+          prefetchTutorBeats(getStepSpokenBeats(activeStep), voiceId, 3);
+        }
+      } else {
+        renderWalkthroughStep(topicIndex, stepIndex, {
+          stagger: false,
+          syncWithAudio: false,
+          scroll: true,
+        });
+        if (!isMuted && activeStep) {
+          prefetchTutorBeats(getStepSpokenBeats(activeStep), voiceId, 3);
+        }
+      }
+    }
     if (activeStep) {
       setAlmyMood(
         isPlaying
@@ -1232,7 +1702,7 @@ export function ExcalidrawStudio({
     ]);
   }, [activeMode, canvasReady, compiled, modeConfirmed, teachOutlineElements]);
 
-  // Playback Neural TTS narration effect for BOTH LIVE_TUTOR & GUIDED_CHECK
+  // Playback Neural TTS narration + PARALLEL audio-locked pen writing (BOTH LIVE_TUTOR & GUIDED_CHECK)
   useEffect(() => {
     if (
       !isPlaying ||
@@ -1240,7 +1710,8 @@ export function ExcalidrawStudio({
       !activeTopic ||
       !activeStep ||
       !isVisible ||
-      !modeConfirmed
+      !modeConfirmed ||
+      !canvasReady
     ) {
       stopSpeech();
       return;
@@ -1248,31 +1719,32 @@ export function ExcalidrawStudio({
 
     setCustomCaption(null);
     setAlmyMood(activeStep.almyMood);
+    // Playback drives the board; a stale pause-freeze must never block it.
+    freezeBoardRef.current = false;
 
-    // Prefetch the very next step's Neural TTS MP3 in the background for 0ms transitions!
-    if (!isMuted) {
-      const nextSliceInTopic = activeTopic.steps[stepIndex + 1];
-      const nextTopicFirstSlice = topics[topicIndex + 1]?.steps[0];
-      const upcomingText =
-        nextSliceInTopic?.spokenLine ?? nextTopicFirstSlice?.spokenLine;
-      if (upcomingText) {
-        prefetchTutorSpeech(upcomingText, voiceId);
-      }
-    }
+    // Prepare this step's Mentor Band as ONE-TUTOR BEATS: each spoken sentence
+    // draws its own ink. Pen for beat N only moves while beat N speaks.
+    renderWalkthroughStep(topicIndex, stepIndex, {
+      syncWithAudio: true,
+      scroll: true,
+    });
 
-    const ctrl = speakTutorLine({
-      text: activeStep.spokenLine,
-      rate: rateRef.current,
-      muted: isMuted,
-      voice: voiceId,
-      onLoadingStart: () => setVoiceStatus("preparing"),
-      onStart: () => setVoiceStatus("speaking"),
-      onWordBoundary: () => {
-        setSpeakBeatCount((c) => c + 1);
-      },
-      onEnd: () => {
-        setVoiceStatus("idle");
-        const isLastStepInTopic = stepIndex >= activeTopic.steps.length - 1;
+    // Build cross-step lookahead beats (next step or next topic's first step) for 0ms transitions!
+    const nextSliceInTopic = activeTopic.steps[stepIndex + 1];
+    const nextTopicFirstSlice = topics[topicIndex + 1]?.steps[0];
+    const upcomingSlice = nextSliceInTopic ?? nextTopicFirstSlice;
+    const upcomingBeats = upcomingSlice
+      ? getStepSpokenBeats(upcomingSlice).slice(0, 3)
+      : [];
+
+    // Completed-step replay: voice over the full board, no pen (teacher pointing).
+    // Do NOT treat a freshly paused step as completed — pause must resume from
+    // the exact beat/fraction instead of replaying the step from the beginning.
+    const replayingCompleted = completedStepsRef.current.has(
+      `${topicIndex}:${stepIndex}:${activeStep.stepId}`
+    );
+    const advanceAfterStep = () => {
+      const isLastStepInTopic = stepIndex >= activeTopic.steps.length - 1;
         const hasNextTopic = topicIndex < topics.length - 1;
 
         if (!isLastStepInTopic) {
@@ -1313,17 +1785,195 @@ export function ExcalidrawStudio({
           completedMode:
             activeMode === "GUIDED_CHECK" ? "GUIDED_CHECK" : "LIVE_TUTOR",
         });
-      },
-    });
+      };
 
-    speechCtrlRef.current = ctrl;
+    if (replayingCompleted) {
+      const replayBeats = getStepSpokenBeats(activeStep);
+      const replayStartBeat = resumeBeatRef.current ?? 0;
+      const replayStartFraction = resumeBeatFractionRef.current ?? 0;
+      resumeBeatRef.current = null;
+      resumeBeatFractionRef.current = 0;
+      const ctrl = speakTutorBeats({
+        beats: replayBeats,
+        upcomingBeats,
+        rate: rateRef.current,
+        muted: isMuted,
+        voice: voiceId,
+        startBeat: Math.max(0, Math.min(replayStartBeat, replayBeats.length - 1)),
+        startBeatFraction: replayStartFraction,
+        onLoadingStart: () => {
+          setVoiceStatus("preparing");
+          lastReportedProgressRef.current = 0;
+          lastReportedBeatProgressRef.current = 0;
+          setSpeechProgress(0);
+          setBeatSpeechProgress(0);
+        },
+        onStart: () => {
+          setVoiceStatus("speaking");
+          lastReportedProgressRef.current = 0.02;
+          lastReportedBeatProgressRef.current = 0;
+          setSpeechProgress(0.02);
+          setBeatSpeechProgress(0);
+        },
+        onBeatStart: (beatIdx) => {
+          currentBeatRef.current = beatIdx;
+          currentBeatFractionRef.current = 0;
+          lastReportedBeatProgressRef.current = 0;
+          setBeatSpeechProgress(0);
+          if (replayBeats.length > 0) {
+            setBeatProgress({
+              current: Math.min(beatIdx + 1, replayBeats.length),
+              total: replayBeats.length,
+            });
+          }
+          const beatSlice = activeStep.compiledBeats?.[beatIdx];
+          const targetBounds = beatSlice?.pointTargetBounds ?? beatSlice?.focusBounds;
+          if (targetBounds) {
+            penTipSceneRef.current = {
+              sceneX: targetBounds.x + targetBounds.width * 0.5,
+              sceneY: targetBounds.y + targetBounds.height * 0.5,
+              color: EXCALIDRAW_PALETTE.coral,
+              mode: "point",
+              phaseLabel: beatSlice?.penPhaseLabel || "Pointing to board...",
+              zone: "diagram",
+              active: true,
+            };
+            projectCurrentPenTip();
+          }
+          if (beatSlice?.mood) {
+            setAlmyMood(beatSlice.mood);
+          }
+        },
+        onBeatProgress: (_beatIdx, localFraction, globalFraction) => {
+          currentBeatFractionRef.current = localFraction;
+          if (
+            localFraction >= 0.99 ||
+            Math.abs(localFraction - lastReportedBeatProgressRef.current) >= 0.01
+          ) {
+            lastReportedBeatProgressRef.current = localFraction;
+            setBeatSpeechProgress(localFraction);
+          }
+          if (
+            globalFraction >= 0.99 ||
+            Math.abs(globalFraction - lastReportedProgressRef.current) >= 0.015
+          ) {
+            lastReportedProgressRef.current = globalFraction;
+            setSpeechProgress(globalFraction);
+          }
+        },
+        onWordBoundary: () => {
+          setSpeakBeatCount((c) => c + 1);
+        },
+        onEnd: () => {
+          setVoiceStatus("idle");
+          setBeatProgress(null);
+          penTipSceneRef.current = null;
+          setPenCursor(null);
+          lastReportedProgressRef.current = 1;
+          setSpeechProgress(1);
+          lastReportedBeatProgressRef.current = 1;
+          setBeatSpeechProgress(1);
+          currentBeatFractionRef.current = 0;
+          advanceAfterStep();
+        },
+      });
+      speechCtrlRef.current = ctrl;
+      return () => {
+        penTipSceneRef.current = null;
+        setPenCursor(null);
+        ctrl.stop();
+      };
+    }
+
+      const stepBeats =
+        audioSyncedPenRef.current?.beats ?? getStepSpokenBeats(activeStep);
+      // Mid-step resume: skip already-spoken beats and continue inside the paused beat.
+      const resumeFromBeat = resumeBeatRef.current ?? 0;
+      const resumeFromFraction = resumeBeatFractionRef.current ?? 0;
+      resumeBeatRef.current = null;
+      resumeBeatFractionRef.current = 0;
+      currentBeatRef.current = resumeFromBeat;
+      currentBeatFractionRef.current = resumeFromFraction;
+
+      const beatCtrl = speakTutorBeats({
+        beats: stepBeats,
+        upcomingBeats,
+        rate: rateRef.current,
+        muted: isMuted,
+        voice: voiceId,
+        startBeat: Math.max(
+          0,
+          Math.min(resumeFromBeat, stepBeats.length - 1)
+        ),
+        startBeatFraction: resumeFromFraction,
+        onLoadingStart: () => {
+          setVoiceStatus("preparing");
+          lastReportedProgressRef.current = 0;
+          lastReportedBeatProgressRef.current = 0;
+          setSpeechProgress(0);
+          setBeatSpeechProgress(0);
+        },
+        onStart: () => {
+          setVoiceStatus("speaking");
+          beginAudioSyncedPen();
+          lastReportedProgressRef.current = 0.02;
+          lastReportedBeatProgressRef.current = 0;
+          setSpeechProgress(0.02);
+          setBeatSpeechProgress(0);
+        },
+        onBeatStart: (beatIndex) => {
+          currentBeatFractionRef.current = 0;
+          lastReportedBeatProgressRef.current = 0;
+          setBeatSpeechProgress(0);
+          beginBeatPen(beatIndex);
+        },
+        onBeatProgress: (beatIndex, localFraction, globalFraction) => {
+          currentBeatFractionRef.current = localFraction;
+          syncBeatPenAtFraction(beatIndex, localFraction);
+          if (
+            localFraction >= 0.99 ||
+            Math.abs(localFraction - lastReportedBeatProgressRef.current) >= 0.01
+          ) {
+            lastReportedBeatProgressRef.current = localFraction;
+            setBeatSpeechProgress(localFraction);
+          }
+          if (
+            globalFraction >= 0.99 ||
+            Math.abs(globalFraction - lastReportedProgressRef.current) >=
+              0.015
+          ) {
+            lastReportedProgressRef.current = globalFraction;
+            setSpeechProgress(globalFraction);
+          }
+        },
+        onWordBoundary: () => {
+          setSpeakBeatCount((c) => c + 1);
+        },
+        onEnd: () => {
+          setVoiceStatus("idle");
+          setBeatProgress(null);
+          lastReportedProgressRef.current = 1;
+          setSpeechProgress(1);
+          lastReportedBeatProgressRef.current = 1;
+          setBeatSpeechProgress(1);
+          currentBeatFractionRef.current = 0;
+          commitBeatPenFinal();
+          advanceAfterStep();
+        },
+      });
+
+    speechCtrlRef.current = beatCtrl;
     return () => {
-      ctrl.stop();
+      beatCtrl.stop();
     };
   }, [
     activeMode,
     activeStep,
     activeTopic,
+    beginAudioSyncedPen,
+    beginBeatPen,
+    canvasReady,
+    commitBeatPenFinal,
     isMuted,
     isPlaying,
     isVisible,
@@ -1331,12 +1981,22 @@ export function ExcalidrawStudio({
     lectureTitle,
     modeConfirmed,
     openGuidedCheckPopup,
+    playbackNonce,
+    projectCurrentPenTip,
+    renderWalkthroughStep,
     stepIndex,
     stopSpeech,
+    syncBeatPenAtFraction,
     topicIndex,
     topics,
     voiceId,
   ]);
+
+  // Reset beat-local caption progress whenever the step changes.
+  useEffect(() => {
+    setBeatSpeechProgress(0);
+    lastReportedBeatProgressRef.current = 0;
+  }, [activeStep?.stepId]);
 
   // Confirm Mode Chooser selection
   const handleConfirmStartMode = useCallback(() => {
@@ -1432,55 +2092,112 @@ export function ExcalidrawStudio({
     ]
   );
 
-  // Navigation helpers
-  const canPrev = topicIndex > 0 || stepIndex > 0;
+  // Beat-level navigation helpers (Prev/Next move ONE beat, never a whole section).
+  const beatIndexForNav = Math.max(
+    0,
+    (beatProgress?.current ?? currentBeatRef.current + 1) - 1
+  );
+  const currentStepBeatsForNav = getStepSpokenBeats(activeStep);
+  const canPrev =
+    topicIndex > 0 || stepIndex > 0 || beatIndexForNav > 0;
   const canNext =
     topics.length > 0 &&
-    (topicIndex < topics.length - 1 ||
-      (activeTopic ? stepIndex < activeTopic.steps.length - 1 : false));
+    (beatIndexForNav < Math.max(0, currentStepBeatsForNav.length - 1) ||
+      stepIndex < (activeTopic?.steps.length ?? 1) - 1 ||
+      topicIndex < topics.length - 1);
+
+  const jumpToBeat = useCallback(
+    (targetTopicIndex: number, targetStepIndex: number, targetBeatIndex: number) => {
+      clearQaAutoReturnTimer();
+      setPopup({ kind: "none" });
+      setCustomCaption(null);
+      freezeBoardRef.current = false;
+      pausedSnapshotRef.current = null;
+      resumeBeatRef.current = Math.max(0, targetBeatIndex);
+      resumeBeatFractionRef.current = 0;
+      currentBeatRef.current = Math.max(0, targetBeatIndex);
+      currentBeatFractionRef.current = 0;
+      lastReportedBeatProgressRef.current = 0;
+      setBeatSpeechProgress(0);
+
+      if (targetTopicIndex !== topicIndex) setTopicIndex(targetTopicIndex);
+      if (targetStepIndex !== stepIndex) setStepIndex(targetStepIndex);
+      setIsPlaying(true);
+      // Same-step jumps need an explicit restart signal because isPlaying stays true.
+      setPlaybackNonce((n) => n + 1);
+    },
+    [clearQaAutoReturnTimer, stepIndex, topicIndex]
+  );
 
   const handlePrevStep = useCallback(() => {
-    clearQaAutoReturnTimer();
-    setPopup({ kind: "none" });
-    setCustomCaption(null);
-    if (stepIndex > 0) {
-      setStepIndex((s) => s - 1);
-    } else if (topicIndex > 0) {
-      const prevTopic = topics[topicIndex - 1];
-      setTopicIndex((t) => t - 1);
-      setStepIndex(Math.max(0, (prevTopic?.steps.length ?? 1) - 1));
+    if (!activeTopic) return;
+    const currentBeat = Math.max(0, currentBeatRef.current);
+
+    if (currentBeat > 0) {
+      jumpToBeat(topicIndex, stepIndex, currentBeat - 1);
+      return;
     }
-  }, [clearQaAutoReturnTimer, stepIndex, topicIndex, topics]);
+
+    if (stepIndex > 0) {
+      const prevStep = activeTopic.steps[stepIndex - 1];
+      const prevBeats = getStepSpokenBeats(prevStep);
+      jumpToBeat(topicIndex, stepIndex - 1, Math.max(0, prevBeats.length - 1));
+      return;
+    }
+
+    if (topicIndex > 0) {
+      const prevTopic = topics[topicIndex - 1];
+      const prevStepIndex = Math.max(0, prevTopic.steps.length - 1);
+      const prevBeats = getStepSpokenBeats(prevTopic.steps[prevStepIndex]);
+      jumpToBeat(topicIndex - 1, prevStepIndex, Math.max(0, prevBeats.length - 1));
+    }
+  }, [activeTopic, jumpToBeat, stepIndex, topicIndex, topics]);
 
   const handleNextStep = useCallback(() => {
-    clearQaAutoReturnTimer();
-    setPopup({ kind: "none" });
-    setCustomCaption(null);
-    if (activeTopic && stepIndex < activeTopic.steps.length - 1) {
-      setStepIndex((s) => s + 1);
-    } else if (topicIndex < topics.length - 1) {
-      setTopicIndex((t) => t + 1);
-      setStepIndex(0);
+    if (!activeTopic) return;
+    const currentBeat = Math.max(0, currentBeatRef.current);
+    const currentBeats = getStepSpokenBeats(activeTopic.steps[stepIndex]);
+
+    if (currentBeat + 1 < currentBeats.length) {
+      jumpToBeat(topicIndex, stepIndex, currentBeat + 1);
+      return;
     }
-  }, [activeTopic, clearQaAutoReturnTimer, stepIndex, topicIndex, topics.length]);
+
+    if (stepIndex + 1 < activeTopic.steps.length) {
+      jumpToBeat(topicIndex, stepIndex + 1, 0);
+      return;
+    }
+
+    if (topicIndex + 1 < topics.length) {
+      jumpToBeat(topicIndex + 1, 0, 0);
+    }
+  }, [activeTopic, jumpToBeat, stepIndex, topicIndex, topics.length]);
 
   const handleReplayStep = useCallback(() => {
     clearQaAutoReturnTimer();
     setPopup({ kind: "none" });
     setCustomCaption(null);
     if (isWalkthroughMode) {
-      renderWalkthroughStep(topicIndex, stepIndex, {
-        stagger: true,
-        scroll: true,
-      });
+      // Explicit replay forces a fresh pen redraw of this step.
+      if (activeTopic?.steps[stepIndex]?.stepId) {
+        completedStepsRef.current.delete(
+          `${topicIndex}:${stepIndex}:${activeTopic.steps[stepIndex].stepId}`
+        );
+      }
+      stopPenAnimation(false);
+      resumeBeatRef.current = null;
+      resumeBeatFractionRef.current = 0;
+      currentBeatRef.current = 0;
+      currentBeatFractionRef.current = 0;
       setIsPlaying(false);
       window.setTimeout(() => setIsPlaying(true), 40);
     }
   }, [
+    activeTopic,
     clearQaAutoReturnTimer,
     isWalkthroughMode,
-    renderWalkthroughStep,
     stepIndex,
+    stopPenAnimation,
     topicIndex,
   ]);
 
@@ -1490,6 +2207,12 @@ export function ExcalidrawStudio({
       setTopicMenuOpen(false);
       setPopup({ kind: "none" });
       setCustomCaption(null);
+      freezeBoardRef.current = false;
+      pausedSnapshotRef.current = null;
+      resumeBeatRef.current = null;
+      resumeBeatFractionRef.current = 0;
+      currentBeatRef.current = 0;
+      currentBeatFractionRef.current = 0;
       setTopicIndex(nextIdx);
       setStepIndex(0);
       setIsOverview(false);
@@ -1557,6 +2280,24 @@ export function ExcalidrawStudio({
     if (!activeTopic) return;
     clearQaAutoReturnTimer();
     qaStayOnNoteRef.current = false;
+    // Freeze partial board (never reveal the future while asking).
+    try {
+      const snap = canvasHandleRef.current?.getSceneSnapshot();
+      if (snap && activeStep) {
+        pausedSnapshotRef.current = {
+          stepKey: `${topicIndex}:${stepIndex}:${activeStep.stepId}`,
+          elements: snap.elements,
+          startBeat: currentBeatRef.current,
+          startBeatFraction: currentBeatFractionRef.current,
+        };
+      }
+    } catch {
+      // Ignore snapshot race — resume falls back to the exact spoken beat.
+    }
+    // Always preserve the beat + fraction even when the scene snapshot fails.
+    resumeBeatRef.current = Math.max(0, currentBeatRef.current);
+    resumeBeatFractionRef.current = currentBeatFractionRef.current;
+    freezeBoardRef.current = true;
     setIsPlaying(false);
     stopSpeech();
     setAlmyMood("listening");
@@ -1568,7 +2309,7 @@ export function ExcalidrawStudio({
       error: null,
       latestQa: null,
     });
-  }, [activeTopic, clearQaAutoReturnTimer, stopSpeech]);
+  }, [activeStep, activeTopic, clearQaAutoReturnTimer, stepIndex, stopSpeech, topicIndex]);
 
   // Escape closes pop-ups or exits expanded stage
   useEffect(() => {
@@ -1688,7 +2429,10 @@ export function ExcalidrawStudio({
             baseElements: baseBeforeQa,
             animatedElements: res.qaEntry.elements,
             rate: rateRef.current,
-            maxDurationMs: 3600,
+            targetDurationMs: estimateSpeechDurationMs(
+              res.spokenAnswer,
+              rateRef.current
+            ),
             onComplete: () => {
               scheduleAnchorRefreshes();
             },
@@ -1791,7 +2535,11 @@ export function ExcalidrawStudio({
       existingExtras.reduce((m, el) => Math.max(m, el.y + el.height), 0)
     );
 
+    const firstWrittenCheck =
+      activeTopic.guidedChecks?.find((check) => check.kind === "written") ??
+      null;
     const question =
+      firstWrittenCheck?.question ||
       activeTopic.guidedCheckPrompt ||
       activeTopic.writtenCheck?.question ||
       `Sketch and explain ${activeTopic.title} in your own words.`;
@@ -1839,6 +2587,8 @@ export function ExcalidrawStudio({
       question,
       hasNextTopic: topicIndex < topics.length - 1,
       padBounds: pad.bounds,
+      checkIndex: popup.kind === "guided_check" ? popup.checkIndex : 0,
+      checks: buildGuidedChecksForTopic(activeTopic),
     });
     setAlmyMood("listening");
   }, [
@@ -1846,6 +2596,7 @@ export function ExcalidrawStudio({
     clearQaAutoReturnTimer,
     compiled,
     elementMap,
+    popup,
     sessions.GUIDED_CHECK.qaBoxes,
     stepIndex,
     stopPenAnimation,
@@ -2005,22 +2756,38 @@ export function ExcalidrawStudio({
           baseElements: baseBeforeFeedback,
           animatedElements: feedbackCard.elements,
           rate: rateRef.current,
-          maxDurationMs: 3600,
+          targetDurationMs: estimateSpeechDurationMs(
+            res.grade.spokenFeedback,
+            rateRef.current
+          ),
         });
 
         setAlmyMood(res.grade.almyMood);
         setGuidedSketchCheck(null);
         setGuidedBoardGrading(false);
-        setPopup({
-          kind: "guided_check",
-          topicNumber: activeTopic.topicNumber,
-          topicTitle: activeTopic.title,
-          mcq: activeTopic.quickPopCheck ?? null,
-          written: activeTopic.writtenCheck ?? buildFallbackWrittenCheck(activeTopic),
-          hasNextTopic: topicIndex < topics.length - 1,
-          gradingWritten: false,
-          writtenGrade: res.grade,
-          writtenError: null,
+        setPopup((prev) => {
+          if (prev.kind === "guided_check") {
+            return {
+              ...prev,
+              gradingWritten: false,
+              writtenGrade: res.grade,
+              writtenError: null,
+            };
+          }
+          if (guidedSketchCheck) {
+            return {
+              kind: "guided_check",
+              topicNumber: activeTopic.topicNumber,
+              topicTitle: activeTopic.title,
+              checks: guidedSketchCheck.checks,
+              checkIndex: guidedSketchCheck.checkIndex,
+              hasNextTopic: guidedSketchCheck.hasNextTopic,
+              gradingWritten: false,
+              writtenGrade: res.grade,
+              writtenError: null,
+            };
+          }
+          return prev;
         });
 
         if (!isMuted) {
@@ -2058,6 +2825,7 @@ export function ExcalidrawStudio({
       activeTopic,
       compiled,
       elementMap,
+      guidedSketchCheck,
       isDemoMode,
       isMuted,
       lectureId,
@@ -2070,6 +2838,22 @@ export function ExcalidrawStudio({
       voiceId,
     ]
   );
+
+  // Advance to the next adaptive Guided Check item (MCQ or written).
+  const handleNextGuidedCheck = useCallback(() => {
+    setPopup((prev) => {
+      if (prev.kind !== "guided_check") return prev;
+      const nextIndex = prev.checkIndex + 1;
+      if (nextIndex >= prev.checks.length) return prev;
+      return {
+        ...prev,
+        checkIndex: nextIndex,
+        gradingWritten: false,
+        writtenGrade: null,
+        writtenError: null,
+      };
+    });
+  }, []);
 
   // Toggle topic chip inside Mode 2.3 Teach It Back ("Specific Part(s)")
   const handleToggleTeachTopicChip = useCallback((topicNumber: number) => {
@@ -2219,7 +3003,10 @@ export function ExcalidrawStudio({
         baseElements: teachOutlineElements,
         animatedElements: feedbackCard.elements,
         rate: rateRef.current,
-        maxDurationMs: 3800,
+        targetDurationMs: estimateSpeechDurationMs(
+          res.grade.spokenFeedback,
+          rateRef.current
+        ),
       });
 
       setAlmyMood(res.grade.almyMood);
@@ -2620,10 +3407,16 @@ export function ExcalidrawStudio({
   const examScore =
     sessions.TEACH_BACK.examReadinessScore ??
     sessions.GUIDED_CHECK.examReadinessScore;
+  const activeBeatIndex = beatProgress ? beatProgress.current - 1 : 0;
+  const activeCompiledBeat =
+    activeBeatIndex >= 0 ? activeStep?.compiledBeats?.[activeBeatIndex] : undefined;
+  // The CC bar receives the FULL spoken beat and splits it into short cues itself.
+  // Never replace it with a summary, otherwise spoken facts disappear from captions.
   const activeCaptionText =
-    customCaption ??
-    activeStep?.spokenLine ??
-    activeTopic?.keyTakeaway ??
+    customCaption ||
+    activeCompiledBeat?.say ||
+    activeStep?.spokenLine ||
+    activeTopic?.keyTakeaway ||
     "";
 
   const studioShellClass = isExpanded
@@ -2637,6 +3430,31 @@ export function ExcalidrawStudio({
 
   return (
     <section data-testid="excalidraw-studio" className={studioShellClass}>
+      {/* Stale-plan nudge: this board was built with older tutor rules. */}
+      {sessionData?.meta?.stale && sessionPhase === "ready" ? (
+        <div
+          data-testid="excalidraw-stale-banner"
+          className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#18181B] bg-[#FCF4D6] px-3 py-2 sm:px-4"
+        >
+          <p className="font-mono text-[11px] font-bold text-[#18181B]">
+            <Sparkles className="mr-1 inline h-3.5 w-3.5 text-[#E86F51]" />
+            Beat-Locked Mentor Studio ready — rebuild this board for synced
+            speech+drawing, richer multi-component diagrams, and complete slide
+            coverage.
+          </p>
+          <button
+            type="button"
+            onClick={onRequestRebuild}
+            disabled={regenerating}
+            className="btn-tactile rounded-lg bg-[#E86F51] px-3 py-1.5 font-mono text-xs font-bold text-[#FFFDF8] disabled:opacity-60"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${regenerating ? "animate-spin" : ""}`}
+            />
+            <span>{regenerating ? "Rebuilding..." : "Rebuild board"}</span>
+          </button>
+        </div>
+      ) : null}
       {/* Top Workspace Control Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b-2 border-[#18181B] bg-[#FAF6EE] px-3 py-2.5 sm:px-4">
         {/* Left: 3-Mode Segmented Switcher */}
@@ -3450,6 +4268,7 @@ export function ExcalidrawStudio({
           onSubmitWrittenCheck={(ans, q) =>
             void handleSubmitWrittenCheck(ans, q)
           }
+          onNextCheck={handleNextGuidedCheck}
           onResumeLesson={() => returnFromQaToActiveStep(true)}
           onRetryGrade={() => {
             setPopup({ kind: "none" });
@@ -3469,6 +4288,10 @@ export function ExcalidrawStudio({
           totalStepsInTopic={activeTopic.steps.length}
           isPlaying={isPlaying}
           voiceStatus={voiceStatus}
+          speechProgress={speechProgress}
+          beatSpeechProgress={customCaption ? speechProgress : beatSpeechProgress}
+          penPhaseLabel={penCursor?.phaseLabel}
+          beatProgress={beatProgress}
           isMuted={isMuted}
           showCaptions={showCaptions}
           rate={rate}
@@ -3478,7 +4301,33 @@ export function ExcalidrawStudio({
           onTogglePlay={() => {
             clearQaAutoReturnTimer();
             setPopup({ kind: "none" });
-            setIsPlaying((p) => !p);
+            if (isPlaying) {
+              // Pause = freeze partial board exactly as-is + remember the beat.
+              // Resume continues voice AND pen from there — nothing repeats.
+              try {
+                const snap = canvasHandleRef.current?.getSceneSnapshot();
+                if (snap && activeStep) {
+                  pausedSnapshotRef.current = {
+                    stepKey: `${topicIndex}:${stepIndex}:${activeStep.stepId}`,
+                    elements: snap.elements,
+                    startBeat: currentBeatRef.current,
+                    startBeatFraction: currentBeatFractionRef.current,
+                  };
+                }
+              } catch {
+                // Ignore snapshot race — resume falls back to step start.
+              }
+              freezeBoardRef.current = true;
+              // Even if the scene snapshot fails, resume voice/pen from the exact beat+fraction.
+              resumeBeatRef.current = Math.max(0, currentBeatRef.current);
+              resumeBeatFractionRef.current = currentBeatFractionRef.current;
+              stopPenAnimation(false);
+              setIsPlaying(false);
+            } else {
+              // Resume = continue from frozen partial (consumed by renderWalkthroughStep).
+              freezeBoardRef.current = false;
+              setIsPlaying(true);
+            }
           }}
           onPrevStep={handlePrevStep}
           onNextStep={handleNextStep}

@@ -1,3 +1,4 @@
+import { compileBeatDrivenStep } from "@/lib/excalidraw/beat-compiler";
 import { sanitizeHandwrittenMath } from "@/lib/excalidraw/guards";
 import type { ExcalidrawQaMiniNode } from "@/lib/excalidraw/schema";
 import {
@@ -7,6 +8,7 @@ import {
   EXCALIDRAW_PALETTE,
   mapPlanStepMoodToStageMood,
   type BoardBounds,
+  type CompiledBeatSlice,
   type CompiledExcalidrawBundle,
   type CompiledExcalidrawElement,
   type CompiledStepSlice,
@@ -18,15 +20,18 @@ import {
   type ExcalidrawDoodleKind,
   type ExcalidrawEdgeSpec,
   type ExcalidrawGradeResult,
+  type ExcalidrawGraphCurveKind,
   type ExcalidrawHandwrittenNoteSpec,
   type ExcalidrawNodeColor,
   type ExcalidrawNodeKind,
   type ExcalidrawNodeSpec,
   type ExcalidrawPencilMarkColor,
   type ExcalidrawPencilMarkSpec,
+  type ExcalidrawSketchSpec,
   type ExcalidrawStepSpec,
   type ExcalidrawTeachingPlan,
   type ExcalidrawTopicSpec,
+  type ExcalidrawWorkedExampleSpec,
 } from "@/lib/excalidraw/types";
 
 // ---------------------------------------------------------------------------
@@ -408,14 +413,38 @@ function resolveStepBoardNotes(
   const primaryNodeLabel = step.nodes[0]?.label
     ? sanitizeHandwrittenMath(step.nodes[0].label)
     : "";
+  const firstBeatTitle = (() => {
+    const beats = step.beats ?? [];
+    if (beats.length === 0) return "";
+    const worked = beats.find((b) => b.draw.kind === "worked_given");
+    if (worked?.draw.title) {
+      return `Worked Example · ${sanitizeHandwrittenMath(worked.draw.title)}`;
+    }
+    const named = beats.find((b) => b.draw.title || b.draw.label);
+    if (named) {
+      return sanitizeHandwrittenMath(named.draw.title || named.draw.label || "");
+    }
+    if (step.sceneType) {
+      return step.sceneType
+        .replace(/_/g, " ")
+        .replace(/\b\w/g, (ch) => ch.toUpperCase());
+    }
+    return "";
+  })();
   const heading =
     (step.title && sanitizeHandwrittenMath(step.title).trim()) ||
+    firstBeatTitle ||
     (primaryNodeLabel ? primaryNodeLabel : "Step Walkthrough");
 
   const notes: ExcalidrawBoardNoteSpec[] = [];
   const seen = new Set<string>();
   const pushNote = (kind: ExcalidrawBoardNoteKind, raw: string) => {
     const clean = sanitizeHandwrittenMath(raw)
+      .replace(/^\s*def\s*[:.]\s*/i, "")
+      .replace(/^\s*att\s*[:.]\s*/i, "Attitudinal: ")
+      .replace(/^\s*behav\s*[:.]\s*/i, "Behavioral: ")
+      .replace(/\bw\/o\b/gi, "without")
+      .replace(/\bw\/\b/gi, "with")
       .replace(/\s+/g, " ")
       .trim();
     if (!clean || clean.length < 8) return;
@@ -466,7 +495,7 @@ function resolveStepBoardNotes(
     }
   }
 
-  return { heading, notes: notes.slice(0, 4) };
+  return { heading, notes: notes.slice(0, 6) };
 }
 
 function formatSlideRangeLabel(slideNumbers: number[]): string {
@@ -1393,6 +1422,1818 @@ function makeDotElement(params: {
   });
 }
 
+function makeSimpleArrowElement(params: {
+  id: string;
+  x: number;
+  y: number;
+  points: Array<[number, number]>;
+  strokeColor: string;
+  strokeWidth?: number;
+  strokeStyle?: "solid" | "dashed" | "dotted";
+  roughness?: number;
+  startArrowhead?: "arrow" | null;
+  endArrowhead?: "arrow" | null;
+  customData: ExcalidrawCustomData;
+}): CompiledExcalidrawElement {
+  const safePts: Array<[number, number]> =
+    params.points.length >= 2
+      ? params.points
+      : [
+          [0, 0],
+          [20, 0],
+        ];
+  const xs = safePts.map((p) => p[0]);
+  const ys = safePts.map((p) => p[1]);
+  return {
+    ...makeBaseElement({
+      id: params.id,
+      type: "arrow",
+      x: params.x,
+      y: params.y,
+      width: Math.max(2, Math.max(...xs) - Math.min(...xs)),
+      height: Math.max(2, Math.max(...ys) - Math.min(...ys)),
+      strokeColor: params.strokeColor,
+      backgroundColor: "transparent",
+      strokeWidth: params.strokeWidth ?? 2,
+      strokeStyle: params.strokeStyle ?? "solid",
+      roughness: params.roughness ?? 1.1,
+      roundness: { type: 2 },
+      boundElements: null,
+      customData: params.customData,
+    }),
+    points: safePts.map(([px, py]) => [Math.round(px), Math.round(py)]),
+    lastCommittedPoint: null,
+    startBinding: null,
+    endBinding: null,
+    startArrowhead: params.startArrowhead ?? null,
+    endArrowhead: params.endArrowhead === undefined ? "arrow" : params.endArrowhead,
+  };
+}
+
+function evaluateGraphCurveYNorm(
+  curve: ExcalidrawGraphCurveKind | undefined,
+  t: number
+): number {
+  const clamped = Math.max(0, Math.min(1, t));
+  switch (curve) {
+    case "descending":
+      return 0.88 - 0.74 * Math.pow(clamped, 0.85);
+    case "bell":
+      return 0.12 + 0.78 * Math.exp(-Math.pow((clamped - 0.5) / 0.21, 2));
+    case "u_curve":
+      return 0.14 + 0.74 * Math.pow((clamped - 0.5) * 2, 2);
+    case "s_curve":
+      return 0.12 + 0.76 / (1 + Math.exp(-10 * (clamped - 0.5)));
+    case "sine":
+      return 0.5 + 0.34 * Math.sin(clamped * Math.PI * 2.2);
+    case "step":
+      return clamped < 0.33 ? 0.18 : clamped < 0.66 ? 0.52 : 0.86;
+    case "ascending":
+    default:
+      return 0.14 + 0.74 * Math.pow(clamped, 1.3);
+  }
+}
+
+/**
+ * Renders any of the 8 real-lecture hand-drawn visual sketches
+ * (`graph_plot`, `memory_cells`, `layered_stack`, `mini_table`, `cycle_loop`,
+ * `tree_diagram`, `signal_timeline`, `custom_drawing`) cleanly inside the
+ * Left Sketch Lane with zero internal text overlap.
+ */
+function emitVisualSketchElements(params: {
+  idPrefix: string;
+  sketch: ExcalidrawSketchSpec;
+  x: number;
+  y: number;
+  width: number;
+  topicNumber: number;
+  stepId: string;
+}): { elements: CompiledExcalidrawElement[]; bounds: BoardBounds } {
+  const { idPrefix, sketch, x, y, width, topicNumber, stepId } = params;
+  const customData: ExcalidrawCustomData = {
+    source: "ai_plan",
+    topicNumber,
+    stepId,
+    role: "sketch",
+  };
+
+  const padX = 18;
+  const innerX = x + padX;
+  const innerW = Math.max(260, width - padX * 2);
+  const titleText = `✎ ${sanitizeHandwrittenMath(sketch.title || "Lecture Sketch")}`;
+  const titleWrapped = wrapText(titleText, 52);
+  const titleMeasured = measureTextBlock(
+    titleWrapped,
+    13,
+    EXCALIDRAW_FONT_FAMILY.NUNITO,
+    1.22
+  );
+  const contentY = y + 14 + Math.max(20, titleMeasured.height) + 10;
+
+  const bodyEls: CompiledExcalidrawElement[] = [];
+  let contentBottomY = contentY + 140;
+
+  if (sketch.type === "graph_plot") {
+    const plotLeft = innerX + 46;
+    const plotRight = innerX + innerW - 18;
+    const plotTop = contentY + 26;
+    const plotBottom = contentY + 186;
+    const plotW = Math.max(180, plotRight - plotLeft);
+    const plotH = plotBottom - plotTop;
+
+    // Subtle dashed guide grid lines
+    for (const frac of [0.33, 0.66]) {
+      const gy = Math.round(plotBottom - plotH * frac);
+      const gl = makeLineElement({
+        id: `${idPrefix}_grid_${Math.round(frac * 100)}`,
+        x: plotLeft,
+        y: gy,
+        points: [
+          [0, 0],
+          [plotW, 0],
+        ],
+        strokeColor: EXCALIDRAW_PALETTE.softSand,
+        strokeWidth: 1,
+        strokeStyle: "dashed",
+        customData,
+      });
+      gl.opacity = 55;
+      bodyEls.push(gl);
+    }
+
+    // Y and X hand-drawn axes with arrowheads
+    bodyEls.push(
+      makeSimpleArrowElement({
+        id: `${idPrefix}_yaxis`,
+        x: plotLeft,
+        y: plotBottom,
+        points: [
+          [0, 0],
+          [0, -(plotH + 12)],
+        ],
+        strokeColor: EXCALIDRAW_PALETTE.charcoal,
+        strokeWidth: 2,
+        customData,
+      }),
+      makeSimpleArrowElement({
+        id: `${idPrefix}_xaxis`,
+        x: plotLeft,
+        y: plotBottom,
+        points: [
+          [0, 0],
+          [plotW + 10, 0],
+        ],
+        strokeColor: EXCALIDRAW_PALETTE.charcoal,
+        strokeWidth: 2,
+        customData,
+      })
+    );
+
+    // Axis labels
+    const yLblText = sanitizeHandwrittenMath(sketch.yLabel || "Output (y)");
+    const xLblText = sanitizeHandwrittenMath(sketch.xLabel || "Input (x)");
+    bodyEls.push(
+      makeTextElement({
+        id: `${idPrefix}_ylabel`,
+        x: innerX,
+        y: contentY,
+        width: 190,
+        height: 18,
+        text: yLblText,
+        fontSize: 12,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+        strokeColor: EXCALIDRAW_PALETTE.mutedInk,
+        textAlign: "left",
+        verticalAlign: "top",
+        customData,
+      }),
+      makeTextElement({
+        id: `${idPrefix}_xlabel`,
+        x: plotRight - 190,
+        y: plotBottom + 8,
+        width: 196,
+        height: 18,
+        text: xLblText,
+        fontSize: 12,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+        strokeColor: EXCALIDRAW_PALETTE.mutedInk,
+        textAlign: "right",
+        verticalAlign: "top",
+        customData,
+      })
+    );
+
+    // Hand-drawn freedraw curve
+    const sampleCount = 24;
+    const curvePts: Array<[number, number]> = [];
+    for (let i = 0; i <= sampleCount; i++) {
+      const t = i / sampleCount;
+      const yn = evaluateGraphCurveYNorm(sketch.curve, t);
+      const px = Math.round(plotLeft + 10 + t * (plotW - 22));
+      const py = Math.round(plotBottom - yn * (plotH - 12));
+      curvePts.push([px, py]);
+    }
+    bodyEls.push(
+      makeFreedrawElement({
+        id: `${idPrefix}_curve`,
+        x: 0,
+        y: 0,
+        points: curvePts,
+        strokeColor: EXCALIDRAW_PALETTE.coral,
+        strokeWidth: 3,
+        customData,
+      })
+    );
+
+    // Annotated markers along curve (collision-avoided labels)
+    const markers = [...(sketch.markers ?? [])]
+      .slice(0, 4)
+      .sort((a, b) => a.pos - b.pos);
+    const placedMarkerBoxes: BoardBounds[] = [];
+    markers.forEach((m, idx) => {
+      const t = Math.max(0.06, Math.min(0.94, m.pos));
+      const yn = evaluateGraphCurveYNorm(sketch.curve, t);
+      const mx = Math.round(plotLeft + 10 + t * (plotW - 22));
+      const my = Math.round(plotBottom - yn * (plotH - 12));
+
+      bodyEls.push(
+        makeDotElement({
+          id: `${idPrefix}_mdot_${idx}`,
+          cx: mx,
+          cy: my,
+          size: 10,
+          color: EXCALIDRAW_PALETTE.charcoal,
+          customData,
+        })
+      );
+
+      const mWrapped = wrapText(sanitizeHandwrittenMath(m.label), 18);
+      const mMeasured = measureTextBlock(
+        mWrapped,
+        11,
+        EXCALIDRAW_FONT_FAMILY.VIRGIL,
+        1.18
+      );
+      const lblW = Math.min(136, Math.max(64, mMeasured.width + 6));
+      const lblH = Math.max(18, mMeasured.height + 4);
+
+      const preferAbove = yn < 0.62;
+      const candidateYs = preferAbove
+        ? [my - lblH - 12, my + 12, my - lblH - 30, my + 30]
+        : [my + 12, my - lblH - 12, my + 30, my - lblH - 30];
+
+      let chosenX = Math.max(
+        plotLeft + 6,
+        Math.min(plotRight - lblW, Math.round(mx - lblW / 2))
+      );
+      let chosenY = Math.max(
+        plotTop - 4,
+        Math.min(plotBottom - lblH - 4, candidateYs[0])
+      );
+
+      for (const cy of candidateYs) {
+        const clampedY = Math.max(
+          plotTop - 4,
+          Math.min(plotBottom - lblH - 4, cy)
+        );
+        const cand: BoardBounds = {
+          x: chosenX,
+          y: clampedY,
+          width: lblW,
+          height: lblH,
+        };
+        if (!placedMarkerBoxes.some((b) => rectsOverlap(cand, b, 4))) {
+          chosenY = clampedY;
+          break;
+        }
+      }
+
+      // If still overlapping horizontally, shift slightly right/left
+      for (const dxShift of [0, 32, -32, 56, -56]) {
+        const cx = Math.max(
+          plotLeft + 6,
+          Math.min(plotRight - lblW, chosenX + dxShift)
+        );
+        const cand: BoardBounds = {
+          x: cx,
+          y: chosenY,
+          width: lblW,
+          height: lblH,
+        };
+        if (!placedMarkerBoxes.some((b) => rectsOverlap(cand, b, 4))) {
+          chosenX = cx;
+          break;
+        }
+      }
+
+      placedMarkerBoxes.push({
+        x: chosenX,
+        y: chosenY,
+        width: lblW,
+        height: lblH,
+      });
+
+      const pillId = `${idPrefix}_mpill_${idx}`;
+      const pillTxtId = `${idPrefix}_mlbl_${idx}`;
+      bodyEls.push(
+        makeBaseElement({
+          id: pillId,
+          type: "rectangle",
+          x: chosenX,
+          y: chosenY,
+          width: lblW,
+          height: lblH,
+          strokeColor: EXCALIDRAW_PALETTE.softSand,
+          backgroundColor: EXCALIDRAW_PALETTE.warmPaper,
+          strokeWidth: 1,
+          roundness: { type: 3 },
+          boundElements: [{ id: pillTxtId, type: "text" }],
+          customData,
+        }),
+        makeTextElement({
+          id: pillTxtId,
+          x: chosenX + 3,
+          y: chosenY + 2,
+          width: lblW - 6,
+          height: lblH - 4,
+          text: mWrapped,
+          fontSize: 11,
+          fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+          strokeColor: EXCALIDRAW_PALETTE.charcoal,
+          textAlign: "center",
+          verticalAlign: "middle",
+          containerId: pillId,
+          lineHeight: 1.18,
+          customData,
+        })
+      );
+    });
+
+    contentBottomY = plotBottom + 32;
+  } else if (sketch.type === "memory_cells") {
+    const rawCells =
+      sketch.cells && sketch.cells.length > 0
+        ? sketch.cells.slice(0, 6)
+        : [
+            { address: "0x100", value: "10" },
+            { address: "0x104", value: "20", highlight: true },
+            { address: "0x108", value: "30" },
+          ];
+    const count = rawCells.length;
+    const cellGap = 6;
+    const cellW = Math.floor((innerW - cellGap * (count - 1)) / count);
+    const cellH = 56;
+    const addrY = contentY + 2;
+    const cellY = contentY + 22;
+
+    const cellCentersX: number[] = [];
+    rawCells.forEach((cell, idx) => {
+      const cx = innerX + idx * (cellW + cellGap);
+      cellCentersX.push(cx + cellW / 2);
+
+      // Address header
+      bodyEls.push(
+        makeTextElement({
+          id: `${idPrefix}_addr_${idx}`,
+          x: cx,
+          y: addrY,
+          width: cellW,
+          height: 16,
+          text: sanitizeHandwrittenMath(cell.address).slice(0, 14),
+          fontSize: 11,
+          fontFamily: EXCALIDRAW_FONT_FAMILY.CASCADIA,
+          strokeColor: cell.highlight
+            ? EXCALIDRAW_PALETTE.coral
+            : EXCALIDRAW_PALETTE.mutedInk,
+          textAlign: "center",
+          verticalAlign: "top",
+          customData,
+        })
+      );
+
+      // Cell box + value
+      const boxId = `${idPrefix}_cell_${idx}`;
+      const txtId = `${idPrefix}_val_${idx}`;
+      const valText = wrapText(
+        sanitizeHandwrittenMath(cell.value),
+        Math.max(6, Math.floor((cellW - 10) / 8.5))
+      );
+      bodyEls.push(
+        makeBaseElement({
+          id: boxId,
+          type: "rectangle",
+          x: cx,
+          y: cellY,
+          width: cellW,
+          height: cellH,
+          strokeColor: cell.highlight
+            ? EXCALIDRAW_PALETTE.coral
+            : EXCALIDRAW_PALETTE.charcoal,
+          backgroundColor: cell.highlight
+            ? EXCALIDRAW_PALETTE.butterSoft
+            : EXCALIDRAW_PALETTE.cream,
+          strokeWidth: cell.highlight ? 2.4 : 1.8,
+          roughness: 1.1,
+          roundness: { type: 3 },
+          boundElements: [{ id: txtId, type: "text" }],
+          customData,
+        }),
+        makeTextElement({
+          id: txtId,
+          x: cx + 4,
+          y: cellY + 10,
+          width: cellW - 8,
+          height: cellH - 20,
+          text: valText,
+          fontSize: 13,
+          fontFamily: EXCALIDRAW_FONT_FAMILY.CASCADIA,
+          strokeColor: EXCALIDRAW_PALETTE.charcoal,
+          textAlign: "center",
+          verticalAlign: "middle",
+          containerId: boxId,
+          customData,
+        })
+      );
+    });
+
+    contentBottomY = cellY + cellH + 14;
+
+    // Optional curved pointer arc between cells
+    if (sketch.pointer) {
+      const fromIdx = Math.max(
+        0,
+        Math.min(count - 1, Math.round(sketch.pointer.fromIndex))
+      );
+      const toIdx = Math.max(
+        0,
+        Math.min(count - 1, Math.round(sketch.pointer.toIndex))
+      );
+      const startX = cellCentersX[fromIdx];
+      const endX = cellCentersX[toIdx];
+      const arcStartY = cellY + cellH + 4;
+      const arcDepthY = arcStartY + 38;
+      const midX = (startX + endX) / 2;
+
+      bodyEls.push(
+        makeSimpleArrowElement({
+          id: `${idPrefix}_ptr_arc`,
+          x: startX,
+          y: arcStartY,
+          points:
+            fromIdx === toIdx
+              ? [
+                  [0, 0],
+                  [24, 34],
+                  [4, 4],
+                ]
+              : [
+                  [0, 0],
+                  [midX - startX, arcDepthY - arcStartY],
+                  [endX - startX, 2],
+                ],
+          strokeColor: EXCALIDRAW_PALETTE.coral,
+          strokeWidth: 2.3,
+          customData,
+        })
+      );
+
+      if (sketch.pointer.label) {
+        const pLbl = sanitizeHandwrittenMath(sketch.pointer.label);
+        const pMeasured = measureTextBlock(
+          pLbl,
+          12,
+          EXCALIDRAW_FONT_FAMILY.VIRGIL,
+          1.2
+        );
+        const pW = Math.min(innerW - 20, Math.max(96, pMeasured.width + 12));
+        const pX = Math.max(
+          innerX + 4,
+          Math.min(innerX + innerW - pW - 4, Math.round(midX - pW / 2))
+        );
+        bodyEls.push(
+          makeTextElement({
+            id: `${idPrefix}_ptr_lbl`,
+            x: pX,
+            y: arcDepthY + 4,
+            width: pW,
+            height: Math.max(18, pMeasured.height),
+            text: pLbl,
+            fontSize: 12,
+            fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+            strokeColor: EXCALIDRAW_PALETTE.coral,
+            textAlign: "center",
+            verticalAlign: "top",
+            customData,
+          })
+        );
+        contentBottomY = arcDepthY + Math.max(18, pMeasured.height) + 10;
+      } else {
+        contentBottomY = arcDepthY + 14;
+      }
+    }
+  } else if (sketch.type === "layered_stack") {
+    const colorCycle: ExcalidrawNodeColor[] = [
+      "coral",
+      "butter",
+      "mint",
+      "lavender",
+      "ochre",
+      "rose",
+    ];
+    const layers =
+      sketch.layers && sketch.layers.length > 0
+        ? sketch.layers.slice(0, 6)
+        : [
+            { name: "Top Layer", detail: "User-facing interface" },
+            { name: "Middle Layer", detail: "Core processing logic" },
+            { name: "Bottom Layer", detail: "Hardware / foundation" },
+          ];
+    const hasDirArrow = Boolean(sketch.direction);
+    const layerW = hasDirArrow ? innerW - 46 : innerW;
+    let curY = contentY + 2;
+    const firstLayerY = curY;
+
+    layers.forEach((layer, idx) => {
+      const style = resolveNodeStyle(
+        "step",
+        layer.color ?? colorCycle[idx % colorCycle.length]
+      );
+      const nameClean = sanitizeHandwrittenMath(layer.name);
+      const detailClean = layer.detail
+        ? sanitizeHandwrittenMath(layer.detail)
+        : "";
+      const fullTxt = detailClean
+        ? `${wrapText(nameClean, 44)}\n${wrapText(detailClean, 54)}`
+        : wrapText(nameClean, 46);
+      const measured = measureTextBlock(
+        fullTxt,
+        13,
+        EXCALIDRAW_FONT_FAMILY.EXCALIFONT,
+        1.22
+      );
+      const layerH = Math.max(38, measured.height + 14);
+      const boxId = `${idPrefix}_layer_${idx}`;
+      const txtId = `${idPrefix}_layer_txt_${idx}`;
+
+      bodyEls.push(
+        makeBaseElement({
+          id: boxId,
+          type: "rectangle",
+          x: innerX,
+          y: curY,
+          width: layerW,
+          height: layerH,
+          strokeColor: style.stroke,
+          backgroundColor: style.bg,
+          strokeWidth: 1.8,
+          roughness: 1.1,
+          roundness: { type: 3 },
+          boundElements: [{ id: txtId, type: "text" }],
+          customData,
+        }),
+        makeTextElement({
+          id: txtId,
+          x: innerX + 12,
+          y: curY + Math.max(4, (layerH - measured.height) / 2),
+          width: layerW - 24,
+          height: measured.height,
+          text: fullTxt,
+          fontSize: 13,
+          fontFamily: EXCALIDRAW_FONT_FAMILY.EXCALIFONT,
+          strokeColor: EXCALIDRAW_PALETTE.charcoal,
+          textAlign: "center",
+          verticalAlign: "middle",
+          containerId: boxId,
+          lineHeight: 1.22,
+          customData,
+        })
+      );
+
+      curY += layerH + 8;
+    });
+
+    const lastLayerBottom = curY - 8;
+    if (hasDirArrow && lastLayerBottom > firstLayerY + 24) {
+      const arrowX = innerX + layerW + 24;
+      const isUp = sketch.direction === "up";
+      const isBoth = sketch.direction === "both";
+      bodyEls.push(
+        makeSimpleArrowElement({
+          id: `${idPrefix}_stack_dir`,
+          x: arrowX,
+          y: isUp ? lastLayerBottom - 6 : firstLayerY + 6,
+          points: [
+            [0, 0],
+            [0, isUp ? -(lastLayerBottom - firstLayerY - 12) : lastLayerBottom - firstLayerY - 12],
+          ],
+          strokeColor: EXCALIDRAW_PALETTE.coral,
+          strokeWidth: 2.2,
+          startArrowhead: isBoth ? "arrow" : null,
+          endArrowhead: "arrow",
+          customData,
+        })
+      );
+    }
+
+    contentBottomY = lastLayerBottom + 10;
+  } else if (sketch.type === "mini_table") {
+    const headers =
+      sketch.headers && sketch.headers.length > 0
+        ? sketch.headers.slice(0, 4)
+        : ["Concept", "How It Works"];
+    const colCount = headers.length;
+    const rawRows =
+      sketch.rows && sketch.rows.length > 0 ? sketch.rows.slice(0, 5) : [];
+    // Blank out placeholder junk from legacy plans ("Item A", "Key behavior",
+    // lone dashes) instead of inking it — a headers-only table beats a lying one.
+    const rows = rawRows.map((row) =>
+      row.map((cell) => {
+        const clean = sanitizeHandwrittenMath(cell ?? "").trim();
+        if (!clean) return "";
+        if (/^(item [a-z0-9]|key (behavior|behaviour|concept|point|idea)|lorem.*|tbd|todo|[—–-]|\.\.\.)$/i.test(clean)) return "";
+        return cell;
+      })
+    );
+    const colW = Math.floor(innerW / colCount);
+    const maxCellChars = Math.max(9, Math.floor((colW - 14) / 7.8));
+
+    let curY = contentY + 2;
+
+    // Header row
+    const wrappedHeaders = headers.map((h) =>
+      wrapText(sanitizeHandwrittenMath(h), maxCellChars)
+    );
+    const hdrH = Math.max(
+      30,
+      ...wrappedHeaders.map(
+        (wh) => measureTextBlock(wh, 12, EXCALIDRAW_FONT_FAMILY.NUNITO, 1.2).height + 10
+      )
+    );
+    wrappedHeaders.forEach((wh, cIdx) => {
+      const cx = innerX + cIdx * colW;
+      const boxId = `${idPrefix}_th_${cIdx}`;
+      const txtId = `${idPrefix}_th_txt_${cIdx}`;
+      bodyEls.push(
+        makeBaseElement({
+          id: boxId,
+          type: "rectangle",
+          x: cx,
+          y: curY,
+          width: colW,
+          height: hdrH,
+          strokeColor: EXCALIDRAW_PALETTE.charcoal,
+          backgroundColor: EXCALIDRAW_PALETTE.butterSoft,
+          strokeWidth: 1.5,
+          roughness: 0.7,
+          boundElements: [{ id: txtId, type: "text" }],
+          customData,
+        }),
+        makeTextElement({
+          id: txtId,
+          x: cx + 5,
+          y: curY + 4,
+          width: colW - 10,
+          height: hdrH - 8,
+          text: wh,
+          fontSize: 12,
+          fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+          strokeColor: EXCALIDRAW_PALETTE.charcoal,
+          textAlign: "center",
+          verticalAlign: "middle",
+          containerId: boxId,
+          lineHeight: 1.2,
+          customData,
+        })
+      );
+    });
+    curY += hdrH;
+
+    // Data rows
+    rows.forEach((row, rIdx) => {
+      const paddedCells = Array.from({ length: colCount }, (_, cIdx) =>
+        wrapText(sanitizeHandwrittenMath(row[cIdx] ?? ""), maxCellChars)
+      );
+      const rowH = Math.max(
+        28,
+        ...paddedCells.map(
+          (txt) =>
+            measureTextBlock(txt, 12, EXCALIDRAW_FONT_FAMILY.VIRGIL, 1.22)
+              .height + 10
+        )
+      );
+      const rowBg =
+        rIdx % 2 === 0 ? EXCALIDRAW_PALETTE.cream : EXCALIDRAW_PALETTE.warmPaper;
+
+      paddedCells.forEach((txt, cIdx) => {
+        const cx = innerX + cIdx * colW;
+        const boxId = `${idPrefix}_td_${rIdx}_${cIdx}`;
+        const txtId = `${idPrefix}_td_txt_${rIdx}_${cIdx}`;
+        bodyEls.push(
+          makeBaseElement({
+            id: boxId,
+            type: "rectangle",
+            x: cx,
+            y: curY,
+            width: colW,
+            height: rowH,
+            strokeColor: EXCALIDRAW_PALETTE.softSand,
+            backgroundColor: rowBg,
+            strokeWidth: 1.2,
+            roughness: 0.5,
+            boundElements: [{ id: txtId, type: "text" }],
+            customData,
+          }),
+          makeTextElement({
+            id: txtId,
+            x: cx + 5,
+            y: curY + 4,
+            width: colW - 10,
+            height: rowH - 8,
+            text: txt,
+            fontSize: 12,
+            fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+            strokeColor: EXCALIDRAW_PALETTE.charcoal,
+            textAlign: cIdx === 0 ? "left" : "center",
+            verticalAlign: "middle",
+            containerId: boxId,
+            lineHeight: 1.22,
+            customData,
+          })
+        );
+      });
+
+      curY += rowH;
+    });
+
+    contentBottomY = curY + 10;
+  } else if (sketch.type === "cycle_loop") {
+    const stages =
+      sketch.stages && sketch.stages.length >= 2
+        ? sketch.stages.slice(0, 5)
+        : [
+            { label: "1. Input" },
+            { label: "2. Process" },
+            { label: "3. Output" },
+            { label: "4. Feedback" },
+          ];
+    const n = stages.length;
+    const colorCycle: ExcalidrawNodeColor[] = [
+      "coral",
+      "butter",
+      "mint",
+      "lavender",
+      "ochre",
+    ];
+    const boxW = 132;
+    const boxH = 44;
+    const centerX = innerX + innerW / 2;
+    const centerY = contentY + 114;
+    const rx = Math.min(170, innerW / 2 - boxW / 2 - 10);
+    const ry = 76;
+
+    const placedStages = stages.map((st, idx) => {
+      const angle = -Math.PI / 2 + (2 * Math.PI * idx) / n;
+      const cx = centerX + rx * Math.cos(angle);
+      const cy = centerY + ry * Math.sin(angle);
+      return {
+        st,
+        idx,
+        x: Math.round(cx - boxW / 2),
+        y: Math.round(cy - boxH / 2),
+        cx,
+        cy,
+        angle,
+      };
+    });
+
+    for (const ps of placedStages) {
+      const style = resolveNodeStyle(
+        "step",
+        colorCycle[ps.idx % colorCycle.length]
+      );
+      const boxId = `${idPrefix}_cyc_${ps.idx}`;
+      const txtId = `${idPrefix}_cyc_txt_${ps.idx}`;
+      const wrapped = wrapText(sanitizeHandwrittenMath(ps.st.label), 16);
+      bodyEls.push(
+        makeBaseElement({
+          id: boxId,
+          type: "rectangle",
+          x: ps.x,
+          y: ps.y,
+          width: boxW,
+          height: boxH,
+          strokeColor: style.stroke,
+          backgroundColor: style.bg,
+          strokeWidth: 1.8,
+          roughness: 1.1,
+          roundness: { type: 3 },
+          boundElements: [{ id: txtId, type: "text" }],
+          customData,
+        }),
+        makeTextElement({
+          id: txtId,
+          x: ps.x + 6,
+          y: ps.y + 5,
+          width: boxW - 12,
+          height: boxH - 10,
+          text: wrapped,
+          fontSize: 12,
+          fontFamily: EXCALIDRAW_FONT_FAMILY.EXCALIFONT,
+          strokeColor: EXCALIDRAW_PALETTE.charcoal,
+          textAlign: "center",
+          verticalAlign: "middle",
+          containerId: boxId,
+          lineHeight: 1.18,
+          customData,
+        })
+      );
+    }
+
+    // Clockwise curved arrows between adjacent stages
+    for (let i = 0; i < n; i++) {
+      const a = placedStages[i];
+      const b = placedStages[(i + 1) % n];
+      const dx = b.cx - a.cx;
+      const dy = b.cy - a.cy;
+      const startPt = perimeterPoint(
+        { x: a.x, y: a.y, width: boxW, height: boxH },
+        "rectangle",
+        dx,
+        dy,
+        5
+      );
+      const endPt = perimeterPoint(
+        { x: b.x, y: b.y, width: boxW, height: boxH },
+        "rectangle",
+        -dx,
+        -dy,
+        5
+      );
+      const midX = (startPt.x + endPt.x) / 2;
+      const midY = (startPt.y + endPt.y) / 2;
+      // Bow gently outward away from cycle center
+      const outDx = midX - centerX;
+      const outDy = midY - centerY;
+      const outLen = Math.max(1, Math.hypot(outDx, outDy));
+      const ctrlX = midX + (outDx / outLen) * 18;
+      const ctrlY = midY + (outDy / outLen) * 18;
+
+      bodyEls.push(
+        makeSimpleArrowElement({
+          id: `${idPrefix}_cyc_arr_${i}`,
+          x: startPt.x,
+          y: startPt.y,
+          points: [
+            [0, 0],
+            [ctrlX - startPt.x, ctrlY - startPt.y],
+            [endPt.x - startPt.x, endPt.y - startPt.y],
+          ],
+          strokeColor: EXCALIDRAW_PALETTE.charcoal,
+          strokeWidth: 1.9,
+          customData,
+        })
+      );
+
+      if (a.st.arrowLabel) {
+        const lbl = sanitizeHandwrittenMath(a.st.arrowLabel).slice(0, 14);
+        const lW = 74;
+        const lX = Math.max(
+          innerX,
+          Math.min(innerX + innerW - lW, Math.round(ctrlX - lW / 2))
+        );
+        const lY = Math.round(ctrlY - 9);
+        bodyEls.push(
+          makeTextElement({
+            id: `${idPrefix}_cyc_albl_${i}`,
+            x: lX,
+            y: lY,
+            width: lW,
+            height: 16,
+            text: lbl,
+            fontSize: 10,
+            fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+            strokeColor: EXCALIDRAW_PALETTE.coral,
+            textAlign: "center",
+            verticalAlign: "middle",
+            customData,
+          })
+        );
+      }
+    }
+
+    contentBottomY = centerY + ry + boxH / 2 + 16;
+  } else if (sketch.type === "tree_diagram") {
+    const rootText = wrapText(
+      sanitizeHandwrittenMath(sketch.root || sketch.title || "Root"),
+      26
+    );
+    const branches =
+      sketch.branches && sketch.branches.length > 0
+        ? sketch.branches.slice(0, 4)
+        : [
+            { label: "Branch A", leaf: "Detail A" },
+            { label: "Branch B", leaf: "Detail B" },
+          ];
+    const rootW = 228;
+    const rootH = 44;
+    const rootX = Math.round(innerX + (innerW - rootW) / 2);
+    const rootY = contentY + 4;
+    const rootBoxId = `${idPrefix}_root`;
+    const rootTxtId = `${idPrefix}_root_txt`;
+
+    bodyEls.push(
+      makeBaseElement({
+        id: rootBoxId,
+        type: "rectangle",
+        x: rootX,
+        y: rootY,
+        width: rootW,
+        height: rootH,
+        strokeColor: EXCALIDRAW_PALETTE.charcoal,
+        backgroundColor: EXCALIDRAW_PALETTE.butterSoft,
+        strokeWidth: 2,
+        roughness: 1.1,
+        roundness: { type: 3 },
+        boundElements: [{ id: rootTxtId, type: "text" }],
+        customData,
+      }),
+      makeTextElement({
+        id: rootTxtId,
+        x: rootX + 8,
+        y: rootY + 6,
+        width: rootW - 16,
+        height: rootH - 12,
+        text: rootText,
+        fontSize: 13,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+        strokeColor: EXCALIDRAW_PALETTE.charcoal,
+        textAlign: "center",
+        verticalAlign: "middle",
+        containerId: rootBoxId,
+        customData,
+      })
+    );
+
+    const bCount = branches.length;
+    const bGap = 14;
+    const bW = Math.min(156, Math.floor((innerW - bGap * (bCount - 1)) / bCount));
+    const totalRowW = bCount * bW + (bCount - 1) * bGap;
+    const rowStartX = Math.round(innerX + (innerW - totalRowW) / 2);
+    const branchY = rootY + rootH + 44;
+    const colorCycle: ExcalidrawNodeColor[] = ["mint", "lavender", "coral", "ochre"];
+
+    let maxBranchBottom = branchY + 52;
+    branches.forEach((br, idx) => {
+      const bx = rowStartX + idx * (bW + bGap);
+      const bWrap = wrapText(
+        sanitizeHandwrittenMath(br.label),
+        Math.max(10, Math.floor((bW - 14) / 7.8))
+      );
+      const bMeasured = measureTextBlock(
+        bWrap,
+        12,
+        EXCALIDRAW_FONT_FAMILY.EXCALIFONT,
+        1.2
+      );
+      const bH = Math.max(40, bMeasured.height + 14);
+      const style = resolveNodeStyle("step", colorCycle[idx % colorCycle.length]);
+      const bBoxId = `${idPrefix}_br_${idx}`;
+      const bTxtId = `${idPrefix}_br_txt_${idx}`;
+
+      bodyEls.push(
+        makeSimpleArrowElement({
+          id: `${idPrefix}_br_arr_${idx}`,
+          x: rootX + rootW / 2,
+          y: rootY + rootH + 3,
+          points: [
+            [0, 0],
+            [bx + bW / 2 - (rootX + rootW / 2), branchY - (rootY + rootH) - 6],
+          ],
+          strokeColor: EXCALIDRAW_PALETTE.charcoal,
+          strokeWidth: 1.8,
+          customData,
+        }),
+        makeBaseElement({
+          id: bBoxId,
+          type: "rectangle",
+          x: bx,
+          y: branchY,
+          width: bW,
+          height: bH,
+          strokeColor: style.stroke,
+          backgroundColor: style.bg,
+          strokeWidth: 1.8,
+          roughness: 1.1,
+          roundness: { type: 3 },
+          boundElements: [{ id: bTxtId, type: "text" }],
+          customData,
+        }),
+        makeTextElement({
+          id: bTxtId,
+          x: bx + 6,
+          y: branchY + Math.max(4, (bH - bMeasured.height) / 2),
+          width: bW - 12,
+          height: bMeasured.height,
+          text: bWrap,
+          fontSize: 12,
+          fontFamily: EXCALIDRAW_FONT_FAMILY.EXCALIFONT,
+          strokeColor: EXCALIDRAW_PALETTE.charcoal,
+          textAlign: "center",
+          verticalAlign: "middle",
+          containerId: bBoxId,
+          lineHeight: 1.2,
+          customData,
+        })
+      );
+
+      let colBottom = branchY + bH;
+      if (br.leaf) {
+        const leafWrap = wrapText(
+          sanitizeHandwrittenMath(br.leaf),
+          Math.max(10, Math.floor((bW - 8) / 7.5))
+        );
+        const leafMeasured = measureTextBlock(
+          leafWrap,
+          11,
+          EXCALIDRAW_FONT_FAMILY.VIRGIL,
+          1.2
+        );
+        const leafY = colBottom + 20;
+        bodyEls.push(
+          makeLineElement({
+            id: `${idPrefix}_leaf_stem_${idx}`,
+            x: bx + bW / 2,
+            y: colBottom + 2,
+            points: [
+              [0, 0],
+              [0, 14],
+            ],
+            strokeColor: EXCALIDRAW_PALETTE.mutedInk,
+            strokeWidth: 1.4,
+            strokeStyle: "dashed",
+            customData,
+          }),
+          makeTextElement({
+            id: `${idPrefix}_leaf_txt_${idx}`,
+            x: bx + 2,
+            y: leafY,
+            width: bW - 4,
+            height: leafMeasured.height,
+            text: leafWrap,
+            fontSize: 11,
+            fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+            strokeColor: EXCALIDRAW_PALETTE.mutedInk,
+            textAlign: "center",
+            verticalAlign: "top",
+            lineHeight: 1.2,
+            customData,
+          })
+        );
+        colBottom = leafY + leafMeasured.height;
+      }
+      maxBranchBottom = Math.max(maxBranchBottom, colBottom);
+    });
+
+    contentBottomY = maxBranchBottom + 12;
+  } else if (sketch.type === "signal_timeline") {
+    const leftActor = sanitizeHandwrittenMath(sketch.leftActor || "Sender");
+    const rightActor = sanitizeHandwrittenMath(sketch.rightActor || "Receiver");
+    const events =
+      sketch.events && sketch.events.length > 0
+        ? sketch.events.slice(0, 6)
+        : [
+            { from: "left" as const, label: "1. Request" },
+            { from: "right" as const, label: "2. Response" },
+          ];
+    const actorW = 136;
+    const actorH = 34;
+    const leftBoxX = innerX + 8;
+    const rightBoxX = innerX + innerW - actorW - 8;
+    const leftLineX = Math.round(leftBoxX + actorW / 2);
+    const rightLineX = Math.round(rightBoxX + actorW / 2);
+    const actorY = contentY + 2;
+
+    const lBoxId = `${idPrefix}_act_l`;
+    const lTxtId = `${idPrefix}_act_l_txt`;
+    const rBoxId = `${idPrefix}_act_r`;
+    const rTxtId = `${idPrefix}_act_r_txt`;
+
+    bodyEls.push(
+      makeBaseElement({
+        id: lBoxId,
+        type: "rectangle",
+        x: leftBoxX,
+        y: actorY,
+        width: actorW,
+        height: actorH,
+        strokeColor: EXCALIDRAW_PALETTE.coral,
+        backgroundColor: EXCALIDRAW_PALETTE.coralSoft,
+        strokeWidth: 1.8,
+        roundness: { type: 3 },
+        boundElements: [{ id: lTxtId, type: "text" }],
+        customData,
+      }),
+      makeTextElement({
+        id: lTxtId,
+        x: leftBoxX + 6,
+        y: actorY + 6,
+        width: actorW - 12,
+        height: actorH - 12,
+        text: leftActor.slice(0, 18),
+        fontSize: 12,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+        strokeColor: EXCALIDRAW_PALETTE.charcoal,
+        textAlign: "center",
+        verticalAlign: "middle",
+        containerId: lBoxId,
+        customData,
+      }),
+      makeBaseElement({
+        id: rBoxId,
+        type: "rectangle",
+        x: rightBoxX,
+        y: actorY,
+        width: actorW,
+        height: actorH,
+        strokeColor: "#4A8B3B",
+        backgroundColor: EXCALIDRAW_PALETTE.mintSoft,
+        strokeWidth: 1.8,
+        roundness: { type: 3 },
+        boundElements: [{ id: rTxtId, type: "text" }],
+        customData,
+      }),
+      makeTextElement({
+        id: rTxtId,
+        x: rightBoxX + 6,
+        y: actorY + 6,
+        width: actorW - 12,
+        height: actorH - 12,
+        text: rightActor.slice(0, 18),
+        fontSize: 12,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+        strokeColor: EXCALIDRAW_PALETTE.charcoal,
+        textAlign: "center",
+        verticalAlign: "middle",
+        containerId: rBoxId,
+        customData,
+      })
+    );
+
+    const rowH = 42;
+    const firstArrowY = actorY + actorH + 34;
+    const lifelineEndY = firstArrowY + (events.length - 1) * rowH + 18;
+
+    // Lifelines
+    bodyEls.push(
+      makeLineElement({
+        id: `${idPrefix}_life_l`,
+        x: leftLineX,
+        y: actorY + actorH + 2,
+        points: [
+          [0, 0],
+          [0, lifelineEndY - (actorY + actorH + 2)],
+        ],
+        strokeColor: EXCALIDRAW_PALETTE.mutedInk,
+        strokeWidth: 1.5,
+        strokeStyle: "dashed",
+        customData,
+      }),
+      makeLineElement({
+        id: `${idPrefix}_life_r`,
+        x: rightLineX,
+        y: actorY + actorH + 2,
+        points: [
+          [0, 0],
+          [0, lifelineEndY - (actorY + actorH + 2)],
+        ],
+        strokeColor: EXCALIDRAW_PALETTE.mutedInk,
+        strokeWidth: 1.5,
+        strokeStyle: "dashed",
+        customData,
+      })
+    );
+
+    // Event arrows + labels
+    const spanW = Math.max(80, rightLineX - leftLineX - 16);
+    events.forEach((ev, idx) => {
+      const ay = firstArrowY + idx * rowH;
+      const isLeftToRight = ev.from === "left";
+      const strokeColor = isLeftToRight
+        ? EXCALIDRAW_PALETTE.coral
+        : "#2E6F40";
+
+      bodyEls.push(
+        makeSimpleArrowElement({
+          id: `${idPrefix}_ev_arr_${idx}`,
+          x: isLeftToRight ? leftLineX + 6 : rightLineX - 6,
+          y: ay,
+          points: [
+            [0, 0],
+            [isLeftToRight ? spanW : -spanW, 0],
+          ],
+          strokeColor,
+          strokeWidth: 2,
+          customData,
+        }),
+        makeTextElement({
+          id: `${idPrefix}_ev_lbl_${idx}`,
+          x: leftLineX + 12,
+          y: ay - 21,
+          width: Math.max(80, rightLineX - leftLineX - 24),
+          height: 18,
+          text: sanitizeHandwrittenMath(ev.label).slice(0, 44),
+          fontSize: 12,
+          fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+          strokeColor: EXCALIDRAW_PALETTE.charcoal,
+          textAlign: "center",
+          verticalAlign: "bottom",
+          customData,
+        })
+      );
+    });
+
+    contentBottomY = lifelineEndY + 10;
+  } else {
+    // custom_drawing: freehand normalized 0..100 strokes & collision-safe labels
+    const padBoxX = innerX + 4;
+    const padBoxY = contentY + 2;
+    const padBoxW = innerW - 8;
+    const padBoxH = 216;
+    const drawPadX = 18;
+    const drawPadY = 16;
+
+    bodyEls.push(
+      makeBaseElement({
+        id: `${idPrefix}_canvas`,
+        type: "rectangle",
+        x: padBoxX,
+        y: padBoxY,
+        width: padBoxW,
+        height: padBoxH,
+        strokeColor: EXCALIDRAW_PALETTE.softSand,
+        backgroundColor: EXCALIDRAW_PALETTE.cream,
+        strokeWidth: 1.2,
+        strokeStyle: "dashed",
+        roundness: { type: 3 },
+        customData,
+      })
+    );
+
+    const mapPt = (nx: number, ny: number): [number, number] => [
+      Math.round(
+        padBoxX +
+          drawPadX +
+          (Math.max(0, Math.min(100, nx)) / 100) * (padBoxW - drawPadX * 2)
+      ),
+      Math.round(
+        padBoxY +
+          drawPadY +
+          (Math.max(0, Math.min(100, ny)) / 100) * (padBoxH - drawPadY * 2)
+      ),
+    ];
+
+    const strokes = (sketch.strokes ?? []).slice(0, 14);
+    strokes.forEach((st, idx) => {
+      if (!st.points || st.points.length < 2) return;
+      const mapped = st.points.map(([nx, ny]) => mapPt(nx, ny));
+      if (st.closed && mapped.length >= 3) {
+        mapped.push(mapped[0]);
+      }
+      bodyEls.push(
+        makeFreedrawElement({
+          id: `${idPrefix}_stroke_${idx}`,
+          x: 0,
+          y: 0,
+          points: mapped,
+          strokeColor: resolvePencilStrokeColor(st.color ?? "ink"),
+          strokeWidth: 2.5,
+          customData,
+        })
+      );
+    });
+
+    const placedCustomLabels: BoardBounds[] = [];
+    const labels = (sketch.labels ?? []).slice(0, 10);
+    labels.forEach((lbl, idx) => {
+      const [lx, ly] = mapPt(lbl.x, lbl.y);
+      const wrapped = wrapText(sanitizeHandwrittenMath(lbl.text), 22);
+      const measured = measureTextBlock(
+        wrapped,
+        12,
+        EXCALIDRAW_FONT_FAMILY.VIRGIL,
+        1.18
+      );
+      const lW = Math.min(padBoxW - 24, Math.max(54, measured.width + 4));
+      const lH = Math.max(18, measured.height + 2);
+      const clampedX = Math.max(
+        padBoxX + 8,
+        Math.min(padBoxX + padBoxW - lW - 8, Math.round(lx - lW / 2))
+      );
+      let clampedY = Math.max(
+        padBoxY + 6,
+        Math.min(padBoxY + padBoxH - lH - 6, Math.round(ly - lH / 2))
+      );
+      // Avoid overlapping sibling labels inside custom_drawing
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const cand: BoardBounds = {
+          x: clampedX,
+          y: clampedY,
+          width: lW,
+          height: lH,
+        };
+        if (!placedCustomLabels.some((b) => rectsOverlap(cand, b, 3))) break;
+        clampedY = Math.min(
+          padBoxY + padBoxH - lH - 6,
+          clampedY + lH + 5
+        );
+      }
+      placedCustomLabels.push({
+        x: clampedX,
+        y: clampedY,
+        width: lW,
+        height: lH,
+      });
+
+      bodyEls.push(
+        makeTextElement({
+          id: `${idPrefix}_clbl_${idx}`,
+          x: clampedX,
+          y: clampedY,
+          width: lW,
+          height: lH,
+          text: wrapped,
+          fontSize: 12,
+          fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+          strokeColor: resolvePencilStrokeColor(lbl.color ?? "ink"),
+          textAlign: "center",
+          verticalAlign: "top",
+          lineHeight: 1.18,
+          customData,
+        })
+      );
+    });
+
+    contentBottomY = padBoxY + padBoxH + 10;
+  }
+
+  const totalH = Math.max(150, contentBottomY - y + 8);
+  const frameBox = makeBaseElement({
+    id: `${idPrefix}_frame`,
+    type: "rectangle",
+    x,
+    y,
+    width,
+    height: totalH,
+    strokeColor: EXCALIDRAW_PALETTE.softSand,
+    backgroundColor: EXCALIDRAW_PALETTE.warmPaper,
+    strokeWidth: 1.6,
+    roughness: 0.9,
+    roundness: { type: 3 },
+    customData,
+  });
+  const titleEl = makeTextElement({
+    id: `${idPrefix}_title`,
+    x: innerX,
+    y: y + 10,
+    width: innerW,
+    height: Math.max(20, titleMeasured.height),
+    text: titleWrapped,
+    fontSize: 13,
+    fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+    strokeColor: EXCALIDRAW_PALETTE.coral,
+    textAlign: "left",
+    verticalAlign: "top",
+    lineHeight: 1.22,
+    customData,
+  });
+
+  return {
+    elements: [frameBox, titleEl, ...bodyEls],
+    bounds: { x, y, width, height: totalH },
+  };
+}
+
+/**
+ * Renders a full-width, step-by-step Worked Example notebook solution card
+ * (`Given` -> numbered `Work` + plain-English `Why` -> `Final Answer` + coral flourish)
+ * directly inside the step band so students see HOW to solve exam/homework problems.
+ */
+function emitWorkedExampleElements(params: {
+  idPrefix: string;
+  example: ExcalidrawWorkedExampleSpec;
+  x: number;
+  y: number;
+  width: number;
+  topicNumber: number;
+  stepId: string;
+}): { elements: CompiledExcalidrawElement[]; bounds: BoardBounds } {
+  const { idPrefix, example, x, y, width, topicNumber, stepId } = params;
+  const customData: ExcalidrawCustomData = {
+    source: "ai_plan",
+    topicNumber,
+    stepId,
+    role: "worked_example",
+  };
+
+  const padX = 24;
+  const innerX = x + padX;
+  const innerW = width - padX * 2;
+  const bodyEls: CompiledExcalidrawElement[] = [];
+
+  let cursorY = y + 18;
+
+  // 1. Header pill badge + Problem Title
+  const badgeW = 152;
+  const badgeH = 26;
+  const badgeId = `${idPrefix}_badge`;
+  const badgeTxtId = `${idPrefix}_badge_txt`;
+  const titleText = wrapText(
+    sanitizeHandwrittenMath(example.problemTitle),
+    74
+  );
+  const titleMeasured = measureTextBlock(
+    titleText,
+    16,
+    EXCALIDRAW_FONT_FAMILY.NUNITO,
+    1.24
+  );
+
+  bodyEls.push(
+    makeBaseElement({
+      id: badgeId,
+      type: "rectangle",
+      x: innerX,
+      y: cursorY,
+      width: badgeW,
+      height: badgeH,
+      strokeColor: EXCALIDRAW_PALETTE.charcoal,
+      backgroundColor: EXCALIDRAW_PALETTE.coral,
+      strokeWidth: 1.5,
+      roundness: { type: 3 },
+      boundElements: [{ id: badgeTxtId, type: "text" }],
+      customData,
+    }),
+    makeTextElement({
+      id: badgeTxtId,
+      x: innerX + 6,
+      y: cursorY + 4,
+      width: badgeW - 12,
+      height: 18,
+      text: "✎ WORKED EXAMPLE",
+      fontSize: 11,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+      strokeColor: EXCALIDRAW_PALETTE.cream,
+      textAlign: "center",
+      verticalAlign: "middle",
+      containerId: badgeId,
+      customData,
+    }),
+    makeTextElement({
+      id: `${idPrefix}_problem_title`,
+      x: innerX + badgeW + 14,
+      y: cursorY + 1,
+      width: innerW - badgeW - 14,
+      height: titleMeasured.height,
+      text: titleText,
+      fontSize: 16,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+      strokeColor: EXCALIDRAW_PALETTE.charcoal,
+      textAlign: "left",
+      verticalAlign: "top",
+      lineHeight: 1.24,
+      customData,
+    })
+  );
+  cursorY += Math.max(badgeH, titleMeasured.height) + 14;
+
+  // 2. "Given:" problem statement strip
+  const givenText = wrapText(
+    `Given: ${sanitizeHandwrittenMath(example.given)}`,
+    98
+  );
+  const givenMeasured = measureTextBlock(
+    givenText,
+    14,
+    EXCALIDRAW_FONT_FAMILY.NUNITO,
+    1.28
+  );
+  const givenH = Math.max(36, givenMeasured.height + 16);
+  const givenBoxId = `${idPrefix}_given_box`;
+  const givenTxtId = `${idPrefix}_given_txt`;
+
+  bodyEls.push(
+    makeBaseElement({
+      id: givenBoxId,
+      type: "rectangle",
+      x: innerX,
+      y: cursorY,
+      width: innerW,
+      height: givenH,
+      strokeColor: EXCALIDRAW_PALETTE.butter,
+      backgroundColor: EXCALIDRAW_PALETTE.butterSoft,
+      strokeWidth: 1.6,
+      roundness: { type: 3 },
+      boundElements: [{ id: givenTxtId, type: "text" }],
+      customData,
+    }),
+    makeTextElement({
+      id: givenTxtId,
+      x: innerX + 14,
+      y: cursorY + Math.max(6, (givenH - givenMeasured.height) / 2),
+      width: innerW - 28,
+      height: givenMeasured.height,
+      text: givenText,
+      fontSize: 14,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+      strokeColor: EXCALIDRAW_PALETTE.charcoal,
+      textAlign: "left",
+      verticalAlign: "middle",
+      containerId: givenBoxId,
+      lineHeight: 1.28,
+      customData,
+    })
+  );
+  cursorY += givenH + 14;
+
+  // 3. Column labels (Step Calculation | Plain-English Reasoning)
+  const leftColW = Math.round(innerW * 0.52);
+  const colGap = 24;
+  const rightColX = innerX + leftColW + colGap;
+  const rightColW = innerW - leftColW - colGap;
+
+  bodyEls.push(
+    makeTextElement({
+      id: `${idPrefix}_col_work`,
+      x: innerX + 36,
+      y: cursorY,
+      width: leftColW - 36,
+      height: 16,
+      text: "STEP-BY-STEP CALCULATION / TRACE",
+      fontSize: 10,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+      strokeColor: EXCALIDRAW_PALETTE.mutedInk,
+      textAlign: "left",
+      verticalAlign: "top",
+      customData,
+    }),
+    makeTextElement({
+      id: `${idPrefix}_col_why`,
+      x: rightColX,
+      y: cursorY,
+      width: rightColW,
+      height: 16,
+      text: "WHY WE DO THIS (SIMPLE ENGLISH)",
+      fontSize: 10,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+      strokeColor: EXCALIDRAW_PALETTE.coral,
+      textAlign: "left",
+      verticalAlign: "top",
+      customData,
+    })
+  );
+  cursorY += 20;
+
+  // 4. Numbered Solution Steps
+  const steps = (example.steps ?? []).slice(0, 5);
+  steps.forEach((st, idx) => {
+    const stepNum = idx + 1;
+    const labelText = wrapText(sanitizeHandwrittenMath(st.stepLabel), 52);
+    const labelMeasured = measureTextBlock(
+      labelText,
+      13,
+      EXCALIDRAW_FONT_FAMILY.NUNITO,
+      1.22
+    );
+
+    const workText = wrapText(sanitizeHandwrittenMath(st.work), 46);
+    const workMeasured = measureTextBlock(
+      workText,
+      13,
+      EXCALIDRAW_FONT_FAMILY.CASCADIA,
+      1.3
+    );
+    const workBoxH = Math.max(36, workMeasured.height + 16);
+
+    const whyText = wrapText(`→ ${sanitizeHandwrittenMath(st.why)}`, 46);
+    const whyMeasured = measureTextBlock(
+      whyText,
+      14,
+      EXCALIDRAW_FONT_FAMILY.VIRGIL,
+      1.3
+    );
+
+    // Step circle chip + bold step title
+    const chipId = `${idPrefix}_s${stepNum}_chip`;
+    const chipTxtId = `${idPrefix}_s${stepNum}_chip_txt`;
+    bodyEls.push(
+      makeBaseElement({
+        id: chipId,
+        type: "ellipse",
+        x: innerX,
+        y: cursorY,
+        width: 24,
+        height: 24,
+        strokeColor: EXCALIDRAW_PALETTE.charcoal,
+        backgroundColor: EXCALIDRAW_PALETTE.coralSoft,
+        strokeWidth: 1.5,
+        roundness: { type: 2 },
+        boundElements: [{ id: chipTxtId, type: "text" }],
+        customData,
+      }),
+      makeTextElement({
+        id: chipTxtId,
+        x: innerX + 2,
+        y: cursorY + 3,
+        width: 20,
+        height: 18,
+        text: String(stepNum),
+        fontSize: 12,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+        strokeColor: EXCALIDRAW_PALETTE.coral,
+        textAlign: "center",
+        verticalAlign: "middle",
+        containerId: chipId,
+        customData,
+      }),
+      makeTextElement({
+        id: `${idPrefix}_s${stepNum}_lbl`,
+        x: innerX + 34,
+        y: cursorY + 2,
+        width: leftColW - 34,
+        height: labelMeasured.height,
+        text: labelText,
+        fontSize: 13,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+        strokeColor: EXCALIDRAW_PALETTE.charcoal,
+        textAlign: "left",
+        verticalAlign: "top",
+        lineHeight: 1.22,
+        customData,
+      })
+    );
+
+    const workBoxY = cursorY + Math.max(24, labelMeasured.height) + 6;
+    const workBoxId = `${idPrefix}_s${stepNum}_work`;
+    const workTxtId = `${idPrefix}_s${stepNum}_work_txt`;
+    bodyEls.push(
+      makeBaseElement({
+        id: workBoxId,
+        type: "rectangle",
+        x: innerX + 34,
+        y: workBoxY,
+        width: leftColW - 34,
+        height: workBoxH,
+        strokeColor: EXCALIDRAW_PALETTE.charcoal,
+        backgroundColor: EXCALIDRAW_PALETTE.chalkboard,
+        strokeWidth: 1.5,
+        roughness: 0.8,
+        roundness: { type: 3 },
+        boundElements: [{ id: workTxtId, type: "text" }],
+        customData,
+      }),
+      makeTextElement({
+        id: workTxtId,
+        x: innerX + 46,
+        y: workBoxY + Math.max(6, (workBoxH - workMeasured.height) / 2),
+        width: leftColW - 58,
+        height: workMeasured.height,
+        text: workText,
+        fontSize: 13,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.CASCADIA,
+        strokeColor: EXCALIDRAW_PALETTE.chalkText,
+        textAlign: "left",
+        verticalAlign: "middle",
+        containerId: workBoxId,
+        lineHeight: 1.3,
+        customData,
+      }),
+      makeTextElement({
+        id: `${idPrefix}_s${stepNum}_why`,
+        x: rightColX,
+        y: workBoxY + 2,
+        width: rightColW,
+        height: whyMeasured.height,
+        text: whyText,
+        fontSize: 14,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+        strokeColor: EXCALIDRAW_PALETTE.charcoal,
+        textAlign: "left",
+        verticalAlign: "top",
+        lineHeight: 1.3,
+        customData,
+      })
+    );
+
+    const rowBottomY = Math.max(workBoxY + workBoxH, workBoxY + 2 + whyMeasured.height);
+    cursorY = rowBottomY + 12;
+
+    if (idx < steps.length - 1) {
+      const divLine = makeLineElement({
+        id: `${idPrefix}_s${stepNum}_div`,
+        x: innerX + 34,
+        y: cursorY - 5,
+        points: [
+          [0, 0],
+          [innerW - 34, 0],
+        ],
+        strokeColor: EXCALIDRAW_PALETTE.softSand,
+        strokeWidth: 1,
+        strokeStyle: "dashed",
+        customData,
+      });
+      divLine.opacity = 65;
+      bodyEls.push(divLine);
+      cursorY += 4;
+    }
+  });
+
+  // 5. Final Answer Mint Strip + Hand-Drawn Coral Pencil Underline
+  const ansText = wrapText(
+    `✓ Final Answer: ${sanitizeHandwrittenMath(example.finalAnswer)}`,
+    92
+  );
+  const ansMeasured = measureTextBlock(
+    ansText,
+    15,
+    EXCALIDRAW_FONT_FAMILY.NUNITO,
+    1.28
+  );
+  const ansH = Math.max(42, ansMeasured.height + 18);
+  const ansBoxId = `${idPrefix}_ans_box`;
+  const ansTxtId = `${idPrefix}_ans_txt`;
+  const flourishSpan = Math.min(innerW - 48, Math.max(140, ansMeasured.width));
+
+  bodyEls.push(
+    makeBaseElement({
+      id: ansBoxId,
+      type: "rectangle",
+      x: innerX,
+      y: cursorY + 4,
+      width: innerW,
+      height: ansH,
+      strokeColor: "#4A8B3B",
+      backgroundColor: EXCALIDRAW_PALETTE.mintSoft,
+      strokeWidth: 2,
+      roundness: { type: 3 },
+      boundElements: [{ id: ansTxtId, type: "text" }],
+      customData,
+    }),
+    makeTextElement({
+      id: ansTxtId,
+      x: innerX + 16,
+      y: cursorY + 4 + Math.max(6, (ansH - ansMeasured.height) / 2),
+      width: innerW - 32,
+      height: ansMeasured.height,
+      text: ansText,
+      fontSize: 15,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+      strokeColor: EXCALIDRAW_PALETTE.charcoal,
+      textAlign: "left",
+      verticalAlign: "middle",
+      containerId: ansBoxId,
+      lineHeight: 1.28,
+      customData,
+    }),
+    makeFreedrawElement({
+      id: `${idPrefix}_ans_pen`,
+      x: innerX + 16,
+      y: cursorY + 4 + ansH + 4,
+      points: [
+        [0, 1],
+        [flourishSpan * 0.25, -1.5],
+        [flourishSpan * 0.5, 1.5],
+        [flourishSpan * 0.75, -1],
+        [flourishSpan, 1],
+      ],
+      strokeColor: EXCALIDRAW_PALETTE.coral,
+      strokeWidth: 2.4,
+      opacity: 85,
+      customData,
+    })
+  );
+
+  const totalH = cursorY + 4 + ansH + 22 - y;
+  const outerCard = makeBaseElement({
+    id: `${idPrefix}_card`,
+    type: "rectangle",
+    x,
+    y,
+    width,
+    height: totalH,
+    strokeColor: EXCALIDRAW_PALETTE.charcoal,
+    backgroundColor: EXCALIDRAW_PALETTE.cream,
+    strokeWidth: 1.8,
+    roughness: 0.9,
+    roundness: { type: 3 },
+    customData,
+  });
+
+  return {
+    elements: [outerCard, ...bodyEls],
+    bounds: { x, y, width, height: totalH },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Node Sizing, Pattern Placement, Overlap Repulsion & Perimeter Arrows
 // ---------------------------------------------------------------------------
@@ -2179,8 +4020,148 @@ function computeBoundsForElements(
   };
 }
 
+/**
+ * Lays out a single Step Band's visual nodes cleanly inside the Left Sketch Lane
+ * (`[sketchLeft .. sketchRight]`) with doodle headroom + AABB zero-overlap repulsion.
+ */
+function placeStepBandNodes(params: {
+  measuredNodes: MeasuredNode[];
+  sketchLeft: number;
+  sketchRight: number;
+  startY: number;
+}): PlacedNode[] {
+  const { measuredNodes, sketchLeft, sketchRight, startY } = params;
+  const n = measuredNodes.length;
+  if (n === 0) return [];
+
+  const laneW = sketchRight - sketchLeft;
+  const gapX = 56;
+  const gapY = 82;
+
+  const coords = new Map<string, { x: number; y: number }>();
+
+  if (n === 1) {
+    const nd = measuredNodes[0];
+    coords.set(nd.spec.id, {
+      x: sketchLeft + Math.max(0, (laneW - nd.width) / 2),
+      y: startY,
+    });
+  } else if (n === 2) {
+    const [a, b] = measuredNodes;
+    if (a.width + b.width + gapX <= laneW) {
+      const row = layoutRowCentered([a, b], sketchLeft, laneW, startY, gapX);
+      for (const item of row) {
+        coords.set(item.node.spec.id, { x: item.x, y: item.y });
+      }
+    } else {
+      let curY = startY;
+      for (const nd of [a, b]) {
+        coords.set(nd.spec.id, {
+          x: sketchLeft + Math.max(0, (laneW - nd.width) / 2),
+          y: curY,
+        });
+        curY += nd.height + gapY + (nd.spec.doodle ? 24 : 0);
+      }
+    }
+  } else {
+    // 3+ nodes inside a step: stack into balanced rows of <= 2
+    const rows: MeasuredNode[][] = [];
+    for (let i = 0; i < n; i += 2) {
+      rows.push(measuredNodes.slice(i, i + 2));
+    }
+    let curY = startY;
+    for (const rowNodes of rows) {
+      if (
+        rowNodes.length === 2 &&
+        rowNodes[0].width + rowNodes[1].width + gapX <= laneW
+      ) {
+        const placedRow = layoutRowCentered(
+          rowNodes,
+          sketchLeft,
+          laneW,
+          curY,
+          gapX
+        );
+        let maxH = 0;
+        for (const item of placedRow) {
+          coords.set(item.node.spec.id, { x: item.x, y: item.y });
+          maxH = Math.max(maxH, item.node.height);
+        }
+        curY += maxH + gapY + 18;
+      } else {
+        for (const nd of rowNodes) {
+          coords.set(nd.spec.id, {
+            x: sketchLeft + Math.max(0, (laneW - nd.width) / 2),
+            y: curY,
+          });
+          curY += nd.height + gapY + (nd.spec.doodle ? 24 : 0);
+        }
+      }
+    }
+  }
+
+  const placed: PlacedNode[] = measuredNodes.map((node) => {
+    const pos = coords.get(node.spec.id) ?? { x: sketchLeft, y: startY };
+    return {
+      ...node,
+      x: Math.round(
+        Math.max(sketchLeft, Math.min(sketchRight - node.width, pos.x))
+      ),
+      y: Math.round(Math.max(startY, pos.y)),
+      primaryElementId: node.spec.id,
+      isBindableShape: node.style.shapeType !== "none",
+    };
+  });
+
+  // Doodle-aware AABB repulsion pass strictly inside the Left Sketch Lane
+  for (let pass = 0; pass < 36; pass++) {
+    let moved = false;
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        const a = placed[i];
+        const b = placed[j];
+        const aTop = a.y - (a.spec.doodle ? 38 : 6);
+        const aBot = a.y + a.height + 16;
+        const bTop = b.y - (b.spec.doodle ? 38 : 6);
+        const bBot = b.y + b.height + 16;
+
+        const overlapX =
+          Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+        const overlapY = Math.min(aBot, bBot) - Math.max(aTop, bTop);
+
+        if (-overlapX >= gapX || -overlapY >= gapY) continue;
+
+        const needX = gapX + overlapX;
+        const needY = gapY + overlapY;
+        const leftBox = a.x <= b.x ? a : b;
+        const rightBox = a.x <= b.x ? b : a;
+        const canSplitH =
+          leftBox.x - needX / 2 >= sketchLeft &&
+          rightBox.x + needX / 2 + rightBox.width <= sketchRight;
+
+        if (needX <= needY && canSplitH) {
+          leftBox.x = Math.round(leftBox.x - needX / 2);
+          rightBox.x = Math.round(rightBox.x + needX / 2);
+          moved = true;
+        } else {
+          const lower = a.y <= b.y ? b : a;
+          lower.y = Math.round(lower.y + needY);
+          moved = true;
+        }
+      }
+    }
+    for (const box of placed) {
+      box.x = Math.max(sketchLeft, Math.min(sketchRight - box.width, box.x));
+      box.y = Math.max(startY, box.y);
+    }
+    if (!moved) break;
+  }
+
+  return placed;
+}
+
 // ---------------------------------------------------------------------------
-// Main 3-Column Teaching Plan Compiler (`compileExcalidrawPlan`)
+// Main 3-Column Private-Mentor Notebook Compiler (`compileExcalidrawPlan`)
 // ---------------------------------------------------------------------------
 
 export function compileExcalidrawPlan(
@@ -2188,6 +4169,7 @@ export function compileExcalidrawPlan(
 ): CompiledExcalidrawBundle {
   if (!plan.topics || plan.topics.length === 0) {
     return {
+      layoutVersion: EXCALIDRAW_LAYOUT_VERSION,
       elements: [],
       topics: [],
       totalBounds: {
@@ -2202,10 +4184,52 @@ export function compileExcalidrawPlan(
   const allElements: CompiledExcalidrawElement[] = [];
   const compiledTopics: CompiledTopicLayout[] = [];
 
-  const innerLeft = BOARD_GRID.col2.x + BOARD_GRID.col2.innerPadding; // 252
-  const innerRight = BOARD_GRID.col2.endX - BOARD_GRID.col2.innerPadding; // 1288
-  const usableWidth = innerRight - innerLeft; // 1036
-  const maxBoxWidth = Math.floor((usableWidth - BOARD_GRID.col2.minNodeGapX) / 2);
+  // Two-Lane Cornell Mentor Page Geometry inside Col 2 (x = 180..1420, w = 1240):
+  // - Left Sketch Lane (x = 222..782, w = 560): step's visual nodes, doodles, arrows, pencil marks
+  // - Coral Notebook Margin Divider (x = 804)
+  // - Right Mentor Explanation Lane (x = 826..1384, w = 558): detailed plain-English handwritten notes
+  const sketchLeft = BOARD_GRID.col2.x + 42; // 222
+  const sketchRight = BOARD_GRID.col2.x + 602; // 782
+  const laneDividerX = BOARD_GRID.col2.x + 624; // 804
+  const notesLeft = BOARD_GRID.col2.x + 646; // 826
+  const notesRight = BOARD_GRID.col2.endX - 36; // 1384
+  const notesWidth = notesRight - notesLeft; // 558
+
+  const notePrefixByKind: Record<
+    ExcalidrawBoardNoteKind,
+    { prefix: string; color: string; fontFamily: number }
+  > = {
+    definition: {
+      prefix: "Def: ",
+      color: EXCALIDRAW_PALETTE.charcoal,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+    },
+    why: {
+      prefix: "Why: ",
+      color: EXCALIDRAW_PALETTE.lavenderStroke,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+    },
+    example: {
+      prefix: "e.g. ",
+      color: "#2E6F40",
+      fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+    },
+    formula: {
+      prefix: "Eq: ",
+      color: EXCALIDRAW_PALETTE.charcoal,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.CASCADIA,
+    },
+    warning: {
+      prefix: "Trap! ",
+      color: EXCALIDRAW_PALETTE.coral,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+    },
+    point: {
+      prefix: "→ ",
+      color: EXCALIDRAW_PALETTE.charcoal,
+      fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+    },
+  };
 
   let currentTopicY: number = BOARD_GRID.startY;
   let prevSpineAnchorY: number | null = null;
@@ -2215,189 +4239,298 @@ export function compileExcalidrawPlan(
     const topicNumber = topic.topicNumber;
     const topicPadNum = String(topicNumber).padStart(2, "0");
 
-    // 1. Collect all nodes & edges across steps in presentation order
-    const measuredNodes: MeasuredNode[] = [];
-    const allTopicEdges: ExcalidrawEdgeSpec[] = [];
+    const allTopicEdges = topic.steps.flatMap((s) => s.edges);
+    const edgePairSet = new Set(allTopicEdges.map((e) => `${e.from}->${e.to}`));
+
+    const elementById = new Map<string, CompiledExcalidrawElement>();
+    const placedById = new Map<string, PlacedNode>();
+    const allPlacedNodes: PlacedNode[] = [];
+    const occupiedBoxes: BoardBounds[] = [];
+    const arrowPolylines: ArrowPolyline[] = [];
+
+    const stepElementsMap = new Map<string, CompiledExcalidrawElement[]>();
+    const stepBeatsMap = new Map<string, CompiledBeatSlice[]>();
+    const stepBoundsMap = new Map<string, BoardBounds>();
+    const stepHeadingByStepId = new Map<string, string>();
+    const isBeatDrivenTopic = topic.steps.some(
+      (s) => Array.isArray(s.beats) && s.beats.length > 0
+    );
+
+    const bandsStartY =
+      currentTopicY +
+      BOARD_GRID.col2.headerHeight +
+      (isBeatDrivenTopic ? 20 : 24);
+    let bandCursorY = bandsStartY;
+    let markIdx = 0;
+    let noteIdx = 0;
 
     for (let sIdx = 0; sIdx < topic.steps.length; sIdx++) {
       const step = topic.steps[sIdx];
-      for (const node of step.nodes) {
-        measuredNodes.push(measureNodeSpec(node, step.stepId, sIdx, maxBoxWidth));
-      }
-      for (const edge of step.edges) {
-        allTopicEdges.push(edge);
-      }
-    }
+      const bucket: CompiledExcalidrawElement[] = [];
+      stepElementsMap.set(step.stepId, bucket);
 
-    const diagramTop =
-      currentTopicY + BOARD_GRID.col2.headerHeight + 64;
+      const bandTopY = bandCursorY;
+      const stepCode = `${topicNumber}.${sIdx + 1}`;
+      const { heading, notes: initialNotes } = resolveStepBoardNotes(step, []);
+      const fullHeading = `${stepCode} · ${heading}`;
+      stepHeadingByStepId.set(step.stepId, fullHeading);
 
-    // 2. Run pattern placement + zero-overlap repulsion pass
-    const { placed, structuralElements } = placeNodesByPattern({
-      topic,
-      measuredNodes,
-      allEdges: allTopicEdges,
-      innerLeft,
-      innerRight,
-      usableWidth,
-      diagramTop,
-    });
-
-    const placedById = new Map<string, PlacedNode>();
-    for (const p of placed) {
-      placedById.set(p.spec.id, p);
-    }
-
-    let lowestDiagramY = placed.reduce(
-      (maxY, p) => Math.max(maxY, p.y + p.height + 16),
-      diagramTop + 130
-    );
-
-    // 3. Emit Diagram Nodes, Doodles, Arrows, Collision-Free Pill Labels, Pencil Marks & Callouts
-    const elementById = new Map<string, CompiledExcalidrawElement>();
-    const stepElementsMap = new Map<string, CompiledExcalidrawElement[]>();
-    const stepDiagramElementsMap = new Map<string, CompiledExcalidrawElement[]>();
-    const stepNotesElementsMap = new Map<string, CompiledExcalidrawElement[]>();
-    for (const step of topic.steps) {
-      stepElementsMap.set(step.stepId, []);
-      stepDiagramElementsMap.set(step.stepId, []);
-      stepNotesElementsMap.set(step.stepId, []);
-    }
-
-    // Track ALL occupied visual rectangles for collision-free arrow label & handwritten note placement
-    const occupiedBoxes: BoardBounds[] = [];
-
-    // Add structural elements (timeline spines/dots, compare dividers) into their owning step
-    for (const se of structuralElements) {
-      const bucket = stepElementsMap.get(se.stepId);
-      const diagBucket = stepDiagramElementsMap.get(se.stepId);
-      if (bucket) bucket.push(se.element);
-      if (diagBucket) diagBucket.push(se.element);
-      elementById.set(se.element.id, se.element);
-      if (se.element.type === "ellipse") {
-        occupiedBoxes.push({
-          x: se.element.x,
-          y: se.element.y,
-          width: se.element.width,
-          height: se.element.height,
+      // Subtle dashed separator above Step 1.2, 1.3, ...
+      const stepStageLeft = BOARD_GRID.col2.x + 40;
+      const stepStageRight = BOARD_GRID.col2.endX - 40;
+      if (sIdx > 0) {
+        const sepLine = makeLineElement({
+          id: `${step.stepId}_band_sep`,
+          x: stepStageLeft,
+          y: bandTopY - 14,
+          points: [
+            [0, 0],
+            [stepStageRight - stepStageLeft, 0],
+          ],
+          strokeColor: EXCALIDRAW_PALETTE.softSand,
+          strokeWidth: 1.5,
+          strokeStyle: "dashed",
+          customData: {
+            source: "ai_plan",
+            topicNumber,
+            stepId: step.stepId,
+            role: "notes_paper",
+          },
         });
+        sepLine.opacity = 70;
+        bucket.push(sepLine);
+        elementById.set(sepLine.id, sepLine);
       }
-    }
 
-    // Emit nodes (with authentic hand-drawn roughness + optional domain doodle sketches)
-    for (const node of placed) {
-      const bucket = stepElementsMap.get(node.stepId)!;
-      const diagBucket = stepDiagramElementsMap.get(node.stepId)!;
-      const customData: ExcalidrawCustomData = {
+      // 1. Step Heading Row (coral step badge + crisp bold mentor heading)
+      const headingCustom: ExcalidrawCustomData = {
         source: "ai_plan",
         topicNumber,
-        stepId: node.stepId,
-        nodeId: node.spec.id,
+        stepId: step.stepId,
+        beatIndex: 0,
+        role: "notes_heading",
       };
+      const badgeId = `${step.stepId}_badge`;
+      const badgeTextId = `${step.stepId}_badge_txt`;
+      const wrappedHeading = wrapText(heading, 78);
+      const headingMeasured = measureTextBlock(
+        wrappedHeading,
+        18,
+        EXCALIDRAW_FONT_FAMILY.NUNITO,
+        1.25
+      );
 
-      // Reserve node box (plus underline bottom clearance) in collision map
-      occupiedBoxes.push({
-        x: node.x - 4,
-        y: node.y - 4,
-        width: node.width + 8,
-        height: node.height + 18,
+      const stepBadge = makeBaseElement({
+        id: badgeId,
+        type: "rectangle",
+        x: stepStageLeft,
+        y: bandTopY,
+        width: 50,
+        height: 28,
+        strokeColor: EXCALIDRAW_PALETTE.charcoal,
+        backgroundColor: EXCALIDRAW_PALETTE.coral,
+        strokeWidth: 1.8,
+        roughness: 0.8,
+        roundness: { type: 3 },
+        boundElements: [{ id: badgeTextId, type: "text" }],
+        customData: headingCustom,
+      });
+      const stepBadgeTxt = makeTextElement({
+        id: badgeTextId,
+        x: stepStageLeft + 4,
+        y: bandTopY + 5,
+        width: 42,
+        height: 18,
+        text: stepCode,
+        fontSize: 13.5,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+        strokeColor: EXCALIDRAW_PALETTE.cream,
+        textAlign: "center",
+        verticalAlign: "middle",
+        containerId: badgeId,
+        customData: headingCustom,
+      });
+      const stepHdrEl = makeTextElement({
+        id: `${step.stepId}_hdr`,
+        x: stepStageLeft + 62,
+        y: bandTopY + 1,
+        width: stepStageRight - (stepStageLeft + 62),
+        height: headingMeasured.height,
+        text: wrappedHeading,
+        fontSize: 18,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+        strokeColor: EXCALIDRAW_PALETTE.charcoal,
+        textAlign: "left",
+        verticalAlign: "top",
+        lineHeight: 1.25,
+        customData: headingCustom,
       });
 
-      if (!node.isBindableShape) {
-        // Free-floating Virgil handwritten annotation (no box!)
-        const textEl = makeTextElement({
-          id: node.spec.id,
-          x: node.x + 8,
-          y: node.y + 6,
-          width: node.width - 16,
-          height: node.height - 12,
-          text: node.displayText,
-          fontSize: node.style.fontSize,
-          fontFamily: node.style.fontFamily,
-          strokeColor: node.style.stroke,
-          textAlign: "left",
-          verticalAlign: "top",
-          containerId: null,
-          customData,
-        });
-        bucket.push(textEl);
-        diagBucket.push(textEl);
-        elementById.set(textEl.id, textEl);
-      } else {
-        const textId = `${node.spec.id}_text`;
-        const shapeEl = makeBaseElement({
-          id: node.spec.id,
-          type: node.style.shapeType === "diamond" ? "diamond" : "rectangle",
-          x: node.x,
-          y: node.y,
-          width: node.width,
-          height: node.height,
-          strokeColor: node.style.stroke,
-          backgroundColor: node.style.bg,
-          fillStyle: node.spec.kind === "callout" ? "hachure" : "solid",
-          strokeWidth: node.style.strokeWidth,
-          strokeStyle: node.style.strokeStyle,
-          roughness: node.spec.kind === "formula_dark" ? 1 : 1.4,
-          roundness:
-            node.style.shapeType === "diamond" ? { type: 2 } : { type: 3 },
-          boundElements: [{ id: textId, type: "text" }],
-          customData,
-        });
+      bucket.push(stepBadge, stepBadgeTxt, stepHdrEl);
+      elementById.set(stepBadge.id, stepBadge);
+      elementById.set(stepBadgeTxt.id, stepBadgeTxt);
+      elementById.set(stepHdrEl.id, stepHdrEl);
 
-        const textEl = makeTextElement({
-          id: textId,
-          x: node.x + Math.max(8, (node.width - node.textWidth) / 2),
-          y: node.y + Math.max(8, (node.height - node.textHeight) / 2),
-          width: Math.min(node.width - 16, node.textWidth),
-          height: Math.min(node.height - 16, node.textHeight),
-          text: node.displayText,
-          fontSize: node.style.fontSize,
-          fontFamily: node.style.fontFamily,
-          strokeColor: node.style.text,
-          textAlign: "center",
-          verticalAlign: "middle",
-          containerId: shapeEl.id,
-          customData,
-        });
+      // Reserve the step heading strip in occupiedBoxes so arrows/pills never clip it
+      const headingRowBottomY =
+        bandTopY + Math.max(32, headingMeasured.height + 6);
+      occupiedBoxes.push({
+        x: stepStageLeft - 4,
+        y: bandTopY - 4,
+        width: stepStageRight - stepStageLeft + 8,
+        height: headingRowBottomY - bandTopY + 8,
+      });
 
-        bucket.push(shapeEl, textEl);
-        diagBucket.push(shapeEl, textEl);
-        elementById.set(shapeEl.id, shapeEl);
-        elementById.set(textEl.id, textEl);
-      }
+      const bandContentY = headingRowBottomY + 14;
 
-      if (node.spec.doodle) {
-        const doodleEls = emitNodeDoodleElements({
-          doodle: node.spec.doodle,
-          target: node,
+      // FAST PATH: Full-Width Beat-Locked Mentor Scene Compiler (`v8_mentor_beats`)
+      if (Array.isArray(step.beats) && step.beats.length > 0) {
+        const headingSlice = [...bucket];
+        bucket.length = 0;
+        const beatCompiled = compileBeatDrivenStep({
+          step,
+          stepCode,
+          stepHeading: heading,
           topicNumber,
-          stepId: node.stepId,
+          stageLeft: stepStageLeft,
+          stageRight: stepStageRight,
+          bandTopY,
+          headingElements: headingSlice,
+          contentStartY: bandContentY,
         });
-        const doodleBounds = computeBoundsForElements(doodleEls, 4);
-        if (doodleBounds) {
-          occupiedBoxes.push(doodleBounds);
+        for (const el of beatCompiled.elements) {
+          bucket.push(el);
+          elementById.set(el.id, el);
         }
-        for (const dEl of doodleEls) {
-          bucket.push(dEl);
-          diagBucket.push(dEl);
-          elementById.set(dEl.id, dEl);
+        stepBeatsMap.set(step.stepId, beatCompiled.compiledBeats);
+        stepBoundsMap.set(step.stepId, {
+          x: BOARD_GRID.col2.x + 20,
+          y: bandTopY - 12,
+          width: BOARD_GRID.col2.width - 40,
+          height: Math.max(200, beatCompiled.bandBottomY - bandTopY + 24),
+        });
+        bandCursorY = beatCompiled.bandBottomY + 30;
+        continue;
+      }
+
+      // 2. LEFT LANE — Place & emit THIS step's visual sketch nodes + doodles
+      const stepMaxBoxW = step.nodes.length === 1 ? 470 : 254;
+      const stepMeasuredNodes = step.nodes.map((nd) =>
+        measureNodeSpec(nd, step.stepId, sIdx, stepMaxBoxW)
+      );
+      const hasTopDoodle = stepMeasuredNodes.some((m) => Boolean(m.spec.doodle));
+      const sketchStartY = bandContentY + (hasTopDoodle ? 38 : 6);
+
+      const stepPlacedNodes = placeStepBandNodes({
+        measuredNodes: stepMeasuredNodes,
+        sketchLeft,
+        sketchRight,
+        startY: sketchStartY,
+      });
+
+      let leftLaneBottomY =
+        stepPlacedNodes.length > 0 ? bandContentY + 90 : bandContentY + 6;
+
+      for (const node of stepPlacedNodes) {
+        placedById.set(node.spec.id, node);
+        allPlacedNodes.push(node);
+        leftLaneBottomY = Math.max(leftLaneBottomY, node.y + node.height + 18);
+
+        const nodeCustom: ExcalidrawCustomData = {
+          source: "ai_plan",
+          topicNumber,
+          stepId: step.stepId,
+          nodeId: node.spec.id,
+        };
+
+        occupiedBoxes.push({
+          x: node.x - 4,
+          y: node.y - 4,
+          width: node.width + 8,
+          height: node.height + 18,
+        });
+
+        if (!node.isBindableShape) {
+          const textEl = makeTextElement({
+            id: node.spec.id,
+            x: node.x + 8,
+            y: node.y + 6,
+            width: node.width - 16,
+            height: node.height - 12,
+            text: node.displayText,
+            fontSize: node.style.fontSize,
+            fontFamily: node.style.fontFamily,
+            strokeColor: node.style.stroke,
+            textAlign: "left",
+            verticalAlign: "top",
+            containerId: null,
+            customData: nodeCustom,
+          });
+          bucket.push(textEl);
+          elementById.set(textEl.id, textEl);
+        } else {
+          const textId = `${node.spec.id}_text`;
+          const shapeEl = makeBaseElement({
+            id: node.spec.id,
+            type: node.style.shapeType === "diamond" ? "diamond" : "rectangle",
+            x: node.x,
+            y: node.y,
+            width: node.width,
+            height: node.height,
+            strokeColor: node.style.stroke,
+            backgroundColor: node.style.bg,
+            fillStyle: node.spec.kind === "callout" ? "hachure" : "solid",
+            strokeWidth: node.style.strokeWidth,
+            strokeStyle: node.style.strokeStyle,
+            roughness: node.spec.kind === "formula_dark" ? 1 : 1.4,
+            roundness:
+              node.style.shapeType === "diamond" ? { type: 2 } : { type: 3 },
+            boundElements: [{ id: textId, type: "text" }],
+            customData: nodeCustom,
+          });
+          const textEl = makeTextElement({
+            id: textId,
+            x: node.x + Math.max(8, (node.width - node.textWidth) / 2),
+            y: node.y + Math.max(8, (node.height - node.textHeight) / 2),
+            width: Math.min(node.width - 16, node.textWidth),
+            height: Math.min(node.height - 16, node.textHeight),
+            text: node.displayText,
+            fontSize: node.style.fontSize,
+            fontFamily: node.style.fontFamily,
+            strokeColor: node.style.text,
+            textAlign: "center",
+            verticalAlign: "middle",
+            containerId: shapeEl.id,
+            customData: nodeCustom,
+          });
+          bucket.push(shapeEl, textEl);
+          elementById.set(shapeEl.id, shapeEl);
+          elementById.set(textEl.id, textEl);
+        }
+
+        if (node.spec.doodle) {
+          const doodleEls = emitNodeDoodleElements({
+            doodle: node.spec.doodle,
+            target: node,
+            topicNumber,
+            stepId: step.stepId,
+          });
+          const dBounds = computeBoundsForElements(doodleEls, 4);
+          if (dBounds) occupiedBoxes.push(dBounds);
+          for (const dEl of doodleEls) {
+            bucket.push(dEl);
+            elementById.set(dEl.id, dEl);
+          }
         }
       }
-    }
 
-    // Track bidirectional edge pairs so reverse arrows bow cleanly instead of overlapping
-    const edgePairSet = new Set(allTopicEdges.map((e) => `${e.from}->${e.to}`));
-    const arrowPolylines: ArrowPolyline[] = [];
-    const pendingEdgeLabels: Array<{
-      stepId: string;
-      edge: ExcalidrawEdgeSpec;
-      polyline: Array<[number, number]>;
-      customData: ExcalidrawCustomData;
-    }> = [];
+      // 3. LEFT LANE — Emit THIS step's arrows (intra-step or downward cross-step!) + pill labels
+      const pendingStepEdgeLabels: Array<{
+        edge: ExcalidrawEdgeSpec;
+        polyline: Array<[number, number]>;
+        customData: ExcalidrawCustomData;
+      }> = [];
 
-    for (const step of topic.steps) {
-      const bucket = stepElementsMap.get(step.stepId)!;
-      const diagBucket = stepDiagramElementsMap.get(step.stepId)!;
       for (const edge of step.edges) {
         const fromNode = placedById.get(edge.from);
         const toNode = placedById.get(edge.to);
@@ -2422,18 +4555,26 @@ export function compileExcalidrawPlan(
           -dy,
           6
         );
-
         const relEndX = Math.round(endPt.x - startPt.x);
         const relEndY = Math.round(endPt.y - startPt.y);
 
         const hasReverse = edgePairSet.has(`${edge.to}->${edge.from}`);
         const dist = Math.max(1, Math.hypot(relEndX, relEndY));
+
+        // Super-simple boards: drop long cross-band connectors outright. They
+        // slice through tables/notes drawn later (sketches emit after arrows),
+        // producing the ugly "line through the middle" look. Adjacent boxes
+        // keep short arrows; distant ideas connect by vertical stacking, not ink.
+        if (dist > 520) continue;
+
         const unitPerpX = -relEndY / dist;
         const unitPerpY = relEndX / dist;
 
-        // Detect if the straight segment cuts across any 3rd node's visual footprint
-        const intersectingObstacles = placed.filter((other) => {
-          if (other.spec.id === fromNode.spec.id || other.spec.id === toNode.spec.id) {
+        const intersectingObstacles = allPlacedNodes.filter((other) => {
+          if (
+            other.spec.id === fromNode.spec.id ||
+            other.spec.id === toNode.spec.id
+          ) {
             return false;
           }
           const obsRect: BoardBounds = {
@@ -2448,24 +4589,27 @@ export function compileExcalidrawPlan(
             endPt.x,
             endPt.y,
             obsRect,
-            22
+            18
           );
         });
 
         let points: Array<[number, number]>;
         if (hasReverse) {
-          const perpX = unitPerpX * 48;
-          const perpY = unitPerpY * 48;
+          const midAbsX = startPt.x + relEndX / 2 + unitPerpX * 44;
+          const clampedMidX = Math.max(
+            sketchLeft - 6,
+            Math.min(sketchRight + 6, midAbsX)
+          );
           points = [
             [0, 0],
-            [Math.round(relEndX / 2 + perpX), Math.round(relEndY / 2 + perpY)],
+            [Math.round(clampedMidX - startPt.x), Math.round(relEndY / 2 + unitPerpY * 44)],
             [relEndX, relEndY],
           ];
         } else if (intersectingObstacles.length > 0) {
           const midAbsX = startPt.x + relEndX / 2;
           const midAbsY = startPt.y + relEndY / 2;
           let avgSignedSide = 0;
-          let maxHalfSpan = 52;
+          let maxHalfSpan = 46;
           for (const obs of intersectingObstacles) {
             const obsCx = obs.x + obs.width / 2;
             const obsCy = obs.y + obs.height / 2;
@@ -2478,11 +4622,16 @@ export function compileExcalidrawPlan(
             );
           }
           const bowDir = avgSignedSide >= 0 ? -1 : 1;
-          const bowDist = Math.min(148, Math.max(64, Math.round(maxHalfSpan + 42)));
+          const bowDist = Math.min(120, Math.max(54, Math.round(maxHalfSpan + 34)));
+          const candMidX = midAbsX + unitPerpX * bowDist * bowDir;
+          const clampedMidX = Math.max(
+            sketchLeft - 10,
+            Math.min(sketchRight + 8, candMidX)
+          );
           points = [
             [0, 0],
             [
-              Math.round(relEndX / 2 + unitPerpX * bowDist * bowDir),
+              Math.round(clampedMidX - startPt.x),
               Math.round(relEndY / 2 + unitPerpY * bowDist * bowDir),
             ],
             [relEndX, relEndY],
@@ -2496,10 +4645,7 @@ export function compileExcalidrawPlan(
 
         const xs = points.map((p) => p[0]);
         const ys = points.map((p) => p[1]);
-        const arrowWidth = Math.max(...xs) - Math.min(...xs);
-        const arrowHeight = Math.max(...ys) - Math.min(...ys);
-
-        const arrowCustomData: ExcalidrawCustomData = {
+        const arrowCustom: ExcalidrawCustomData = {
           source: "ai_plan",
           topicNumber,
           stepId: step.stepId,
@@ -2511,8 +4657,8 @@ export function compileExcalidrawPlan(
             type: "arrow",
             x: startPt.x,
             y: startPt.y,
-            width: arrowWidth,
-            height: arrowHeight,
+            width: Math.max(...xs) - Math.min(...xs),
+            height: Math.max(...ys) - Math.min(...ys),
             strokeColor: EXCALIDRAW_PALETTE.charcoal,
             backgroundColor: "transparent",
             strokeWidth: 2.2,
@@ -2520,7 +4666,7 @@ export function compileExcalidrawPlan(
             roughness: 1.3,
             roundness: { type: 2 },
             boundElements: null,
-            customData: arrowCustomData,
+            customData: arrowCustom,
           }),
           points,
           lastCommittedPoint: null,
@@ -2564,117 +4710,96 @@ export function compileExcalidrawPlan(
         }
 
         bucket.push(arrowEl);
-        diagBucket.push(arrowEl);
         elementById.set(arrowEl.id, arrowEl);
 
         const polyline = sampleArrowPolyline(startPt.x, startPt.y, points);
         arrowPolylines.push({ edgeId: edge.id, points: polyline });
         for (const [, py] of polyline) {
-          lowestDiagramY = Math.max(lowestDiagramY, py + 12);
+          leftLaneBottomY = Math.max(leftLaneBottomY, py + 12);
         }
 
         if (edge.label) {
-          pendingEdgeLabels.push({
-            stepId: step.stepId,
+          pendingStepEdgeLabels.push({
             edge,
             polyline,
-            customData: {
-              ...arrowCustomData,
-              role: "edge_label",
-            },
+            customData: { ...arrowCustom, role: "edge_label" },
           });
         }
       }
-    }
 
-    // Place ALL edge labels as detached warm-paper pills using global collision avoidance
-    // (aware of EVERY node, doodle, arrow shaft, and previously placed arrow label!)
-    const diagramMinY = currentTopicY + BOARD_GRID.col2.headerHeight + 12;
-    for (const pending of pendingEdgeLabels) {
-      const bucket = stepElementsMap.get(pending.stepId)!;
-      const diagBucket = stepDiagramElementsMap.get(pending.stepId)!;
-      const placedPill = placeEdgeLabelPill({
-        edgeId: pending.edge.id,
-        labelText: pending.edge.label!,
-        polyline: pending.polyline,
-        allPolylines: arrowPolylines,
-        occupiedBoxes,
-        minX: innerLeft - 24,
-        maxX: innerRight + 24,
-        minY: diagramMinY,
-      });
+      // Place detached warm-paper pill labels strictly inside Left Sketch Lane (zero overlap!)
+      const pillMinY = currentTopicY + BOARD_GRID.col2.headerHeight + 10;
+      for (const pending of pendingStepEdgeLabels) {
+        const placedPill = placeEdgeLabelPill({
+          edgeId: pending.edge.id,
+          labelText: pending.edge.label!,
+          polyline: pending.polyline,
+          allPolylines: arrowPolylines,
+          occupiedBoxes,
+          minX: sketchLeft - 14,
+          maxX: sketchRight + 10,
+          minY: pillMinY,
+        });
 
-      const pillBoxId = `${pending.edge.id}_label_bg`;
-      const pillTextId = `${pending.edge.id}_label`;
-      const pillGroupId = `grp_${pending.edge.id}_lbl`;
+        const pillBoxId = `${pending.edge.id}_label_bg`;
+        const pillTextId = `${pending.edge.id}_label`;
+        const pillGroupId = `grp_${pending.edge.id}_lbl`;
 
-      const pillBg = makeBaseElement({
-        id: pillBoxId,
-        type: "rectangle",
-        x: placedPill.bounds.x,
-        y: placedPill.bounds.y,
-        width: placedPill.bounds.width,
-        height: placedPill.bounds.height,
-        strokeColor: EXCALIDRAW_PALETTE.softSand,
-        backgroundColor: EXCALIDRAW_PALETTE.warmPaper,
-        fillStyle: "solid",
-        strokeWidth: 1.2,
-        roughness: 0.6,
-        roundness: { type: 3 },
-        groupIds: [pillGroupId],
-        boundElements: [{ id: pillTextId, type: "text" }],
-        customData: pending.customData,
-      });
+        const pillBg = makeBaseElement({
+          id: pillBoxId,
+          type: "rectangle",
+          x: placedPill.bounds.x,
+          y: placedPill.bounds.y,
+          width: placedPill.bounds.width,
+          height: placedPill.bounds.height,
+          strokeColor: EXCALIDRAW_PALETTE.softSand,
+          backgroundColor: EXCALIDRAW_PALETTE.warmPaper,
+          fillStyle: "solid",
+          strokeWidth: 1.2,
+          roughness: 0.6,
+          roundness: { type: 3 },
+          groupIds: [pillGroupId],
+          boundElements: [{ id: pillTextId, type: "text" }],
+          customData: pending.customData,
+        });
+        const pillText = makeTextElement({
+          id: pillTextId,
+          x:
+            placedPill.bounds.x +
+            Math.max(4, (placedPill.bounds.width - placedPill.textWidth) / 2),
+          y:
+            placedPill.bounds.y +
+            Math.max(2, (placedPill.bounds.height - placedPill.textHeight) / 2),
+          width: Math.min(placedPill.bounds.width - 8, placedPill.textWidth),
+          height: Math.min(placedPill.bounds.height - 4, placedPill.textHeight),
+          text: placedPill.wrappedText,
+          fontSize: 12,
+          fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
+          strokeColor: EXCALIDRAW_PALETTE.charcoal,
+          textAlign: "center",
+          verticalAlign: "middle",
+          containerId: pillBoxId,
+          lineHeight: 1.16,
+          groupIds: [pillGroupId],
+          customData: pending.customData,
+        });
 
-      const pillText = makeTextElement({
-        id: pillTextId,
-        x:
-          placedPill.bounds.x +
-          Math.max(4, (placedPill.bounds.width - placedPill.textWidth) / 2),
-        y:
-          placedPill.bounds.y +
-          Math.max(2, (placedPill.bounds.height - placedPill.textHeight) / 2),
-        width: Math.min(placedPill.bounds.width - 8, placedPill.textWidth),
-        height: Math.min(placedPill.bounds.height - 4, placedPill.textHeight),
-        text: placedPill.wrappedText,
-        fontSize: 12,
-        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
-        strokeColor: EXCALIDRAW_PALETTE.charcoal,
-        textAlign: "center",
-        verticalAlign: "middle",
-        containerId: pillBoxId,
-        lineHeight: 1.16,
-        groupIds: [pillGroupId],
-        customData: pending.customData,
-      });
+        bucket.push(pillBg, pillText);
+        elementById.set(pillBg.id, pillBg);
+        elementById.set(pillText.id, pillText);
+        occupiedBoxes.push(placedPill.bounds);
+        leftLaneBottomY = Math.max(
+          leftLaneBottomY,
+          placedPill.bounds.y + placedPill.bounds.height + 12
+        );
+      }
 
-      bucket.push(pillBg, pillText);
-      diagBucket.push(pillBg, pillText);
-      elementById.set(pillBg.id, pillBg);
-      elementById.set(pillText.id, pillText);
-      occupiedBoxes.push(placedPill.bounds);
-      lowestDiagramY = Math.max(
-        lowestDiagramY,
-        placedPill.bounds.y + placedPill.bounds.height + 12
-      );
-    }
-
-    // Emit Real Pencil/Highlighter Freedraw Marks & Collision-Free Handwritten Diagram Callouts
-    // (Any callout that cannot fit cleanly without crossing arrows/boxes promotes to Tutor's Notes!)
-    const promotedNotesByStep = new Map<string, ExcalidrawHandwrittenNoteSpec[]>();
-    let markIdx = 0;
-    let noteIdx = 0;
-    for (const step of topic.steps) {
-      const bucket = stepElementsMap.get(step.stepId)!;
-      const diagBucket = stepDiagramElementsMap.get(step.stepId)!;
-      const promoted: ExcalidrawHandwrittenNoteSpec[] = [];
-      promotedNotesByStep.set(step.stepId, promoted);
-
+      // 4. LEFT LANE — Pencil emphasis marks & collision-free diagram callouts
       const explicitMarks = step.pencilMarks ?? [];
       const effectiveMarks: ExcalidrawPencilMarkSpec[] =
         explicitMarks.length > 0
           ? explicitMarks
-          : step.stepId.endsWith("_s1") && step.nodes[0]
+          : sIdx === 0 && step.nodes[0]
             ? [
                 {
                   targetNodeId: step.nodes[0].id,
@@ -2697,12 +4822,12 @@ export function compileExcalidrawPlan(
         });
         for (const el of markEls) {
           bucket.push(el);
-          diagBucket.push(el);
           elementById.set(el.id, el);
-          lowestDiagramY = Math.max(lowestDiagramY, el.y + el.height + 10);
+          leftLaneBottomY = Math.max(leftLaneBottomY, el.y + el.height + 10);
         }
       }
 
+      const promotedNotes: ExcalidrawHandwrittenNoteSpec[] = [];
       for (const note of step.handwrittenNotes ?? []) {
         const target = placedById.get(note.targetNodeId);
         if (!target) continue;
@@ -2713,134 +4838,55 @@ export function compileExcalidrawPlan(
           target,
           occupiedBoxes,
           arrowPolylines,
-          innerLeft,
-          innerRight,
-          minY: diagramMinY,
+          innerLeft: sketchLeft,
+          innerRight: sketchRight,
+          minY: bandContentY,
           topicNumber,
           stepId: step.stepId,
         });
         if (res.placed && res.bounds) {
           occupiedBoxes.push(res.bounds);
-          lowestDiagramY = Math.max(
-            lowestDiagramY,
-            res.bounds.y + res.bounds.height + 14
+          leftLaneBottomY = Math.max(
+            leftLaneBottomY,
+            res.bounds.y + res.bounds.height + 12
           );
           for (const el of res.elements) {
             bucket.push(el);
-            diagBucket.push(el);
             elementById.set(el.id, el);
           }
         } else {
-          promoted.push(note);
+          promotedNotes.push(note);
         }
       }
-    }
 
-    // 3.5. Dedicated Ruled "Tutor's Notes" Paper Section (Crystal-clear handwritten explanation!)
-    const notesPadX = BOARD_GRID.col2.x + 48;
-    const notesPadW = BOARD_GRID.col2.width - 96;
-    const notesPadY = Math.round(lowestDiagramY + 34);
-    const notesMarginLineX = notesPadX + 46;
-    const notesTextX = notesMarginLineX + 18;
-    const notesTextW = notesPadX + notesPadW - notesTextX - 24;
+      // 4b. LEFT LANE — Rich Real-Lecture Visual Sketch (graph, RAM cells, stack, table, cycle, tree, timeline, or custom drawing!)
+      if (step.sketch) {
+        const sketchY =
+          stepPlacedNodes.length > 0
+            ? Math.max(leftLaneBottomY + 4, bandContentY + 6)
+            : bandContentY + 6;
+        const sketchRes = emitVisualSketchElements({
+          idPrefix: `${step.stepId}_sk`,
+          sketch: step.sketch,
+          x: sketchLeft,
+          y: sketchY,
+          width: sketchRight - sketchLeft,
+          topicNumber,
+          stepId: step.stepId,
+        });
+        occupiedBoxes.push(sketchRes.bounds);
+        leftLaneBottomY = Math.max(
+          leftLaneBottomY,
+          sketchRes.bounds.y + sketchRes.bounds.height + 16
+        );
+        for (const el of sketchRes.elements) {
+          bucket.push(el);
+          elementById.set(el.id, el);
+        }
+      }
 
-    const notePrefixByKind: Record<
-      ExcalidrawBoardNoteKind,
-      { prefix: string; color: string; fontFamily: number }
-    > = {
-      definition: {
-        prefix: "Def: ",
-        color: EXCALIDRAW_PALETTE.charcoal,
-        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
-      },
-      why: {
-        prefix: "Why: ",
-        color: EXCALIDRAW_PALETTE.lavenderStroke,
-        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
-      },
-      example: {
-        prefix: "e.g. ",
-        color: "#2E6F40",
-        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
-      },
-      formula: {
-        prefix: "Eq: ",
-        color: EXCALIDRAW_PALETTE.charcoal,
-        fontFamily: EXCALIDRAW_FONT_FAMILY.CASCADIA,
-      },
-      warning: {
-        prefix: "Trap! ",
-        color: EXCALIDRAW_PALETTE.coral,
-        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
-      },
-      point: {
-        prefix: "→ ",
-        color: EXCALIDRAW_PALETTE.charcoal,
-        fontFamily: EXCALIDRAW_FONT_FAMILY.VIRGIL,
-      },
-    };
-
-    const stepHeadingByStepId = new Map<string, string>();
-    let notesCursorY = notesPadY + 56;
-
-    for (let sIdx = 0; sIdx < topic.steps.length; sIdx++) {
-      const step = topic.steps[sIdx];
-      const bucket = stepElementsMap.get(step.stepId)!;
-      const notesBucket = stepNotesElementsMap.get(step.stepId)!;
-      const { heading, notes } = resolveStepBoardNotes(
-        step,
-        promotedNotesByStep.get(step.stepId) ?? []
-      );
-      const stepCode = `${topicNumber}.${sIdx + 1}`;
-      const fullHeading = `${stepCode} · ${heading}`;
-      stepHeadingByStepId.set(step.stepId, fullHeading);
-
-      const headingCustom: ExcalidrawCustomData = {
-        source: "ai_plan",
-        topicNumber,
-        stepId: step.stepId,
-        role: "notes_heading",
-      };
-
-      // Small coral ink dot on the notebook margin rule + step sub-heading
-      const stepDot = makeDotElement({
-        id: `${step.stepId}_note_dot`,
-        cx: notesMarginLineX - 18,
-        cy: notesCursorY + 12,
-        size: 10,
-        color: EXCALIDRAW_PALETTE.coral,
-        customData: headingCustom,
-      });
-
-      const wrappedHeading = wrapText(fullHeading, 76);
-      const headingMeasured = measureTextBlock(
-        wrappedHeading,
-        16,
-        EXCALIDRAW_FONT_FAMILY.NUNITO,
-        1.25
-      );
-      const headingEl = makeTextElement({
-        id: `${step.stepId}_note_hdr`,
-        x: notesTextX,
-        y: notesCursorY,
-        width: notesTextW,
-        height: headingMeasured.height,
-        text: wrappedHeading,
-        fontSize: 16,
-        fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
-        strokeColor: EXCALIDRAW_PALETTE.charcoal,
-        textAlign: "left",
-        verticalAlign: "top",
-        lineHeight: 1.25,
-        customData: headingCustom,
-      });
-
-      bucket.push(stepDot, headingEl);
-      notesBucket.push(stepDot, headingEl);
-      elementById.set(stepDot.id, stepDot);
-      elementById.set(headingEl.id, headingEl);
-      notesCursorY += headingMeasured.height + 8;
-
+      // 5. RIGHT LANE — Mentor's Detailed Handwritten Explanation directly beside THIS step's sketch!
+      const { notes: stepNotes } = resolveStepBoardNotes(step, promotedNotes);
       const noteCustom: ExcalidrawCustomData = {
         source: "ai_plan",
         topicNumber,
@@ -2848,8 +4894,14 @@ export function compileExcalidrawPlan(
         role: "board_note",
       };
 
-      for (let nIdx = 0; nIdx < notes.length; nIdx++) {
-        const bn = notes[nIdx];
+      const rightLaneEls: CompiledExcalidrawElement[] = [];
+      let rightCursorY = bandContentY + 4;
+
+      const finalNotes =
+        stepNotes.length > 0 ? stepNotes : initialNotes;
+
+      for (let nIdx = 0; nIdx < finalNotes.length; nIdx++) {
+        const bn = finalNotes[nIdx];
         const token = notePrefixByKind[bn.kind] ?? notePrefixByKind.point;
         const lowerText = bn.text.toLowerCase();
         const hasPrefix =
@@ -2861,20 +4913,21 @@ export function compileExcalidrawPlan(
           lowerText.startsWith("watch out") ||
           lowerText.startsWith("→");
         const fullLine = hasPrefix ? bn.text : `${token.prefix}${bn.text}`;
-        const maxChars = token.fontFamily === EXCALIDRAW_FONT_FAMILY.CASCADIA ? 72 : 84;
+        const maxChars =
+          token.fontFamily === EXCALIDRAW_FONT_FAMILY.CASCADIA ? 46 : 52;
         const wrappedLine = wrapText(fullLine, maxChars);
         const lineMeasured = measureTextBlock(
           wrappedLine,
           15,
           token.fontFamily,
-          1.3
+          1.34
         );
 
         const lineEl = makeTextElement({
           id: `${step.stepId}_bn_${nIdx + 1}`,
-          x: notesTextX + 12,
-          y: notesCursorY,
-          width: notesTextW - 12,
+          x: notesLeft + 4,
+          y: rightCursorY,
+          width: notesWidth - 8,
           height: lineMeasured.height,
           text: wrappedLine,
           fontSize: 15,
@@ -2882,107 +4935,79 @@ export function compileExcalidrawPlan(
           strokeColor: token.color,
           textAlign: "left",
           verticalAlign: "top",
-          lineHeight: 1.3,
+          lineHeight: 1.34,
           customData: noteCustom,
         });
 
-        bucket.push(lineEl);
-        notesBucket.push(lineEl);
+        rightLaneEls.push(lineEl);
         elementById.set(lineEl.id, lineEl);
-        notesCursorY += lineMeasured.height + 10;
+        rightCursorY += lineMeasured.height + 12;
       }
 
-      notesCursorY += 12;
-    }
+      const twoLaneBottomY = Math.max(leftLaneBottomY, rightCursorY) + 14;
 
-    const notesPadH = Math.max(120, Math.round(notesCursorY + 10 - notesPadY));
-    const notesPaperCustom: ExcalidrawCustomData = {
-      source: "ai_frame",
-      topicNumber,
-      role: "notes_paper",
-    };
+      // Subtle ruled notebook lines behind THIS step's Right Explanation Lane
+      const ruleCustom: ExcalidrawCustomData = {
+        source: "ai_plan",
+        topicNumber,
+        stepId: step.stepId,
+        role: "notes_paper",
+      };
+      let rIdx = 0;
+      for (let ry = bandContentY + 26; ry < twoLaneBottomY - 6; ry += 34) {
+        rIdx++;
+        const ruleLine = makeLineElement({
+          id: `${step.stepId}_rule_${rIdx}`,
+          x: notesLeft,
+          y: ry,
+          points: [
+            [0, 0],
+            [notesWidth, 0],
+          ],
+          strokeColor: EXCALIDRAW_PALETTE.softSand,
+          strokeWidth: 1,
+          customData: ruleCustom,
+        });
+        ruleLine.opacity = 38;
+        bucket.push(ruleLine);
+        elementById.set(ruleLine.id, ruleLine);
+      }
 
-    const notesPaperElements: CompiledExcalidrawElement[] = [
-      makeBaseElement({
-        id: `t${topicNumber}_notes_sheet`,
-        type: "rectangle",
-        x: notesPadX,
-        y: notesPadY,
-        width: notesPadW,
-        height: notesPadH,
-        strokeColor: EXCALIDRAW_PALETTE.softSand,
-        backgroundColor: "#FFFBF2",
-        fillStyle: "solid",
-        strokeWidth: 1.5,
-        roughness: 0.7,
-        roundness: { type: 3 },
-        customData: notesPaperCustom,
-      }),
-      // Notebook red/coral vertical margin line
-      makeLineElement({
-        id: `t${topicNumber}_notes_margin`,
-        x: notesMarginLineX,
-        y: notesPadY + 4,
-        points: [
-          [0, 0],
-          [0, notesPadH - 8],
-        ],
-        strokeColor: EXCALIDRAW_PALETTE.coral,
-        strokeWidth: 1.2,
-        strokeStyle: "solid",
-        customData: notesPaperCustom,
-      }),
-      makeTextElement({
-        id: `t${topicNumber}_notes_title`,
-        x: notesTextX,
-        y: notesPadY + 14,
-        width: 480,
-        height: 26,
-        text: "✎ Tutor's Notes · Step-by-Step Pen Notes",
-        fontSize: 14,
-        fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
-        strokeColor: EXCALIDRAW_PALETTE.coral,
-        textAlign: "left",
-        verticalAlign: "top",
-        customData: notesPaperCustom,
-      }),
-      makeLineElement({
-        id: `t${topicNumber}_notes_hdr_rule`,
-        x: notesPadX + 12,
-        y: notesPadY + 42,
-        points: [
-          [0, 0],
-          [notesPadW - 24, 0],
-        ],
-        strokeColor: EXCALIDRAW_PALETTE.softSand,
-        strokeWidth: 1.2,
-        customData: notesPaperCustom,
-      }),
-    ];
+      bucket.push(...rightLaneEls);
 
-    // Subtle coral margin opacity + faint horizontal ruled notebook lines
-    notesPaperElements[1].opacity = 38;
-    const ruleSpacing = 34;
-    let ruleIdx = 0;
-    for (let ry = notesPadY + 76; ry < notesPadY + notesPadH - 16; ry += ruleSpacing) {
-      ruleIdx++;
-      const ruleLine = makeLineElement({
-        id: `t${topicNumber}_notes_rule_${ruleIdx}`,
-        x: notesPadX + 12,
-        y: ry,
-        points: [
-          [0, 0],
-          [notesPadW - 24, 0],
-        ],
-        strokeColor: EXCALIDRAW_PALETTE.softSand,
-        strokeWidth: 1,
-        customData: notesPaperCustom,
+      // 5b. FULL-BAND STEP-BY-STEP WORKED EXAMPLE SOLUTION CARD (when present on this step!)
+      let bandBottomY = twoLaneBottomY;
+      if (step.workedExample) {
+        const workedRes = emitWorkedExampleElements({
+          idPrefix: `${step.stepId}_wx`,
+          example: step.workedExample,
+          x: sketchLeft,
+          y: twoLaneBottomY + 6,
+          width: notesRight - sketchLeft,
+          topicNumber,
+          stepId: step.stepId,
+        });
+        occupiedBoxes.push(workedRes.bounds);
+        for (const el of workedRes.elements) {
+          bucket.push(el);
+          elementById.set(el.id, el);
+        }
+        bandBottomY = workedRes.bounds.y + workedRes.bounds.height + 14;
+      }
+
+      stepBoundsMap.set(step.stepId, {
+        x: BOARD_GRID.col2.x + 20,
+        y: bandTopY - 12,
+        width: BOARD_GRID.col2.width - 40,
+        height: Math.max(180, bandBottomY - bandTopY + 22),
       });
-      ruleLine.opacity = 48;
-      notesPaperElements.push(ruleLine);
+
+      bandCursorY = bandBottomY + 26;
     }
 
-    // 4. Size Key Takeaway Strip & Topic Section Container dynamically (below Tutor's Notes!)
+    const bandsBottomY = Math.max(bandsStartY + 180, bandCursorY - 10);
+
+    // 6. Size Key Takeaway Strip & Topic Section Container dynamically
     const takeawayWrapped = wrapText(
       `★ Key Takeaway: ${sanitizeHandwrittenMath(topic.keyTakeaway)}`,
       92
@@ -2999,11 +5024,11 @@ export function compileExcalidrawPlan(
       takeawayMeasured.height + 28
     );
     const takeawayX = BOARD_GRID.col2.x + 48;
-    const takeawayY = notesPadY + notesPadH + 28;
+    const takeawayY = bandsBottomY + 18;
 
     const frameHeight = Math.max(
       420,
-      takeawayY + takeawayH + 36 - currentTopicY
+      takeawayY + takeawayH + 34 - currentTopicY
     );
     const frameBounds: BoardBounds = {
       x: BOARD_GRID.col2.x,
@@ -3012,11 +5037,11 @@ export function compileExcalidrawPlan(
       height: frameHeight,
     };
 
-    // 5. Emit Col 1 Left Chapter Spine (badge + slide range pill + rail)
+    // 7. Emit Col 1 Left Chapter Spine (badge + slide range pill + rail)
     const spineElements: CompiledExcalidrawElement[] = [];
     const badgeW = 96;
     const badgeH = 58;
-    const badgeX = Math.round(BOARD_GRID.col1.railX - badgeW / 2); // 20
+    const badgeX = Math.round(BOARD_GRID.col1.railX - badgeW / 2);
     const badgeY = currentTopicY + 10;
 
     if (prevSpineAnchorY !== null && badgeY > prevSpineAnchorY + 8) {
@@ -3037,13 +5062,13 @@ export function compileExcalidrawPlan(
       );
     }
 
-    const badgeId = `t${topicNumber}_spine_badge`;
-    const badgeTextId = `t${topicNumber}_spine_badge_text`;
+    const spineBadgeId = `t${topicNumber}_spine_badge`;
+    const spineBadgeTextId = `t${topicNumber}_spine_badge_text`;
     const badgeGroupId = `grp_spine_${topicNumber}`;
 
     spineElements.push(
       makeBaseElement({
-        id: badgeId,
+        id: spineBadgeId,
         type: "rectangle",
         x: badgeX,
         y: badgeY,
@@ -3055,11 +5080,11 @@ export function compileExcalidrawPlan(
         roughness: 1,
         roundness: { type: 3 },
         groupIds: [badgeGroupId],
-        boundElements: [{ id: badgeTextId, type: "text" }],
+        boundElements: [{ id: spineBadgeTextId, type: "text" }],
         customData: { source: "ai_spine", topicNumber },
       }),
       makeTextElement({
-        id: badgeTextId,
+        id: spineBadgeTextId,
         x: badgeX + 12,
         y: badgeY + 14,
         width: badgeW - 24,
@@ -3070,7 +5095,7 @@ export function compileExcalidrawPlan(
         strokeColor: EXCALIDRAW_PALETTE.cream,
         textAlign: "center",
         verticalAlign: "middle",
-        containerId: badgeId,
+        containerId: spineBadgeId,
         groupIds: [badgeGroupId],
         customData: { source: "ai_spine", topicNumber },
       })
@@ -3078,7 +5103,7 @@ export function compileExcalidrawPlan(
 
     const pillW = 120;
     const pillH = 30;
-    const pillX = Math.round(BOARD_GRID.col1.railX - pillW / 2); // 8
+    const pillX = Math.round(BOARD_GRID.col1.railX - pillW / 2);
     const pillY = badgeY + badgeH + 10;
     const pillId = `t${topicNumber}_spine_slides`;
     const pillTextId = `t${topicNumber}_spine_slides_text`;
@@ -3120,9 +5145,9 @@ export function compileExcalidrawPlan(
 
     prevSpineAnchorY = pillY + pillH + 6;
 
-    // 6. Emit Col 2 Topic Section Container + Header + Hand-Drawn Coral Underline
+    // 8. Emit Col 2 Topic Notebook Page + Header + Coral Vertical Cornell Margin Line
     const frameElements: CompiledExcalidrawElement[] = [];
-    const headerTitle = `${topicPadNum} · ${topic.title}`;
+    const headerTitle = `${topicPadNum} · ${sanitizeHandwrittenMath(topic.title)}`;
     const headerMeasured = measureTextBlock(
       headerTitle,
       24,
@@ -3134,6 +5159,21 @@ export function compileExcalidrawPlan(
       Math.max(140, headerMeasured.width)
     );
 
+    const cornellMarginLine = makeLineElement({
+      id: `t${topicNumber}_cornell_margin`,
+      x: laneDividerX,
+      y: bandsStartY - 8,
+      points: [
+        [0, 0],
+        [0, Math.max(120, bandsBottomY - bandsStartY + 4)],
+      ],
+      strokeColor: EXCALIDRAW_PALETTE.coral,
+      strokeWidth: 1.5,
+      strokeStyle: "solid",
+      customData: { source: "ai_frame", topicNumber, role: "notes_paper" },
+    });
+    cornellMarginLine.opacity = 32;
+
     frameElements.push(
       makeBaseElement({
         id: `t${topicNumber}_frame_box`,
@@ -3142,19 +5182,35 @@ export function compileExcalidrawPlan(
         y: frameBounds.y,
         width: frameBounds.width,
         height: frameBounds.height,
-        strokeColor: EXCALIDRAW_PALETTE.softSand,
-        backgroundColor: EXCALIDRAW_PALETTE.cream,
+        strokeColor: isBeatDrivenTopic
+          ? EXCALIDRAW_PALETTE.charcoal
+          : EXCALIDRAW_PALETTE.softSand,
+        backgroundColor: "#FFFDF8",
         strokeWidth: 2,
-        strokeStyle: "dashed",
-        roughness: 0.8,
+        strokeStyle: isBeatDrivenTopic ? "solid" : "dashed",
+        roughness: 0.7,
         roundness: { type: 3 },
         customData: { source: "ai_frame", topicNumber },
+      }),
+      makeBaseElement({
+        id: `t${topicNumber}_frame_hdr_bg`,
+        type: "rectangle",
+        x: frameBounds.x + 2,
+        y: frameBounds.y + 2,
+        width: frameBounds.width - 4,
+        height: BOARD_GRID.col2.headerHeight - 2,
+        strokeColor: "transparent",
+        backgroundColor: "#F6F0E4",
+        strokeWidth: 0,
+        roughness: 0,
+        roundness: { type: 3 },
+        customData: { source: "ai_frame", topicNumber, role: "shadow" },
       }),
       makeTextElement({
         id: `t${topicNumber}_frame_title`,
         x: frameBounds.x + 36,
-        y: frameBounds.y + 20,
-        width: Math.min(frameBounds.width - 72, headerMeasured.width + 24),
+        y: frameBounds.y + 18,
+        width: Math.min(frameBounds.width - 230, headerMeasured.width + 24),
         height: 34,
         text: headerTitle,
         fontSize: 24,
@@ -3164,10 +5220,24 @@ export function compileExcalidrawPlan(
         verticalAlign: "top",
         customData: { source: "ai_frame", topicNumber },
       }),
+      makeTextElement({
+        id: `t${topicNumber}_frame_slides`,
+        x: frameBounds.x + frameBounds.width - 178,
+        y: frameBounds.y + 24,
+        width: 142,
+        height: 22,
+        text: slideRangeLabel,
+        fontSize: 13.5,
+        fontFamily: EXCALIDRAW_FONT_FAMILY.CASCADIA,
+        strokeColor: EXCALIDRAW_PALETTE.mutedInk,
+        textAlign: "right",
+        verticalAlign: "middle",
+        customData: { source: "ai_frame", topicNumber },
+      }),
       makeFreedrawElement({
         id: `t${topicNumber}_frame_title_pen`,
         x: frameBounds.x + 36,
-        y: frameBounds.y + 56,
+        y: frameBounds.y + 54,
         points: [
           [0, 1],
           [titleUnderlineSpan * 0.25, -1.5],
@@ -3182,21 +5252,61 @@ export function compileExcalidrawPlan(
       }),
       makeLineElement({
         id: `t${topicNumber}_frame_divider`,
-        x: frameBounds.x + 36,
+        x: frameBounds.x + 2,
         y: frameBounds.y + BOARD_GRID.col2.headerHeight,
         points: [
           [0, 0],
-          [frameBounds.width - 72, 0],
+          [frameBounds.width - 4, 0],
         ],
         strokeColor: EXCALIDRAW_PALETTE.softSand,
-        strokeWidth: 1.5,
+        strokeWidth: 1.6,
         strokeStyle: "solid",
         customData: { source: "ai_frame", topicNumber },
       }),
-      ...notesPaperElements
+      ...(isBeatDrivenTopic
+        ? []
+        : [
+            makeTextElement({
+              id: `t${topicNumber}_col_sketch_lbl`,
+              x: sketchLeft,
+              y: frameBounds.y + BOARD_GRID.col2.headerHeight + 4,
+              width: 240,
+              height: 16,
+              text: "✎ VISUAL SKETCH",
+              fontSize: 10,
+              fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+              strokeColor: EXCALIDRAW_PALETTE.mutedInk,
+              textAlign: "left",
+              verticalAlign: "top",
+              customData: {
+                source: "ai_frame",
+                topicNumber,
+                role: "notes_paper",
+              },
+            }),
+            makeTextElement({
+              id: `t${topicNumber}_col_notes_lbl`,
+              x: notesLeft,
+              y: frameBounds.y + BOARD_GRID.col2.headerHeight + 4,
+              width: 280,
+              height: 16,
+              text: "✎ Notes",
+              fontSize: 10,
+              fontFamily: EXCALIDRAW_FONT_FAMILY.NUNITO,
+              strokeColor: EXCALIDRAW_PALETTE.coral,
+              textAlign: "left",
+              verticalAlign: "top",
+              customData: {
+                source: "ai_frame",
+                topicNumber,
+                role: "notes_paper",
+              },
+            }),
+            cornellMarginLine,
+          ])
     );
 
-    // 7. Emit Bottom Key Takeaway Strip
+    // 9. Emit Bottom Key Takeaway Strip
     const takeawayBoxId = `t${topicNumber}_takeaway_box`;
     const takeawayTextId = `t${topicNumber}_takeaway_text`;
     const takeawayElements: CompiledExcalidrawElement[] = [
@@ -3232,31 +5342,29 @@ export function compileExcalidrawPlan(
       }),
     ];
 
-    // 8. Build CompiledStepSlice[] with exact elementIds, diagramBounds, notesBounds & focusBounds
+    // 10. Build CompiledStepSlice[] with unified per-step band focusBounds & beat slices
     const compiledSteps: CompiledStepSlice[] = topic.steps.map((step) => {
       const sliceElements = stepElementsMap.get(step.stepId) ?? [];
-      const diagElements = stepDiagramElementsMap.get(step.stepId) ?? [];
-      const noteElements = stepNotesElementsMap.get(step.stepId) ?? [];
-      const focusBounds =
-        computeBoundsForElements(sliceElements, 64) ?? frameBounds;
-      const diagramBounds =
-        computeBoundsForElements(diagElements, 64) ?? undefined;
-      const notesBounds =
-        computeBoundsForElements(noteElements, 48) ?? undefined;
+      const compiledBeats = stepBeatsMap.get(step.stepId);
+      const bandBounds =
+        stepBoundsMap.get(step.stepId) ??
+        computeBoundsForElements(sliceElements, 48) ??
+        frameBounds;
 
       return {
         stepId: step.stepId,
         title: stepHeadingByStepId.get(step.stepId),
+        ...(step.sceneType ? { sceneType: step.sceneType } : {}),
         spokenLine: step.spokenLine,
         almyMood: mapPlanStepMoodToStageMood(step.almyMood),
         elementIds: sliceElements.map((el) => el.id),
-        focusBounds,
-        diagramBounds,
-        notesBounds,
+        ...(compiledBeats && compiledBeats.length > 0 ? { compiledBeats } : {}),
+        focusBounds: bandBounds,
+        diagramBounds: bandBounds,
+        notesBounds: bandBounds,
       };
     });
 
-    // Order elements cleanly back-to-front: frame -> spine -> steps -> takeaway
     allElements.push(...frameElements, ...spineElements);
     for (const step of topic.steps) {
       allElements.push(...(stepElementsMap.get(step.stepId) ?? []));
@@ -3269,6 +5377,7 @@ export function compileExcalidrawPlan(
       slideNumbers: topic.slideNumbers,
       visualPattern: topic.visualPattern,
       keyTakeaway: topic.keyTakeaway,
+      guidedChecks: topic.guidedChecks ?? null,
       quickPopCheck: topic.quickPopCheck ?? null,
       writtenCheck: topic.writtenCheck ?? null,
       guidedCheckPrompt: topic.guidedCheckPrompt,
@@ -4567,6 +6676,20 @@ export function auditCompiledBoardOverlaps(
         e.type === "text"
     );
 
+    const sketchFrames = stepEls.filter(
+      (e) =>
+        e.customData?.role === "sketch" &&
+        e.type === "rectangle" &&
+        e.id.endsWith("_sk_frame")
+    );
+
+    const workedCards = stepEls.filter(
+      (e) =>
+        e.customData?.role === "worked_example" &&
+        e.type === "rectangle" &&
+        e.id.endsWith("_wx_card")
+    );
+
     const boxOf = (el: CompiledExcalidrawElement): BoardBounds => ({
       x: el.x,
       y: el.y,
@@ -4656,45 +6779,143 @@ export function auditCompiledBoardOverlaps(
       }
     }
 
-    // 4. Tutor's Notes text elements vs each other
+    // 4. Mentor Explanation text elements vs each other, vs nodes, & vs arrow pills
     for (let i = 0; i < notesTexts.length; i++) {
+      const nt = notesTexts[i];
+      const nBox = boxOf(nt);
       for (let j = i + 1; j < notesTexts.length; j++) {
-        if (rectsOverlap(boxOf(notesTexts[i]), boxOf(notesTexts[j]), 0)) {
+        if (rectsOverlap(nBox, boxOf(notesTexts[j]), 0)) {
           issues.push({
             topicNumber: tNum,
             kind: "notes_text_overlap",
-            aId: notesTexts[i].id,
+            aId: nt.id,
             bId: notesTexts[j].id,
-            detail: `Tutor's Notes lines "${notesTexts[i].id}" and "${notesTexts[j].id}" overlap.`,
+            detail: `Mentor notes "${nt.id}" and "${notesTexts[j].id}" overlap.`,
+          });
+        }
+      }
+      for (const node of primaryNodes) {
+        if (rectsOverlap(nBox, boxOf(node), 0)) {
+          issues.push({
+            topicNumber: tNum,
+            kind: "section_overlap",
+            aId: nt.id,
+            bId: node.id,
+            detail: `Mentor note "${nt.id}" overlaps diagram node "${node.id}".`,
+          });
+        }
+      }
+      for (const pill of edgeLabelPills) {
+        if (rectsOverlap(nBox, boxOf(pill), 0)) {
+          issues.push({
+            topicNumber: tNum,
+            kind: "edge_label_collision",
+            aId: pill.id,
+            bId: nt.id,
+            detail: `Arrow label "${pill.id}" overlaps mentor note "${nt.id}".`,
           });
         }
       }
     }
 
-    // 5. Diagram nodes vs Tutor's Notes sheet & Takeaway strip
-    const notesSheet = elById.get(`t${tNum}_notes_sheet`);
+    // 5. Diagram nodes & mentor notes vs Takeaway strip
     const takeawayBox = elById.get(`t${tNum}_takeaway_box`);
-    if (notesSheet) {
-      const nBox = boxOf(notesSheet);
+    if (takeawayBox) {
+      const tBox = boxOf(takeawayBox);
       for (const node of primaryNodes) {
-        if (rectsOverlap(boxOf(node), nBox, 0)) {
+        if (rectsOverlap(boxOf(node), tBox, 0)) {
           issues.push({
             topicNumber: tNum,
             kind: "section_overlap",
             aId: node.id,
-            bId: notesSheet.id,
-            detail: `Diagram node "${node.id}" overlaps Tutor's Notes pad.`,
+            bId: takeawayBox.id,
+            detail: `Diagram node "${node.id}" overlaps Key Takeaway strip.`,
           });
         }
       }
-      if (takeawayBox && rectsOverlap(nBox, boxOf(takeawayBox), 0)) {
-        issues.push({
-          topicNumber: tNum,
-          kind: "section_overlap",
-          aId: notesSheet.id,
-          bId: takeawayBox.id,
-          detail: `Tutor's Notes pad overlaps Key Takeaway strip.`,
-        });
+      for (const nt of notesTexts) {
+        if (rectsOverlap(boxOf(nt), tBox, 0)) {
+          issues.push({
+            topicNumber: tNum,
+            kind: "section_overlap",
+            aId: nt.id,
+            bId: takeawayBox.id,
+            detail: `Mentor note "${nt.id}" overlaps Key Takeaway strip.`,
+          });
+        }
+      }
+      for (const sf of sketchFrames) {
+        if (rectsOverlap(boxOf(sf), tBox, 0)) {
+          issues.push({
+            topicNumber: tNum,
+            kind: "section_overlap",
+            aId: sf.id,
+            bId: takeawayBox.id,
+            detail: `Sketch "${sf.id}" overlaps Key Takeaway strip.`,
+          });
+        }
+      }
+      for (const wc of workedCards) {
+        if (rectsOverlap(boxOf(wc), tBox, 0)) {
+          issues.push({
+            topicNumber: tNum,
+            kind: "section_overlap",
+            aId: wc.id,
+            bId: takeawayBox.id,
+            detail: `Worked example "${wc.id}" overlaps Key Takeaway strip.`,
+          });
+        }
+      }
+    }
+
+    // 6. Visual Sketch frames & Worked Example cards vs primary nodes, arrow pills, mentor notes & each other
+    const sectionBlocks = [...sketchFrames, ...workedCards];
+    for (let i = 0; i < sectionBlocks.length; i++) {
+      const blk = sectionBlocks[i];
+      const bBox = boxOf(blk);
+      for (let j = i + 1; j < sectionBlocks.length; j++) {
+        if (rectsOverlap(bBox, boxOf(sectionBlocks[j]), 0)) {
+          issues.push({
+            topicNumber: tNum,
+            kind: "section_overlap",
+            aId: blk.id,
+            bId: sectionBlocks[j].id,
+            detail: `Sketch/WorkedExample "${blk.id}" overlaps "${sectionBlocks[j].id}".`,
+          });
+        }
+      }
+      for (const node of primaryNodes) {
+        if (rectsOverlap(bBox, boxOf(node), 0)) {
+          issues.push({
+            topicNumber: tNum,
+            kind: "section_overlap",
+            aId: blk.id,
+            bId: node.id,
+            detail: `Sketch/WorkedExample "${blk.id}" overlaps diagram node "${node.id}".`,
+          });
+        }
+      }
+      for (const pill of edgeLabelPills) {
+        if (rectsOverlap(bBox, boxOf(pill), 0)) {
+          issues.push({
+            topicNumber: tNum,
+            kind: "section_overlap",
+            aId: blk.id,
+            bId: pill.id,
+            detail: `Sketch/WorkedExample "${blk.id}" overlaps arrow label "${pill.id}".`,
+          });
+        }
+      }
+      for (const nt of notesTexts) {
+        if (rectsOverlap(bBox, boxOf(nt), 0)) {
+          issues.push({
+            topicNumber: tNum,
+            kind: "section_overlap",
+            aId: blk.id,
+            bId: nt.id,
+            detail: `Sketch/WorkedExample "${blk.id}" overlaps mentor note "${nt.id}".`,
+          });
+        }
       }
     }
   }

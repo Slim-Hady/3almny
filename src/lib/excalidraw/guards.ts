@@ -2,11 +2,14 @@ import {
   EXCALIDRAW_LIMITS,
   EXCALIDRAW_SCHEMA_VERSION,
   VISUAL_PATTERNS,
+  type ExcalidrawBeatDrawSpec,
   type ExcalidrawEdgeSpec,
   type ExcalidrawNodeSpec,
+  type ExcalidrawStepBeatSpec,
   type ExcalidrawStepSpec,
   type ExcalidrawTeachingPlan,
   type ExcalidrawTopicSpec,
+  type GuidedCheckItem,
   type QuickPopCheck,
   type VisualPattern,
   type WrittenCheck,
@@ -38,7 +41,7 @@ export interface PrepareExcalidrawSlidesResult {
 }
 
 const LOGISTICS_TITLE_REGEX =
-  /^(grading|grading policy|syllabus|office hours|attendance|attendance policy|thank you|thanks|q&a|questions\??|references|bibliography|logistics|course logistics|reading list|announcements|administrivia|contact info|homework policy)$/i;
+  /^(course overview|overview & grading|grading|grading policy|syllabus|office hours|attendance|attendance policy|thank you|thanks|q&a|questions\??|references|bibliography|logistics|course logistics|reading list|announcements|administrivia|contact info|homework policy)$/i;
 
 const SUBSCRIPT_MAP: Record<string, string> = {
   "0": "₀",
@@ -488,12 +491,304 @@ export function chunkExcalidrawStudySlides(
 }
 
 /**
+ * Private-tutor voice guardrail: TTS reads spokenLine aloud — meta-drawing
+ * narration ("I'm drawing...") breaks immersion. Fail fast so Attempt 2 rewrites.
+ */
+export const FORBIDDEN_TUTOR_NARRATION_REGEX =
+  /\b(i'?m (now |currently |going to )?(drawing|sketching|writing|circling|highlighting))|(let me (draw|sketch|write))|(watch me (draw|write|sketch))|(as you can see( me)?)|(on the (left|right)( |-)hand side of the board)|(in this diagram i (drew|draw))|(look at me (drawing|writing))/i;
+
+export function findForbiddenTutorNarration(text: string): string | null {
+  const match = text.match(FORBIDDEN_TUTOR_NARRATION_REGEX);
+  return match ? match[0] : null;
+}
+
+/**
+ * Defensive cleanup: strip stage directions + meta-drawing openers that slipped
+ * through the LLM, so TTS never speaks pen actions.
+ */
+export function sanitizeTutorSpokenLine(input: string): string {
+  let s = (input ?? "").trim();
+  if (!s) return s;
+  // Remove bracketed / parenthesized / starred stage directions: [draws arrow], *(sketching)*, (writes label)
+  s = s
+    .replace(/\[.+?\]/g, " ")
+    .replace(/\*.+?\*/g, " ")
+    .replace(/\((?:draws?|draw|sketch(?:es|ing)?|writes?|writing|circles?|highlights?)[^)]*\)/gi, " ");
+  // Drop ONLY a leading meta-drawing clause up to the first comma/semicolon/colon/dash:
+  // "I'm drawing a curve, loss drops..." -> "loss drops..."
+  // (Do NOT eat the whole sentence when there is no comma.)
+  s = s.replace(
+    /^\s*(?:i'?m (?:now |currently )?(?:drawing|sketching|writing|circling|highlighting)[^,.;!?]*[,;:\-—]\s*)+/i,
+    ""
+  );
+  s = s.replace(
+    /^\s*(?:let me (?:draw|sketch|write)[^,.;!?]*[,;:\-—]\s*)+/i,
+    ""
+  );
+  return s.replace(/\s{2,}/g, " ").trim();
+}
+
+const VOICE_BOARD_STOPWORDS = new Set([
+  "about", "after", "again", "being", "between", "clearly", "concept",
+  "core", "correctly", "explain", "explains", "from", "have", "identifies",
+  "into", "main", "more", "other", "should", "shows", "student", "that",
+  "their", "them", "then", "these", "they", "this", "through", "under",
+  "using", "what", "when", "where", "which", "while", "with", "board",
+  "notes", "sketch", "diagram", "example",
+]);
+
+function extractVoiceBoardKeywords(text: string): string[] {
+  return (text ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 5 && !VOICE_BOARD_STOPWORDS.has(w));
+}
+
+/**
+ * Voice = explanation of the drawing: every board note + node label + sketch
+ * title must be grounded in spokenLine. Divergence (voice talks train tickets
+ * while board shows generic defs) fails Attempt 1 so Attempt 2 rewrites aligned.
+ */
+export function checkVoiceBoardAlignment(
+  spokenLine: string,
+  boardTexts: string[],
+  label: string
+): string[] {
+  const violations: string[] = [];
+  if (!spokenLine || boardTexts.length === 0) return violations;
+  const voice = spokenLine.toLowerCase();
+
+  let grounded = 0;
+  for (const boardText of boardTexts) {
+    const keywords = Array.from(
+      new Set(extractVoiceBoardKeywords(boardText))
+    ).slice(0, 6);
+    if (keywords.length === 0) continue;
+    const hits = keywords.filter((kw) => voice.includes(kw)).length;
+    // At least a third of board keywords (min 1) must be spoken verbatim —
+    // voice must name visible labels, but may paraphrase filler words.
+    if (hits >= Math.max(1, Math.floor(keywords.length / 3))) {
+      grounded += 1;
+    } else {
+      violations.push(
+        `${label} board text "${boardText.slice(0, 70)}" is never spoken. Voice must name every visible label/value BY NAME.`
+      );
+    }
+  }
+
+  // Overall: at least 60% of board texts must be voice-grounded
+  if (
+    boardTexts.length >= 2 &&
+    grounded < Math.ceil(boardTexts.length * 0.6)
+  ) {
+    violations.push(
+      `${label} voice/board divergence: only ${grounded}/${boardTexts.length} board notes are spoken. Rewrite spokenLine to walk through each visible label in order.`
+    );
+  }
+  return violations;
+}
+
+/**
+ * Reverse direction: every concrete voice term (ACRONYMs like SUS/NPS/CSAT,
+ * numbers like 30°C/102/10 minutes) must appear ON the board. Catches the
+ * "voice says SUS, board shows Item A" class from production screenshots.
+ */
+export function checkBoardCoversVoice(
+  spokenLine: string,
+  boardTexts: string[],
+  label: string
+): string[] {
+  const violations: string[] = [];
+  if (!spokenLine || boardTexts.length === 0) return violations;
+  const boardJoined = boardTexts.join(" | ").toLowerCase();
+
+  // Acronyms: 2+ uppercase letters (SUS, NPS, CSAT, KPI, TCP...). UX/UI are generic.
+  const acronyms = Array.from(
+    new Set(spokenLine.match(/\b[A-Z]{2,}(?:s)?\b/g) ?? [])
+  )
+    .filter((a) => a !== "UX" && a !== "UI")
+    .slice(0, 6);
+  for (const acro of acronyms) {
+    if (acro === "UX" || acro === "UI") continue;
+    if (!boardJoined.includes(acro.toLowerCase())) {
+      violations.push(
+        `${label} voice says "${acro}" but it appears nowhere on the board. Add it as a node label, sketch label, table cell, or board note.`
+      );
+    }
+  }
+
+  // Numbers with units/context: 30°C, 102, 10 minutes, 42...
+  const numbers = Array.from(
+    new Set(spokenLine.match(/\b\d+(?:\.\d+)?\s?(?:°C|%|ms|s|px|slot)?\b/g) ?? [])
+  ).slice(0, 6);
+  for (const num of numbers) {
+    const digits = num.replace(/\D/g, "");
+    if (digits.length === 0) continue;
+    if (!boardJoined.includes(digits.toLowerCase())) {
+      violations.push(
+        `${label} voice says number "${num.trim()}" but no board text contains ${digits}. Draw/write that exact number on the board.`
+      );
+    }
+  }
+  return violations;
+}
+
+const PLACEHOLDER_CELL_REGEX =
+  /^(item [a-z0-9]|key (behavior|behaviour|concept|point|idea)|lorem.*|tbd|todo|—|–|-|\.\.\.)$/i;
+
+const GENERIC_NODE_LABEL_REGEX =
+  /\b(actions and reported views|key behavior|key concept|item [a-z]|core concept|main idea|overview)\b/i;
+
+// Single vague words that say nothing as an entire label ("Use", "Key").
+// ALL-CAPS acronyms (SUS, NPS, RAM, TCP) are always allowed — they are content.
+const GENERIC_SINGLE_WORDS = new Set([
+  "use", "do", "get", "key", "main", "more", "data", "info", "item",
+  "thing", "step", "part", "idea", "point", "note", "result", "example",
+  "answer", "stage", "level", "type", "kind", "group", "box",
+]);
+
+// Handwriting shorthand the tutor must NEVER write: speak full plain words,
+// exactly as the voice says them (the pen writes what the mouth says).
+const BOARD_SHORTHAND_REGEX =
+  /\b(def|att|behav|qty|w\/|w\/o|eqn|calc|exmp|obs|perf|meas)\s*[:.]/i;
+
+export function findPlaceholderBoardText(text: string): string | null {
+  const clean = (text ?? "").trim();
+  if (!clean) return "empty";
+  if (PLACEHOLDER_CELL_REGEX.test(clean)) return clean;
+  if (GENERIC_NODE_LABEL_REGEX.test(clean)) return clean;
+  if (BOARD_SHORTHAND_REGEX.test(clean)) return clean;
+  if (!clean.includes(" ") && GENERIC_SINGLE_WORDS.has(clean.toLowerCase())) {
+    // Allow ALL-CAPS acronyms (SUS, NPS) — they carry meaning.
+    if (clean !== clean.toUpperCase()) return clean;
+  }
+  return null;
+}
+
+function extractBeatDrawTexts(draw: ExcalidrawBeatDrawSpec): string[] {
+  const out: string[] = [];
+  const push = (v?: string) => {
+    if (v && v.trim().length >= 2) out.push(v.trim());
+  };
+  push(draw.title);
+  push(draw.label);
+  push(draw.detail);
+  push(draw.text);
+  push(draw.payload);
+  push(draw.formula);
+  push(draw.symbol);
+  push(draw.meaning);
+  push(draw.example);
+  push(draw.note);
+  push(draw.xLabel);
+  push(draw.yLabel);
+  push(draw.arrowLabel);
+  push(draw.leaf);
+  push(draw.given);
+  push(draw.stepLabel);
+  push(draw.work);
+  push(draw.why);
+  push(draw.finalAnswer);
+  for (const c of draw.chips ?? []) push(c);
+  for (const h of draw.headers ?? []) push(h);
+  for (const cell of draw.cells ?? []) push(cell);
+  for (const actor of draw.actors ?? []) push(actor);
+  for (const s of draw.subItems ?? []) push(s);
+  for (const mc of draw.memoryCells ?? []) {
+    push(mc.address);
+    push(mc.value);
+    push(mc.tag);
+  }
+  return out;
+}
+
+function sanitizeBeatDraw(draw: ExcalidrawBeatDrawSpec): ExcalidrawBeatDrawSpec {
+  const cleanStr = (v: string | undefined, max: number) =>
+    v ? truncateText(sanitizeHandwrittenMath(v), max) || undefined : undefined;
+
+  return {
+    ...draw,
+    ...(draw.id ? { id: draw.id.trim().slice(0, 48) } : {}),
+    ...(draw.title ? { title: cleanStr(draw.title, 110) } : {}),
+    ...(draw.label ? { label: cleanStr(draw.label, 110) } : {}),
+    ...(draw.detail ? { detail: cleanStr(draw.detail, 220) } : {}),
+    ...(draw.text ? { text: cleanStr(draw.text, 260) } : {}),
+    ...(draw.chips && draw.chips.length > 0
+      ? {
+          chips: draw.chips
+            .map((c) => cleanStr(c, 52))
+            .filter((c): c is string => Boolean(c))
+            .slice(0, 4),
+        }
+      : {}),
+    ...(draw.payload ? { payload: cleanStr(draw.payload, 72) } : {}),
+    ...(draw.formula ? { formula: cleanStr(draw.formula, 180) } : {}),
+    ...(draw.symbol ? { symbol: cleanStr(draw.symbol, 40) } : {}),
+    ...(draw.meaning ? { meaning: cleanStr(draw.meaning, 180) } : {}),
+    ...(draw.example ? { example: cleanStr(draw.example, 150) } : {}),
+    ...(draw.headers && draw.headers.length > 0
+      ? {
+          headers: draw.headers
+            .map((h) => cleanStr(h, 42))
+            .filter((h): h is string => Boolean(h))
+            .slice(0, 4),
+        }
+      : {}),
+    ...(draw.cells && draw.cells.length > 0
+      ? {
+          cells: draw.cells
+            .map((c) => truncateText(sanitizeHandwrittenMath(c ?? ""), 88))
+            .slice(0, 4),
+        }
+      : {}),
+    ...(draw.actors && draw.actors.length > 0
+      ? {
+          actors: draw.actors
+            .map((a) => cleanStr(a, 36))
+            .filter((a): a is string => Boolean(a))
+            .slice(0, 3),
+        }
+      : {}),
+    ...(draw.note ? { note: cleanStr(draw.note, 115) } : {}),
+    ...(draw.xLabel ? { xLabel: cleanStr(draw.xLabel, 54) } : {}),
+    ...(draw.yLabel ? { yLabel: cleanStr(draw.yLabel, 54) } : {}),
+    ...(draw.memoryCells && draw.memoryCells.length > 0
+      ? {
+          memoryCells: draw.memoryCells.slice(0, 6).map((mc) => ({
+            address: truncateText(sanitizeHandwrittenMath(mc.address), 22),
+            value: truncateText(sanitizeHandwrittenMath(mc.value), 32),
+            ...(mc.tag ? { tag: cleanStr(mc.tag, 24) } : {}),
+            ...(mc.highlight ? { highlight: true } : {}),
+          })),
+        }
+      : {}),
+    ...(draw.arrowLabel ? { arrowLabel: cleanStr(draw.arrowLabel, 34) } : {}),
+    ...(draw.leaf ? { leaf: cleanStr(draw.leaf, 82) } : {}),
+    ...(draw.subItems && draw.subItems.length > 0
+      ? {
+          subItems: draw.subItems
+            .map((s) => cleanStr(s, 58))
+            .filter((s): s is string => Boolean(s))
+            .slice(0, 3),
+        }
+      : {}),
+    ...(draw.given ? { given: cleanStr(draw.given, 260) } : {}),
+    ...(draw.stepLabel ? { stepLabel: cleanStr(draw.stepLabel, 82) } : {}),
+    ...(draw.work ? { work: cleanStr(draw.work, 220) } : {}),
+    ...(draw.why ? { why: cleanStr(draw.why, 220) } : {}),
+    ...(draw.finalAnswer ? { finalAnswer: cleanStr(draw.finalAnswer, 220) } : {}),
+  };
+}
+
+/**
  * Phase A Invariant Check for `AIHarness.run`: flags structural/pedagogical issues
  * so Attempt 2 can self-heal before deterministic Phase B sanitization runs.
  */
 export function checkExcalidrawPlanInvariants(
   plan: ExcalidrawTeachingPlan,
-  totalSlides: number
+  totalSlides: number,
+  opts: { studyHasNumbers?: boolean; expectedStudySlideNumbers?: number[] } = {}
 ): string[] {
   const violations: string[] = [];
   const maxSlide = Math.max(1, totalSlides);
@@ -508,6 +803,29 @@ export function checkExcalidrawPlanInvariants(
     violations.push(
       `Too many topics (${plan.topics.length}). Keep topics <= ${EXCALIDRAW_LIMITS.MAX_TOPICS}.`
     );
+  }
+
+  // Complete Slide-Coverage Guardrail: prevent silently skipping study slides!
+  if (
+    opts.expectedStudySlideNumbers &&
+    opts.expectedStudySlideNumbers.length >= 3 &&
+    plan.topics.length > 0
+  ) {
+    const covered = new Set<number>();
+    for (const topic of plan.topics) {
+      for (const s of topic.slideNumbers) covered.add(s);
+      for (const step of topic.steps) {
+        for (const s of step.slideNumbers ?? []) covered.add(s);
+      }
+    }
+    const missing = opts.expectedStudySlideNumbers.filter((n) => !covered.has(n));
+    const minRequired = Math.ceil(opts.expectedStudySlideNumbers.length * 0.85);
+    const coveredCount = opts.expectedStudySlideNumbers.length - missing.length;
+    if (coveredCount < minRequired && missing.length > 0) {
+      violations.push(
+        `Skipped study slides: ${missing.slice(0, 12).join(", ")} (${coveredCount}/${opts.expectedStudySlideNumbers.length} covered). Teach EVERY study slide in the chunk — assign all missing slides to topics and explain their concepts across beats.`
+      );
+    }
   }
 
   const patterns = new Set(plan.topics.map((t) => t.visualPattern));
@@ -533,15 +851,348 @@ export function checkExcalidrawPlanInvariants(
       );
     }
 
+    const isBeatDrivenTopic = topic.steps.some(
+      (s) => Array.isArray(s.beats) && s.beats.length > 0
+    );
+
+    if (isBeatDrivenTopic) {
+      // --- Beat-Native Invariant Verification (v8_mentor_beats) ---
+      let hasWorkedExample = false;
+      let workedStepCount = 0;
+      let topicHasWorkedDigits = false;
+      let richVisualBeats = 0;
+
+      const primerStep = topic.steps[0];
+      const primerHeading = (primerStep?.title ?? "").toLowerCase();
+      const primerBeats = primerStep?.beats ?? [];
+      const hasConceptPrimer =
+        primerHeading.includes("primer") ||
+        primerHeading.includes("zero-prior") ||
+        primerHeading.includes("what is") ||
+        primerHeading.includes("concept map");
+      if (!hasConceptPrimer || primerBeats.length < 3) {
+        violations.push(
+          `[${base}] Topic "${topic.title}" must start with a Zero-Prior-Knowledge Primer step (sceneType "concept_map", title containing "Primer"), with one beat per hard term/acronym/platform explaining what it is, an analogy, and where it fits.`
+        );
+      }
+
+      for (let sIdx = 0; sIdx < topic.steps.length; sIdx++) {
+        const step = topic.steps[sIdx];
+        const beats = step.beats ?? [];
+        if (beats.length < 4) {
+          violations.push(
+            `[${base}.steps[${sIdx}]] Beat-driven step has only ${beats.length} beat(s). Include 5–7 progressive beats so speech and drawing lock 1-to-1.`
+          );
+          continue;
+        }
+
+        const stepSpokenAccum: string[] = [];
+        for (let bIdx = 0; bIdx < beats.length; bIdx++) {
+          const beat = beats[bIdx];
+          const bLabel = `[${base}.steps[${sIdx}].beats[${bIdx}]]`;
+          stepSpokenAccum.push(beat.say);
+
+          const forbidden = findForbiddenTutorNarration(beat.say);
+          if (forbidden) {
+            violations.push(
+              `${bLabel} say narrates pen actions ("${forbidden}"). Teach the IDEA directly, never describe drawing.`
+            );
+          }
+
+          const wc = beat.say.trim().split(/\s+/).filter(Boolean).length;
+          if (wc < 20 || wc > 78) {
+            violations.push(
+              `${bLabel} say is ${wc} words; keep each beat 30–70 words so it has room to DEFINE the concept, give an analogy, explain the mechanism, and say why it matters.`
+            );
+          }
+
+          const captionWc = (beat.caption ?? "").trim().split(/\s+/).filter(Boolean).length;
+          if (captionWc > 0 && (captionWc < 4 || captionWc > 20)) {
+            violations.push(
+              `${bLabel} caption is ${captionWc} words; keep the on-screen caption 6–16 words (short subtitle, no new facts).`
+            );
+          }
+
+          const drawTexts = extractBeatDrawTexts(beat.draw);
+          for (const dt of drawTexts) {
+            if (dt.length <= 60 && findPlaceholderBoardText(dt)) {
+              violations.push(
+                `${bLabel} draw contains placeholder/shorthand "${dt.slice(0, 40)}". Use exact terms & values from the slides.`
+              );
+              break;
+            }
+          }
+
+          // Per-beat grounding: key visual terms (including 3-char technical acronyms like TLB/TCP/RAM)
+          // in THIS beat's draw must be named in THIS beat's say!
+          if (
+            drawTexts.length > 0 &&
+            beat.draw.kind !== "emphasis_mark" &&
+            beat.draw.kind !== "point_at"
+          ) {
+            const combinedDraw = drawTexts.join(" ");
+            const acronyms = (combinedDraw.match(/\b[A-Z][A-Z0-9]{1,5}\b/g) ?? []).map(
+              (a) => a.toLowerCase()
+            );
+            const codeSymbols = (
+              combinedDraw.match(/[*&][a-zA-Z_]\w*|[θ∇ηλγπΣ][a-zA-Z0-9ₜ₊₁*]*/g) ?? []
+            ).map((s) => s.toLowerCase());
+            const kws = Array.from(
+              new Set([
+                ...extractVoiceBoardKeywords(combinedDraw),
+                ...acronyms,
+                ...codeSymbols,
+              ])
+            ).slice(0, 12);
+            if (kws.length > 0) {
+              const lowerSay = beat.say.toLowerCase();
+              const hits = kws.filter(
+                (kw) =>
+                  lowerSay.includes(kw) ||
+                  (kw.length >= 4 && lowerSay.includes(kw.slice(0, 4)))
+              ).length;
+              if (hits === 0) {
+                violations.push(
+                  `${bLabel} Speech-to-drawing mismatch: beat draws "${drawTexts[0]?.slice(0, 50)}" but say never mentions it. Beat say MUST explain the exact visual in beat draw!`
+                );
+              }
+            }
+          }
+
+          if (
+            sIdx === 0 &&
+            beat.draw.kind === "component_card"
+          ) {
+            const chips = beat.draw.chips ?? [];
+            const hasConcreteExample = chips.some(
+              (chip) => /^e\.g\./i.test(chip.trim()) || /\d/.test(chip)
+            );
+            if (!hasConcreteExample) {
+              violations.push(
+                `${bLabel} primer component_card "${beat.draw.title ?? "concept"}" has no concrete example chip. Add a chip starting with "e.g." (e.g. "e.g. washing machine") or a real value/unit.`
+              );
+            }
+          }
+
+          // Analog must never be explained by analogy alone: require real volts + ADC counts.
+          const beatTitle = `${beat.draw.title ?? ""} ${beat.draw.label ?? ""}`;
+          if (/\b(analog|adc|thermistor)\b/i.test(beatTitle)) {
+            const beatText = [
+              beat.say,
+              beat.draw.detail,
+              beat.draw.text,
+              beat.draw.meaning,
+              beat.draw.example,
+              ...(beat.draw.chips ?? []),
+            ]
+              .filter(Boolean)
+              .join(" ");
+            const hasVoltage = /\b\d+(?:\.\d+)?\s*(?:V|mV)\b/i.test(beatText);
+            const hasAdcCount = /\b\d{2,4}\b/.test(beatText);
+            if (!hasVoltage || !hasAdcCount) {
+              violations.push(
+                `${bLabel} explains analog/ADC but has no concrete voltage + ADC count. Add a real example like "1.2 V → 245, 3.0 V → 614 on a 10-bit 5 V ADC" in the say or chips.`
+              );
+            }
+          }
+
+          if (/\bdigital\b/i.test(beatTitle)) {
+            const beatText = [
+              beat.say,
+              beat.draw.detail,
+              beat.draw.text,
+              ...(beat.draw.chips ?? []),
+            ]
+              .filter(Boolean)
+              .join(" ");
+            if (!/\b\d+(?:\.\d+)?\s*V\b/i.test(beatText)) {
+              violations.push(
+                `${bLabel} explains digital I/O but has no concrete pin-level example. Add something like "pin 13 = 3.3 V → 1, 0 V → 0".`
+              );
+            }
+          }
+
+          if (
+            beat.draw.kind === "worked_given" ||
+            beat.draw.kind === "worked_step" ||
+            beat.draw.kind === "worked_answer"
+          ) {
+            hasWorkedExample = true;
+            if (beat.draw.kind === "worked_step") workedStepCount++;
+            if (/\d/.test(`${beat.say} ${drawTexts.join(" ")}`)) {
+              topicHasWorkedDigits = true;
+            }
+          }
+
+          if (
+            beat.draw.kind !== "mentor_callout" &&
+            beat.draw.kind !== "emphasis_mark" &&
+            beat.draw.kind !== "point_at"
+          ) {
+            richVisualBeats++;
+          }
+        }
+      }
+
+      if (!hasWorkedExample || workedStepCount < 2) {
+        violations.push(
+          `[${base}] Topic "${topic.title}" needs a beat-by-beat worked_example step (worked_given → at least 2 worked_step beats showing exact work + why → worked_answer).`
+        );
+      } else if (opts.studyHasNumbers && !topicHasWorkedDigits) {
+        violations.push(
+          `[${base}] Topic "${topic.title}": slides contain numbers/calculations — show real numbers and every arithmetic line in your worked_step beats.`
+        );
+      }
+
+      if (richVisualBeats < 4) {
+        violations.push(
+          `[${base}] Topic "${topic.title}" has too few visual components (${richVisualBeats}). Add rich multi-component beats (component_card with chips, formula_callout, table_row, timeline_step, graph_curve, etc.).`
+        );
+      }
+
+      if (topic.keyCriteria.length < EXCALIDRAW_LIMITS.MIN_KEY_CRITERIA) {
+        violations.push(
+          `[${base}.keyCriteria] Include at least ${EXCALIDRAW_LIMITS.MIN_KEY_CRITERIA} concrete grading criteria.`
+        );
+      }
+
+      const guidedCheckCount =
+        (topic.guidedChecks?.length ?? 0) > 0
+          ? topic.guidedChecks!.length
+          : (topic.quickPopCheck ? 1 : 0) + (topic.writtenCheck ? 1 : 0);
+      if (guidedCheckCount < 2) {
+        violations.push(
+          `[${base}.guidedChecks] Topic "${topic.title}" needs 2–8 adaptive checks covering its steps/sections (mix MCQs and written 'explain why' questions as needed).`
+        );
+      }
+
+      for (const sNum of topic.slideNumbers) {
+        if (sNum < 1 || sNum > maxSlide) {
+          violations.push(
+            `[${base}.slideNumbers] Slide number ${sNum} is out of valid range 1..${maxSlide}.`
+          );
+        }
+      }
+      continue;
+    }
+
     const introducedNodes = new Set<string>();
     let totalNodes = 0;
     let nodesWithSublabel = 0;
     let stepsWithWrittenNotes = 0;
+    let hasWorkedExample = false;
+    let hasRichSketch = false;
+    let topicHasWorkedDigits = false;
 
     for (let sIdx = 0; sIdx < topic.steps.length; sIdx++) {
       const step = topic.steps[sIdx];
       if ((step.boardNotes?.length ?? 0) > 0) {
         stepsWithWrittenNotes++;
+      }
+      const forbidden = step.spokenLine
+        ? findForbiddenTutorNarration(step.spokenLine)
+        : null;
+      if (forbidden) {
+        violations.push(
+          `[${base}.steps[${sIdx}]] spokenLine narrates pen actions ("${forbidden}"). Teach the IDEA, never describe drawing. Rewrite without meta-drawing phrases.`
+        );
+      }
+      const wordCount = step.spokenLine
+        ? step.spokenLine.trim().split(/\s+/).filter(Boolean).length
+        : 0;
+      if (wordCount > 0 && (wordCount < 55 || wordCount > 130)) {
+        violations.push(
+          `[${base}.steps[${sIdx}]] spokenLine is ${wordCount} words; keep 70–110 words so voice + pen stay parallel.`
+        );
+      }
+      // Voice must BE the explanation of the drawing: board text grounded in voice
+      if (step.spokenLine) {
+        const boardTexts: string[] = [
+          ...(step.boardNotes ?? []).map((n) => n.text),
+          ...(step.nodes ?? []).flatMap((n) =>
+            n.sublabel ? [n.label, n.sublabel] : [n.label]
+          ),
+          ...(step.sketch?.title ? [step.sketch.title] : []),
+          ...(step.sketch?.labels ?? []).map((l) => l.text),
+          ...((step.sketch?.headers ?? []).join(" ") ? [step.sketch!.headers!.join(" ")] : []),
+          ...((step.sketch?.rows ?? []).flat(2) as string[]),
+          ...((step.sketch?.layers ?? []).map((l) => `${l.name} ${l.detail ?? ""}`)),
+          ...((step.sketch?.stages ?? []).map((s) => `${s.label} ${s.arrowLabel ?? ""}`)),
+          ...((step.sketch?.branches ?? []).map((b) => `${b.label} ${b.leaf ?? ""}`)),
+          ...((step.sketch?.events ?? []).map((e) => e.label)),
+        ].filter((t) => t && t.trim().length >= 4);
+        violations.push(
+          ...checkVoiceBoardAlignment(
+            step.spokenLine,
+            boardTexts.slice(0, 12),
+            `[${base}.steps[${sIdx}]]`
+          )
+        );
+        // Reverse: concrete voice terms (SUS/NPS/CSAT, numbers) must be ON the board
+        violations.push(
+          ...checkBoardCoversVoice(
+            step.spokenLine,
+            boardTexts,
+            `[${base}.steps[${sIdx}]]`
+          )
+        );
+        // Placeholder junk (Item A, Key behavior, —) is never allowed on the board
+        for (const bt of boardTexts) {
+          const cells = String(bt)
+            .split(/[|,\n]/)
+            .map((c) => c.trim())
+            .filter(Boolean);
+          for (const cell of cells) {
+            if (cell.length <= 60 && findPlaceholderBoardText(cell)) {
+              violations.push(
+                `[${base}.steps[${sIdx}]] Board contains placeholder "${cell.slice(0, 40)}". Copy EXACT KPI names + values from the slides (e.g. Task Success, SUS, NPS) — never Item A / Key behavior / —.`
+              );
+              break;
+            }
+          }
+        }
+        // Concrete detail required: example note or workedExample with numbers
+        const hasExampleNote = (step.boardNotes ?? []).some(
+          (n) => n.kind === "example" && /\d/.test(n.text)
+        );
+        const hasWorkedNumbers =
+          step.workedExample != null &&
+          /\d/.test(
+            `${step.workedExample.given} ${step.workedExample.steps.map((s) => `${s.work} ${s.why}`).join(" ")} ${step.workedExample.finalAnswer}`
+          );
+        if (!hasExampleNote && !hasWorkedNumbers) {
+          violations.push(
+            `[${base}.steps[${sIdx}]] Missing concrete detail: include an "example" boardNote with real numbers/names (that the voice also says) or a workedExample with numbers. Generic definitions alone are not enough.`
+          );
+        }
+      }
+      if (step.workedExample && step.workedExample.steps.length > 0) {
+        hasWorkedExample = true;
+        const workedText =
+          `${step.workedExample.given} ${step.workedExample.steps.map((s) => `${s.stepLabel} ${s.work} ${s.why}`).join(" ")} ${step.workedExample.finalAnswer}`;
+        if (/\d/.test(workedText)) topicHasWorkedDigits = true;
+        // A worked example must SHOW every step: ≥2 solving steps, each with work.
+        if (step.workedExample.steps.length < 2) {
+          violations.push(
+            `[${base}.steps[${sIdx}]] workedExample has only ${step.workedExample.steps.length} solving step(s). Show the FULL solution: 2–4 numbered steps, each with exact work AND plain-English why — never jump to the answer.`
+          );
+        }
+        for (let wIdx = 0; wIdx < step.workedExample.steps.length; wIdx++) {
+          const ws = step.workedExample.steps[wIdx];
+          if (!ws.work || ws.work.trim().length < 3) {
+            violations.push(
+              `[${base}.steps[${sIdx}].workedExample.steps[${wIdx}]] Empty "work". Write the exact numbers/formula line the pen draws for this step.`
+            );
+          }
+        }
+        if (opts.studyHasNumbers && !/\d/.test(workedText)) {
+          violations.push(
+            `[${base}.steps[${sIdx}]] The slides contain real numbers/calculations but this workedExample has no digits. Solve with the slide's ACTUAL numbers step by step (show every arithmetic line).`
+          );
+        }
+      }
+      if (step.sketch) {
+        hasRichSketch = true;
       }
       for (const node of step.nodes) {
         if (!introducedNodes.has(node.id)) {
@@ -550,9 +1201,27 @@ export function checkExcalidrawPlanInvariants(
           if (node.sublabel && node.sublabel.trim().length >= 8) {
             nodesWithSublabel++;
           }
+          // Every visible label must mean something: no placeholders, no
+          // shorthand ("Def:"), no single vague words ("Use").
+          for (const labelText of [node.label, node.sublabel ?? ""]) {
+            if (!labelText.trim()) continue;
+            if (labelText.length <= 70 && findPlaceholderBoardText(labelText)) {
+              violations.push(
+                `[${base}.steps[${sIdx}]] Node label "${labelText.slice(0, 50)}" is placeholder/shorthand. Write full plain words exactly as the voice says them.`
+              );
+              break;
+            }
+          }
         }
       }
 
+      // Super-simple boards: max 2 short connectors per step. Long cross-band
+      // arrows are dropped by the renderer — keep only adjacent-box links.
+      if (step.edges.length > 2) {
+        violations.push(
+          `[${base}.steps[${sIdx}]] Too many arrows (${step.edges.length}). Keep max 2 short connectors between adjacent boxes in the SAME step — never long cross-band lines.`
+        );
+      }
       for (const edge of step.edges) {
         if (!introducedNodes.has(edge.from) || !introducedNodes.has(edge.to)) {
           violations.push(
@@ -564,7 +1233,23 @@ export function checkExcalidrawPlanInvariants(
 
     if (stepsWithWrittenNotes === 0) {
       violations.push(
-        `[${base}] None of the steps include boardNotes[]. Add 2–4 clear, complete handwritten boardNotes per step so the Tutor's Notes paper section explains what you say aloud.`
+        `[${base}] None of the steps include boardNotes[]. Add 3–6 clear, complete handwritten boardNotes per step so the Mentor Explanation lane explains everything you say aloud.`
+      );
+    }
+
+    if (!hasWorkedExample) {
+      violations.push(
+        `[${base}] Topic "${topic.title}" is missing a step-by-step workedExample. Add a concrete workedExample (problemTitle, given, 2–4 steps with work + why, finalAnswer) to one step so the student learns HOW to solve problems.`
+      );
+    } else if (opts.studyHasNumbers && !topicHasWorkedDigits) {
+      violations.push(
+        `[${base}] Topic "${topic.title}": the slides show real numbers/calculations but no workedExample computes them. Add a workedExample that solves the slide's calculation (e.g. how to compute SUS/NPS from responses) showing EVERY arithmetic step.`
+      );
+    }
+
+    if (!hasRichSketch) {
+      violations.push(
+        `[${base}] Topic "${topic.title}" only uses plain boxes (no visual sketch). Add at least 1 rich lecture sketch (graph_plot, memory_cells, layered_stack, mini_table, cycle_loop, tree_diagram, signal_timeline, or custom_drawing) on a step.`
       );
     }
 
@@ -664,6 +1349,47 @@ function normalizeWrittenCheck(
   };
 }
 
+function normalizeGuidedChecks(
+  rawTopic: ExcalidrawTopicSpec,
+  title: string,
+  guidedCheckPrompt: string,
+  keyCriteria: string[]
+): GuidedCheckItem[] {
+  const checks: GuidedCheckItem[] = [];
+
+  for (const item of rawTopic.guidedChecks ?? []) {
+    if (item.kind === "mcq") {
+      const normalized = normalizeQuickPopCheck(item);
+      if (normalized) checks.push({ ...normalized, kind: "mcq" });
+    } else if (item.kind === "written") {
+      const normalized = normalizeWrittenCheck(
+        item,
+        title,
+        guidedCheckPrompt,
+        keyCriteria
+      );
+      checks.push({ ...normalized, kind: "written" });
+    }
+  }
+
+  // Backward compatibility: old cached plans only have one MCQ + one written.
+  if (checks.length === 0) {
+    const mcq = normalizeQuickPopCheck(rawTopic.quickPopCheck);
+    if (mcq) checks.push({ ...mcq, kind: "mcq" });
+    checks.push({
+      ...normalizeWrittenCheck(
+        rawTopic.writtenCheck,
+        title,
+        guidedCheckPrompt,
+        keyCriteria
+      ),
+      kind: "written",
+    });
+  }
+
+  return checks.slice(0, 8);
+}
+
 function pickAlternatePattern(
   topic: ExcalidrawTopicSpec,
   index: number
@@ -753,11 +1479,41 @@ function sanitizeTopic(
   for (let sIdx = 0; sIdx < rawSteps.length; sIdx++) {
     const rawStep = rawSteps[sIdx];
     const stepId = `t${topicNumber}_s${sIdx + 1}`;
+
+    // Beat-native step sanitization (v8_mentor_beats)
+    const rawBeats = (rawStep.beats ?? []).slice(
+      0,
+      EXCALIDRAW_LIMITS.MAX_BEATS_PER_STEP
+    );
+    const sanitizedBeats: ExcalidrawStepBeatSpec[] = rawBeats
+      .map((rawBeat, bIdx): ExcalidrawStepBeatSpec | null => {
+        const cleanSay = truncateText(
+          sanitizeTutorSpokenLine(sanitizeHandwrittenMath(rawBeat.say || "")),
+          EXCALIDRAW_LIMITS.MAX_BEAT_SAY_LENGTH
+        );
+        if (!cleanSay) return null;
+        return {
+          beatId: `${stepId}_b${bIdx + 1}`,
+          say: cleanSay,
+          draw: sanitizeBeatDraw(rawBeat.draw),
+          ...(rawBeat.alsoMark ? { alsoMark: rawBeat.alsoMark } : {}),
+          ...(rawBeat.mood ? { mood: rawBeat.mood } : {}),
+        };
+      })
+      .filter((b): b is ExcalidrawStepBeatSpec => Boolean(b));
+
     const spokenLine =
-      truncateText(
-        sanitizeHandwrittenMath(rawStep.spokenLine || ""),
-        EXCALIDRAW_LIMITS.MAX_SPOKEN_LINE_LENGTH
-      ) || `Let's map out step ${sIdx + 1} of ${title}.`;
+      sanitizedBeats.length > 0
+        ? truncateText(
+            sanitizedBeats.map((b) => b.say).join(" "),
+            EXCALIDRAW_LIMITS.MAX_SPOKEN_LINE_LENGTH
+          )
+        : truncateText(
+            sanitizeTutorSpokenLine(
+              sanitizeHandwrittenMath(rawStep.spokenLine || "")
+            ),
+            EXCALIDRAW_LIMITS.MAX_SPOKEN_LINE_LENGTH
+          ) || `Let's map out step ${sIdx + 1} of ${title}.`;
 
     const keptNodes: ExcalidrawNodeSpec[] = [];
     for (const rawNode of rawStep.nodes ?? []) {
@@ -871,10 +1627,17 @@ function sanitizeTopic(
     const seenBoardNoteKeys = new Set<string>();
     const keptBoardNotes = (rawStep.boardNotes ?? [])
       .map((bn) => {
-        const cleanText = truncateText(
+        let cleanText = truncateText(
           sanitizeHandwrittenMath(bn.text || ""),
           EXCALIDRAW_LIMITS.MAX_BOARD_NOTE_LENGTH
         );
+        // Expand tutor shorthand into full spoken words (pen writes what the mouth says).
+        cleanText = cleanText
+          .replace(/^\s*def\s*[:.]\s*/i, "")
+          .replace(/^\s*att\s*[:.]\s*/i, "Attitudinal: ")
+          .replace(/^\s*behav\s*[:.]\s*/i, "Behavioral: ")
+          .replace(/\bw\/o\b/gi, "without")
+          .replace(/\bw\/\b/gi, "with");
         if (!cleanText || cleanText.length < 4) return null;
         const key = cleanText.toLowerCase();
         if (seenBoardNoteKeys.has(key)) return null;
@@ -887,23 +1650,73 @@ function sanitizeTopic(
       .filter((bn): bn is NonNullable<typeof bn> => Boolean(bn))
       .slice(0, EXCALIDRAW_LIMITS.MAX_BOARD_NOTES_PER_STEP);
 
+    const cleanSketch = rawStep.sketch
+      ? {
+          ...rawStep.sketch,
+          title:
+            truncateText(sanitizeHandwrittenMath(rawStep.sketch.title), 88) ||
+            "Concept Sketch",
+        }
+      : undefined;
+
+    const cleanWorkedExample =
+      rawStep.workedExample && rawStep.workedExample.steps.length > 0
+        ? {
+            problemTitle:
+              truncateText(
+                sanitizeHandwrittenMath(rawStep.workedExample.problemTitle),
+                110
+              ) || "Worked Example",
+            given: truncateText(
+              sanitizeHandwrittenMath(rawStep.workedExample.given),
+              220
+            ),
+            steps: rawStep.workedExample.steps.slice(0, 5).map((st, idx) => ({
+              stepLabel:
+                truncateText(sanitizeHandwrittenMath(st.stepLabel), 72) ||
+                `Step ${idx + 1}`,
+              work: truncateText(sanitizeHandwrittenMath(st.work), 190),
+              why: truncateText(sanitizeHandwrittenMath(st.why), 190),
+            })),
+            finalAnswer: truncateText(
+              sanitizeHandwrittenMath(rawStep.workedExample.finalAnswer),
+              190
+            ),
+          }
+        : undefined;
+
     // Drop completely empty intermediate steps if we already have steps
     if (
+      sanitizedBeats.length === 0 &&
       keptNodes.length === 0 &&
       keptEdges.length === 0 &&
       keptPencilMarks.length === 0 &&
       keptHandwrittenNotes.length === 0 &&
       keptBoardNotes.length === 0 &&
+      !cleanSketch &&
+      !cleanWorkedExample &&
       sanitizedSteps.length >= EXCALIDRAW_LIMITS.MIN_STEPS_PER_TOPIC
     ) {
       continue;
     }
 
+    const clampedStepSlides =
+      rawStep.slideNumbers && rawStep.slideNumbers.length > 0
+        ? Array.from(
+            new Set(rawStep.slideNumbers.map((s) => clampInt(s, 1, maxSlide)))
+          ).sort((a, b) => a - b)
+        : undefined;
+
     sanitizedSteps.push({
       stepId,
       ...(cleanStepTitle ? { title: cleanStepTitle } : {}),
+      ...(rawStep.sceneType ? { sceneType: rawStep.sceneType } : {}),
+      ...(clampedStepSlides ? { slideNumbers: clampedStepSlides } : {}),
+      ...(sanitizedBeats.length > 0 ? { beats: sanitizedBeats } : {}),
       spokenLine,
       ...(keptBoardNotes.length > 0 ? { boardNotes: keptBoardNotes } : {}),
+      ...(cleanSketch ? { sketch: cleanSketch } : {}),
+      ...(cleanWorkedExample ? { workedExample: cleanWorkedExample } : {}),
       almyMood: rawStep.almyMood,
       nodes: keptNodes,
       edges: keptEdges,
@@ -914,8 +1727,12 @@ function sanitizeTopic(
     });
   }
 
-  // Guarantee at least MIN_NODES_PER_TOPIC (2) nodes and MIN_STEPS_PER_TOPIC (2) steps
-  if (nodeCounter < EXCALIDRAW_LIMITS.MIN_NODES_PER_TOPIC) {
+  const hasBeatSteps = sanitizedSteps.some(
+    (s) => Array.isArray(s.beats) && s.beats.length > 0
+  );
+
+  // Guarantee at least MIN_NODES_PER_TOPIC (2) nodes for legacy non-beat plans
+  if (!hasBeatSteps && nodeCounter < EXCALIDRAW_LIMITS.MIN_NODES_PER_TOPIC) {
     if (sanitizedSteps.length === 0) {
       sanitizedSteps.push({
         stepId: `t${topicNumber}_s1`,
@@ -1042,6 +1859,13 @@ function sanitizeTopic(
     }
   }
 
+  const normalizedGuidedChecks = normalizeGuidedChecks(
+    rawTopic,
+    title,
+    guidedCheckPrompt,
+    cleanedCriteria
+  );
+
   return {
     topicNumber,
     title,
@@ -1051,6 +1875,7 @@ function sanitizeTopic(
     guidedCheckPrompt,
     teachBackPrompt,
     keyCriteria: cleanedCriteria,
+    guidedChecks: normalizedGuidedChecks,
     quickPopCheck: normalizeQuickPopCheck(rawTopic.quickPopCheck),
     writtenCheck: normalizeWrittenCheck(
       rawTopic.writtenCheck,

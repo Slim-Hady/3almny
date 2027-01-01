@@ -1,13 +1,17 @@
 "use client";
 
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   Captions,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Hand,
   HelpCircle,
   Pause,
+  PenTool,
   Play,
   RotateCcw,
   Volume2,
@@ -19,6 +23,10 @@ import {
   type SpeechPlaybackRate,
   type TutorVoiceId,
 } from "@/lib/excalidraw/speech";
+import {
+  buildCaptionCueTimeline,
+  splitCaptionCues,
+} from "@/lib/excalidraw/caption";
 
 export interface ExcalidrawCaptionBarProps {
   mode: "LIVE_TUTOR" | "GUIDED_CHECK";
@@ -29,6 +37,14 @@ export interface ExcalidrawCaptionBarProps {
   totalStepsInTopic: number;
   isPlaying: boolean;
   voiceStatus?: TutorVoiceStatus;
+  /** 0..1 playback progress synced directly to Andrew's live audio for word highlighting. */
+  speechProgress?: number;
+  /** 0..1 progress INSIDE the current beat (drives cue splitting + karaoke). */
+  beatSpeechProgress?: number;
+  /** Live pen activity label shown alongside SPEAKING (e.g. "Drawing lecture sketch..."). */
+  penPhaseLabel?: string;
+  /** Live beat counter synced 1-to-1 with whiteboard drawing beats (e.g. Beat 2/5). */
+  beatProgress?: { current: number; total: number } | null;
   isMuted: boolean;
   showCaptions: boolean;
   rate: SpeechPlaybackRate;
@@ -56,6 +72,10 @@ export function ExcalidrawCaptionBar({
   totalStepsInTopic,
   isPlaying,
   voiceStatus = "idle",
+  speechProgress = 0,
+  beatSpeechProgress,
+  penPhaseLabel,
+  beatProgress = null,
   isMuted,
   showCaptions,
   rate,
@@ -74,16 +94,78 @@ export function ExcalidrawCaptionBar({
   onOpenGuidedCheck,
 }: ExcalidrawCaptionBarProps) {
   const prefersReduced = useReducedMotion();
+  const [expanded, setExpanded] = useState(false);
+  const activeWordRef = useRef<HTMLSpanElement | null>(null);
+
   // Always keep captions visible when muted so silent learners never miss an explanation
   const captionsVisible = showCaptions || isMuted;
   const topicCode = String(Math.max(1, topicNumber)).padStart(2, "0");
+
+  // Split the FULL spoken beat into short cues — never hide words the tutor says.
+  const cueTimeline = useMemo(() => {
+    const cues = splitCaptionCues(captionText, 8);
+    return buildCaptionCueTimeline(cues);
+  }, [captionText]);
+
+  const wordProgress = Math.max(
+    0,
+    Math.min(1, beatSpeechProgress ?? speechProgress)
+  );
+
+  const isLiveHighlight =
+    voiceStatus === "speaking" &&
+    wordProgress > 0 &&
+    wordProgress < 0.995 &&
+    cueTimeline.cues.length > 0;
+
+  const activeCueIdx = useMemo(() => {
+    const idx = cueTimeline.ends.findIndex((end) => wordProgress <= end);
+    return idx === -1 ? Math.max(0, cueTimeline.cues.length - 1) : idx;
+  }, [cueTimeline, wordProgress]);
+
+  const activeCue = cueTimeline.cues[activeCueIdx] ?? "";
+  const cueWords = activeCue.split(" ").filter(Boolean);
+  const activeWordIdx = useMemo(() => {
+    if (!isLiveHighlight || cueWords.length === 0) return -1;
+    const cueStartFrac =
+      activeCueIdx === 0 ? 0 : cueTimeline.ends[activeCueIdx - 1] ?? 0;
+    const cueEndFrac = cueTimeline.ends[activeCueIdx] ?? 1;
+    const span = Math.max(0.0001, cueEndFrac - cueStartFrac);
+    const local = Math.max(0, Math.min(0.999, (wordProgress - cueStartFrac) / span));
+    return Math.min(cueWords.length - 1, Math.floor(local * cueWords.length));
+  }, [activeCueIdx, cueTimeline.ends, cueWords.length, isLiveHighlight, wordProgress]);
+
+  const visibleCueIndices = useMemo(() => {
+    if (expanded) return cueTimeline.cues.map((_, idx) => idx);
+    if (cueTimeline.cues.length <= 3) {
+      return cueTimeline.cues.map((_, idx) => idx);
+    }
+    const start = Math.max(
+      0,
+      Math.min(activeCueIdx - 1, cueTimeline.cues.length - 3)
+    );
+    return [start, start + 1, start + 2];
+  }, [activeCueIdx, cueTimeline.cues, expanded]);
+
+  // Smoothly keep the currently spoken cue/word visible inside the caption box
+  useEffect(() => {
+    if (!activeWordRef.current) return;
+    activeWordRef.current.scrollIntoView({
+      block: "nearest",
+      behavior: prefersReduced ? "auto" : "smooth",
+    });
+  }, [activeCueIdx, activeWordIdx, prefersReduced]);
+
+  const isLongCaption =
+    cueTimeline.cues.length > 2 || captionText.length > 220;
+  const clampedProgress = Math.max(0, Math.min(1, speechProgress));
 
   return (
     <div
       data-testid="excalidraw-caption-bar"
       className="flex flex-col gap-2 border-t-2 border-[#18181B] bg-[#FFFDF8] px-3 py-2.5 sm:px-4"
     >
-      {/* YouTube-Style High-Contrast CC Subtitle Box (supports rich 3-4 sentence explanations) */}
+      {/* Live Word-Highlighted Mentor Spoken Transcript Box */}
       <AnimatePresence mode="wait">
         {captionsVisible && captionText ? (
           <motion.div
@@ -93,31 +175,123 @@ export function ExcalidrawCaptionBar({
             exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -4 }}
             transition={{ duration: 0.16 }}
             data-testid="excalidraw-cc-pill"
-            className="mx-auto max-h-24 w-full max-w-5xl overflow-y-auto rounded-lg border-2 border-[#18181B] bg-[#232326] px-3.5 py-2 text-left shadow-[2px_2px_0px_#18181B] sm:text-center"
+            className="relative mx-auto w-full max-w-5xl overflow-hidden rounded-lg border-2 border-[#18181B] bg-[#232326] shadow-[2px_2px_0px_#18181B]"
           >
-            <p className="font-sans text-xs leading-relaxed font-medium text-[#FAF6EE] sm:text-[13px]">
-              <span className="mr-2 inline-block rounded-[3px] bg-[#F4D37B] px-1.5 py-0.5 align-middle font-mono text-[9.5px] font-bold text-[#18181B]">
-                CC
-              </span>
-              {voiceStatus === "preparing" ? (
-                <span
-                  data-testid="excalidraw-voice-status"
-                  className="mr-2 inline-flex items-center gap-1 rounded-[3px] bg-[#E86F51] px-1.5 py-0.5 align-middle font-mono text-[9.5px] font-bold text-[#FFFDF8]"
-                >
-                  <span className="inline-block h-1.5 w-1.5 animate-ping rounded-full bg-[#F4D37B]" />
-                  PREPARING VOICE...
+            {/* Status & Expand Header Strip */}
+            <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#1B1B1E] px-3 py-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-block rounded-[3px] bg-[#F4D37B] px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-[#18181B]">
+                  MENTOR TRANSCRIPT
                 </span>
-              ) : voiceStatus === "speaking" ? (
-                <span
-                  data-testid="excalidraw-voice-status"
-                  className="mr-2 inline-flex items-center gap-1 rounded-[3px] bg-[#B8E0A8] px-1.5 py-0.5 align-middle font-mono text-[9.5px] font-bold text-[#18181B]"
+                {voiceStatus === "preparing" ? (
+                  <span
+                    data-testid="excalidraw-voice-status"
+                    className="inline-flex items-center gap-1 rounded-[3px] bg-[#E86F51] px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-[#FFFDF8]"
+                  >
+                    <span className="inline-block h-1.5 w-1.5 animate-ping rounded-full bg-[#F4D37B]" />
+                    PREPARING VOICE...
+                  </span>
+                ) : voiceStatus === "speaking" ? (
+                  <span
+                    data-testid="excalidraw-voice-status"
+                    className="inline-flex items-center gap-1 rounded-[3px] bg-[#B8E0A8] px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-[#18181B]"
+                  >
+                    <Volume2 className="h-2.5 w-2.5" />
+                    SPEAKING
+                  </span>
+                ) : null}
+                {beatProgress &&
+                beatProgress.total > 1 &&
+                voiceStatus === "speaking" ? (
+                  <span
+                    data-testid="excalidraw-beat-progress"
+                    className="inline-flex items-center rounded-[3px] bg-[#DDD6FE] px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-[#18181B]"
+                  >
+                    BEAT {beatProgress.current}/{beatProgress.total}
+                  </span>
+                ) : null}
+                {penPhaseLabel && voiceStatus === "speaking" ? (
+                  <span className="hidden items-center gap-1 rounded-[3px] bg-white/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[#F4D37B] sm:inline-flex">
+                    <PenTool className="h-2.5 w-2.5" />
+                    {penPhaseLabel}
+                  </span>
+                ) : null}
+              </div>
+
+              {isLongCaption ? (
+                <button
+                  type="button"
+                  data-testid="excalidraw-cc-expand"
+                  onClick={() => setExpanded((e) => !e)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#F4D37B] transition-colors hover:bg-white/10"
                 >
-                  <Volume2 className="h-2.5 w-2.5" />
-                  SPEAKING
-                </span>
+                  {expanded ? (
+                    <>
+                      <span>Compact</span>
+                      <ChevronDown className="h-3 w-3" />
+                    </>
+                  ) : (
+                    <>
+                      <span>Expand</span>
+                      <ChevronUp className="h-3 w-3" />
+                    </>
+                  )}
+                </button>
               ) : null}
-              {captionText}
-            </p>
+            </div>
+
+            {/* Scrollable Spoken Explanation Text — split into short cues, word-highlighted live */}
+            <div
+              className={`${
+                expanded ? "max-h-56" : "max-h-28"
+              } overflow-y-auto px-3.5 py-2 text-left transition-[max-height] duration-200`}
+            >
+              <div className="space-y-1">
+                {visibleCueIndices.map((idx) => {
+                  const cue = cueTimeline.cues[idx] ?? "";
+                  const isActive = idx === activeCueIdx;
+                  const words = cue.split(" ").filter(Boolean);
+                  return (
+                    <p
+                      key={`${idx}-${cue}`}
+                      className={`font-sans text-[13px] leading-relaxed font-medium sm:text-[13.5px] ${
+                        isActive ? "text-[#FAF6EE]" : "text-[#FAF6EE]/45"
+                      }`}
+                    >
+                      {isActive && isLiveHighlight
+                        ? words.map((word, wi) => {
+                            const isCurrent = wi === activeWordIdx;
+                            return (
+                              <span
+                                key={`${wi}-${word}`}
+                                ref={isCurrent ? activeWordRef : undefined}
+                                className={
+                                  isCurrent
+                                    ? "rounded-[3px] bg-[#F4D37B] px-1 py-0.5 font-semibold text-[#18181B]"
+                                    : "text-[#FAF6EE]"
+                                }
+                              >
+                                {word}
+                                {wi < words.length - 1 ? " " : ""}
+                              </span>
+                            );
+                          })
+                        : cue}
+                    </p>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Live Speech Progress Hairline */}
+            {voiceStatus === "speaking" ? (
+              <div className="h-1 w-full bg-white/10">
+                <div
+                  className="h-full bg-[#F4D37B] transition-[width] duration-100 ease-linear"
+                  style={{ width: `${Math.round(clampedProgress * 100)}%` }}
+                />
+              </div>
+            ) : null}
           </motion.div>
         ) : null}
       </AnimatePresence>
@@ -154,12 +328,12 @@ export function ExcalidrawCaptionBar({
             data-testid="excalidraw-prev-step"
             disabled={!canPrev}
             onClick={onPrevStep}
-            aria-label="Previous step"
-            title="Previous step"
+            aria-label="Previous beat"
+            title="Previous beat"
             className="btn-tactile rounded-lg bg-[#FAF6EE] px-2.5 py-1.5 font-mono text-xs font-bold text-[#18181B]"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Prev</span>
+            <span className="hidden sm:inline">Prev beat</span>
           </button>
 
           <button
@@ -167,11 +341,11 @@ export function ExcalidrawCaptionBar({
             data-testid="excalidraw-next-step"
             disabled={!canNext}
             onClick={onNextStep}
-            aria-label="Next step"
-            title="Next step"
+            aria-label="Next beat"
+            title="Next beat"
             className="btn-tactile rounded-lg bg-[#FAF6EE] px-2.5 py-1.5 font-mono text-xs font-bold text-[#18181B]"
           >
-            <span className="hidden sm:inline">Next</span>
+            <span className="hidden sm:inline">Next beat</span>
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
 

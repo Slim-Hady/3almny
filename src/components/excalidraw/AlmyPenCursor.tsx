@@ -17,127 +17,189 @@ export interface AlmyPenCursorProps {
 }
 
 /**
- * Tactile 3almny Mentor Pen / Highlighter Cursor rendered directly over the
- * Excalidraw canvas at the exact projected viewport coordinates of the stroke
- * or word currently being drawn. Uses pure GPU `translate3d` for 60fps smoothness.
+ * Compact 3almny mentor marker.
+ *
+ * The nib tip is anchored at exact viewport coordinate (0, 0), so the visible
+ * tip always touches the ink that Excalidraw is currently revealing. The old
+ * large illustrated pen was visually noisy and made small cursor offsets feel
+ * much worse; this slim marker keeps the eye on the board.
  */
 export function AlmyPenCursor({ cursor }: AlmyPenCursorProps) {
   const prefersReduced = useReducedMotion();
 
   if (!cursor) return null;
 
+  const accentColor =
+    cursor.color && cursor.color !== "transparent" ? cursor.color : "#E86F51";
   const isHighlighter = cursor.mode === "highlight";
-  const accentColor = cursor.color || "#E86F51";
+  const isPointer = cursor.mode === "point";
+  const isWriting = cursor.mode === "write";
+
+  if (isPointer) {
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0 left-0 z-25 will-change-transform"
+        style={{
+          transform: `translate3d(${Math.round(cursor.x)}px, ${Math.round(cursor.y)}px, 0)`,
+          transition: prefersReduced
+            ? "none"
+            : "transform 120ms cubic-bezier(0.22, 1, 0.36, 1)",
+        }}
+      >
+        <span
+          className={
+            prefersReduced
+              ? "absolute -top-[14px] -left-[14px] block h-[28px] w-[28px] rounded-full border-2"
+              : "absolute -top-[14px] -left-[14px] block h-[28px] w-[28px] animate-ping rounded-full border-2"
+          }
+          style={{
+            borderColor: accentColor,
+            backgroundColor: `${accentColor}22`,
+            animationDuration: "1.4s",
+          }}
+        />
+        <span
+          data-testid="almy-pen-cursor"
+          className="absolute -top-[6px] -left-[6px] block h-[12px] w-[12px] rounded-full border-2 border-[#FFFDF8]"
+          style={{
+            backgroundColor: accentColor,
+            boxShadow: `0 0 10px ${accentColor}, 0 1px 3px rgba(24,24,27,0.45)`,
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div
-      data-testid="almy-pen-cursor"
       aria-hidden="true"
       className="pointer-events-none absolute top-0 left-0 z-25 will-change-transform"
       style={{
         transform: `translate3d(${Math.round(cursor.x)}px, ${Math.round(cursor.y)}px, 0)`,
-        transition: prefersReduced ? "none" : "transform 45ms linear",
+        transition: prefersReduced ? "none" : "transform 28ms linear",
       }}
     >
-      {/* Subtle ink contact dot right at (0, 0) where nib touches paper */}
+      {/* Ink-contact glow at the nib tip (0, 0) */}
       <span
-        className="absolute -top-1.5 -left-1.5 block h-3 w-3 rounded-full"
+        className="absolute rounded-full"
         style={{
+          left: isHighlighter ? -8 : -5,
+          top: isHighlighter ? -8 : -5,
+          width: isHighlighter ? 16 : 10,
+          height: isHighlighter ? 16 : 10,
           backgroundColor: accentColor,
-          opacity: cursor.active ? (isHighlighter ? 0.45 : 0.35) : 0.15,
-          transform: cursor.active ? "scale(1.25)" : "scale(0.8)",
-          transition: "transform 120ms ease, opacity 120ms ease",
+          opacity: cursor.active ? 0.42 : 0.16,
+          transform: cursor.active ? "scale(1)" : "scale(0.6)",
+          transition: "transform 100ms ease, opacity 100ms ease",
+          filter: "blur(2px)",
         }}
       />
 
-      {/* Hand-crafted tactile felt-tip mentor pen / highlighter SVG (nib tip sits at 0,0) */}
-      <svg
-        width="44"
-        height="44"
-        viewBox="0 0 44 44"
-        fill="none"
-        className="block -translate-y-[42px] drop-shadow-[2px_3px_0px_rgba(24,24,27,0.28)]"
+      <div
+        data-testid="almy-pen-cursor"
+        className="absolute"
         style={{
-          transformOrigin: "0px 42px",
-          transform:
-            !prefersReduced && cursor.active
-              ? "translateY(-42px) rotate(-3deg)"
-              : "translateY(-42px) rotate(0deg)",
-          transition: "transform 90ms ease-out",
+          left: -2,
+          top: -34,
+          width: 36,
+          height: 36,
+          transformOrigin: "2px 34px",
+          transform: cursor.active
+            ? isWriting
+              ? "rotate(-3deg) scale(1)"
+              : "rotate(-1deg) scale(1)"
+            : "rotate(7deg) translateY(-3px) scale(0.94)",
+          transition: prefersReduced
+            ? "none"
+            : "transform 110ms cubic-bezier(0.22, 1, 0.36, 1)",
+          filter: "drop-shadow(1px 3px 2px rgba(24,24,27,0.25))",
         }}
       >
-        {isHighlighter ? (
-          <>
-            {/* Chisel highlighter body */}
-            <path
-              d="M2 42 L9 31 L30 10 C32 8 36 8 38 10 L40 12 C42 14 42 18 40 20 L19 41 L2 42 Z"
-              fill="#FFFDF8"
-              stroke="#18181B"
-              strokeWidth="2.2"
-              strokeLinejoin="round"
-            />
-            <path
-              d="M15 25 L29 11 L39 21 L25 35 Z"
-              fill={accentColor}
-              stroke="#18181B"
-              strokeWidth="1.8"
-            />
-            {/* Chisel felt tip */}
-            <path
-              d="M1 42 L7 33 L13 39 L4 43 Z"
-              fill={accentColor}
-              stroke="#18181B"
-              strokeWidth="1.8"
-              strokeLinejoin="round"
-            />
-          </>
-        ) : (
-          <>
-            {/* Mentor fountain / felt-tip pen barrel */}
-            <path
-              d="M11 33 L32 12 C34 10 37 10 39 12 C41 14 41 17 39 19 L18 40 L11 33 Z"
-              fill="#FFFDF8"
-              stroke="#18181B"
-              strokeWidth="2.2"
-              strokeLinejoin="round"
-            />
-            {/* Colored ink grip band */}
-            <path
-              d="M14 30 L27 17 L34 24 L21 37 Z"
-              fill={accentColor}
-              stroke="#18181B"
-              strokeWidth="1.8"
-              strokeLinejoin="round"
-            />
-            {/* Pen cap clip accent */}
-            <path
-              d="M29 15 L35 9"
-              stroke="#18181B"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-            {/* Tapered cone + ink nib touching (1, 42) */}
-            <path
-              d="M2 42 L11 33 L18 40 L2 42 Z"
-              fill="#FAF6EE"
-              stroke="#18181B"
-              strokeWidth="2"
-              strokeLinejoin="round"
-            />
-            <circle cx="3.5" cy="40.5" r="2.2" fill={accentColor} />
-          </>
-        )}
-      </svg>
-
-      {/* Compact live mentor action pill beside the pen */}
-      <div
-        className="absolute -top-11 left-9 inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-[#18181B] bg-[#FFFDF8]/95 px-2.5 py-0.5 font-mono text-[10px] font-bold whitespace-nowrap text-[#18181B] shadow-[2px_2px_0px_#18181B]"
-      >
-        <span
-          className="inline-block h-2 w-2 rounded-full border border-[#18181B]"
-          style={{ backgroundColor: accentColor }}
-        />
-        <span>{cursor.phaseLabel}</span>
+        <svg
+          width="36"
+          height="36"
+          viewBox="0 0 36 36"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          {isHighlighter ? (
+            <>
+              {/* Broad chisel highlighter nib at (2, 34) */}
+              <path
+                d="M2 34L7.5 25L14 31L4 35.5L2 34Z"
+                fill={accentColor}
+                stroke="#18181B"
+                strokeWidth="1.6"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M7.5 25L12 19L19 26L14 31L7.5 25Z"
+                fill="#232326"
+                stroke="#18181B"
+                strokeWidth="1.7"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M12 19L28 6.5L31.5 10L16 26L12 19Z"
+                fill="#FFFDF8"
+                stroke="#18181B"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M16 22L28 10L30.5 12.5L19 25L16 22Z"
+                fill={accentColor}
+                stroke="#18181B"
+                strokeWidth="1.4"
+                strokeLinejoin="round"
+              />
+            </>
+          ) : (
+            <>
+              {/* Fine-liner nib at (2, 34) */}
+              <path
+                d="M2 34L6.5 26.5L10.5 30.5L2 34Z"
+                fill={accentColor}
+                stroke="#18181B"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+              />
+              {/* Metal cone */}
+              <path
+                d="M6.5 26.5L11 21L16 26L10.5 30.5L6.5 26.5Z"
+                fill="#E8E0D0"
+                stroke="#18181B"
+                strokeWidth="1.7"
+                strokeLinejoin="round"
+              />
+              {/* Slim dark barrel */}
+              <path
+                d="M11 21L28 5.5C29.3 4.3 31.4 4.3 32.6 5.5C33.8 6.7 33.8 8.8 32.6 10L16 26L11 21Z"
+                fill="#232326"
+                stroke="#18181B"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+              />
+              {/* Ink-color band */}
+              <path
+                d="M15 21L27.5 8.5L30.5 11.5L18 24L15 21Z"
+                fill={accentColor}
+                stroke="#18181B"
+                strokeWidth="1.3"
+                strokeLinejoin="round"
+              />
+              {/* Clip */}
+              <path
+                d="M27 10L23 14"
+                stroke="#FAF6EE"
+                strokeWidth="1.3"
+                strokeLinecap="round"
+                strokeOpacity="0.75"
+              />
+            </>
+          )}
+        </svg>
       </div>
     </div>
   );

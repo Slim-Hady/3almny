@@ -197,7 +197,7 @@ export function AlmyLiveTutorOverlay({
           ? { duration: 0 }
           : { type: "spring", stiffness: 210, damping: 24 }
       }
-      className="pointer-events-none absolute z-20 flex h-[54px] w-[54px] items-center justify-center"
+      className="pointer-events-none absolute z-20 flex h-[44px] w-[44px] items-center justify-center"
     >
       {/* Chalk-dust pixel burst particles beside the drawn element */}
       <AnimatePresence>
@@ -257,7 +257,7 @@ export function AlmyLiveTutorOverlay({
         }
         className="drop-shadow-[0_3px_2px_rgba(24,24,27,0.24)]"
       >
-        <AlmyPixelSprite size={48} mood={spriteMood} />
+        <AlmyPixelSprite size={38} mood={spriteMood} />
       </motion.div>
     </motion.div>
   ) : null;

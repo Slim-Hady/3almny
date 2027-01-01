@@ -1,9 +1,12 @@
 import {
   EXCALIDRAW_PALETTE,
+  type AlmyStageMood,
+  type BoardBounds,
+  type CompiledBeatSlice,
   type CompiledExcalidrawElement,
 } from "@/lib/excalidraw/types";
 
-export type PenToolMode = "sketch" | "write" | "highlight" | "arrow";
+export type PenToolMode = "sketch" | "write" | "highlight" | "arrow" | "point";
 export type PenActiveZone = "diagram" | "notes" | "margin";
 
 export interface PenTipState {
@@ -76,18 +79,14 @@ function resolvePenColor(el: CompiledExcalidrawElement): string {
  *   5. Unboxed handwritten diagram callouts (pointer -> text)
  *   6. Ruled Tutor's Notes section (step dot + heading -> handwritten lines)
  */
-export function buildPenDrawSequence(
-  rawElements: CompiledExcalidrawElement[],
-  options: {
-    rate?: number;
-    maxDurationMs?: number;
-  } = {}
-): PenDrawSequence {
-  if (rawElements.length === 0) {
-    return { segments: [], totalDurationMs: 0, notesStartMs: null };
-  }
-
-  const rate = Math.max(0.5, Math.min(2, options.rate ?? 1));
+/**
+ * Voice-mirroring pen order: heading -> core sketch -> supporting boxes/labels
+ * -> arrows -> notes -> worked example -> marks. Shared by full-step and
+ * per-beat sequences so chunking never reorders the choreography.
+ */
+export function orderElementsForPen(
+  rawElements: CompiledExcalidrawElement[]
+): CompiledExcalidrawElement[] {
   const byId = new Map<string, CompiledExcalidrawElement>();
   const boundTextByContainer = new Map<string, CompiledExcalidrawElement[]>();
 
@@ -114,17 +113,44 @@ export function buildPenDrawSequence(
     }
   };
 
-  // Bucket 1: Primary shapes, free_label nodes, outer Q&A/feedback cards
+  // Authentic Pen-and-Paper Private Mentor Choreography inside each Step Band.
+  // Order mirrors the voice: heading -> core sketch visual -> supporting boxes/labels
+  // -> arrows -> handwritten notes -> worked example -> emphasis marks.
+  // (Voice sentence 1 always names the sketch, so the sketch draws FIRST.)
+
+  // Bucket 0: Step heading & band badge (always written first!)
+  for (const el of rawElements) {
+    if (el.type === "text" && el.containerId) continue;
+    if (el.customData?.role === "notes_heading") pushWithBound(el);
+  }
+
+  // Bucket 0b: Subtle drop shadows & card backings FIRST so they sit cleanly underneath ink
+  for (const el of rawElements) {
+    if (el.type === "text" && el.containerId) continue;
+    if (el.customData?.role === "shadow") pushWithBound(el);
+  }
+
+  // Bucket 1: Rich real-lecture visual sketch FIRST (frame -> axes/cells -> curves/strokes -> labels)
+  for (const el of rawElements) {
+    if (el.type === "text" && el.containerId) continue;
+    if (el.customData?.role === "sketch") pushWithBound(el);
+  }
+
+  // Bucket 2: Primary shapes, free_label nodes, outer Q&A/feedback cards
   for (const el of rawElements) {
     if (el.type === "text" && el.containerId) continue;
     const role = el.customData?.role;
     if (
+      role === "shadow" ||
       role === "doodle" ||
+      role === "sketch" ||
+      role === "worked_example" ||
       role === "edge_label" ||
       role === "pencil_mark" ||
       role === "handwritten_note" ||
       role === "notes_heading" ||
-      role === "board_note"
+      role === "board_note" ||
+      role === "notes_paper"
     ) {
       continue;
     }
@@ -132,20 +158,23 @@ export function buildPenDrawSequence(
     pushWithBound(el);
   }
 
-  // Bucket 2: Doodles (freedraw mini-sketches)
+  // Bucket 3: Doodles (freedraw mini-sketches)
   for (const el of rawElements) {
     if (el.customData?.role === "doodle") pushWithBound(el);
   }
 
-  // Bucket 3: Structural lines, arrows, and detached arrow label pills
+  // Bucket 4: Structural lines, arrows, and detached arrow label pills
   for (const el of rawElements) {
     if (el.type === "text" && el.containerId) continue;
     const role = el.customData?.role;
     if (
+      role === "sketch" ||
+      role === "worked_example" ||
       role === "pencil_mark" ||
       role === "handwritten_note" ||
       role === "notes_heading" ||
-      role === "board_note"
+      role === "board_note" ||
+      role === "notes_paper"
     ) {
       continue;
     }
@@ -158,12 +187,15 @@ export function buildPenDrawSequence(
     if (el.customData?.role === "edge_label") pushWithBound(el);
   }
 
-  // Bucket 4: Pencil/highlighter marks
+  // Bucket 5: Right-lane handwritten mentor explanation notes (written right beside the sketch!)
   for (const el of rawElements) {
-    if (el.customData?.role === "pencil_mark") pushWithBound(el);
+    if (el.customData?.role === "notes_paper") pushWithBound(el);
+  }
+  for (const el of rawElements) {
+    if (el.customData?.role === "board_note") pushWithBound(el);
   }
 
-  // Bucket 5: Handwritten diagram callouts (pointer first, then text)
+  // Bucket 6: Handwritten diagram callouts (pointer first, then text)
   for (const el of rawElements) {
     if (el.customData?.role === "handwritten_note" && el.type === "freedraw") {
       pushWithBound(el);
@@ -173,18 +205,40 @@ export function buildPenDrawSequence(
     if (el.customData?.role === "handwritten_note") pushWithBound(el);
   }
 
-  // Bucket 6: Ruled Tutor's Notes heading & handwritten lines
+  // Bucket 7: Step-by-step Worked Example card (Given -> Step 1..N Work + Why -> Final Answer + flourish)
   for (const el of rawElements) {
-    if (el.customData?.role === "notes_heading") pushWithBound(el);
+    if (el.type === "text" && el.containerId) continue;
+    if (el.customData?.role === "worked_example") pushWithBound(el);
   }
+
+  // Bucket 8: Pencil/highlighter emphasis marks (underlines, circles, highlights, stars)
   for (const el of rawElements) {
-    if (el.customData?.role === "board_note") pushWithBound(el);
+    if (el.customData?.role === "pencil_mark") pushWithBound(el);
   }
 
   // Catch-all for any remaining element (e.g. feedback flourish)
   for (const el of rawElements) {
     pushWithBound(el);
   }
+
+  return ordered;
+}
+
+export function buildPenDrawSequence(
+  rawElements: CompiledExcalidrawElement[],
+  options: {
+    rate?: number;
+    maxDurationMs?: number;
+    /** When set (audio-locked walkthrough), stretch pen so it finishes with the voice. */
+    targetDurationMs?: number;
+  } = {}
+): PenDrawSequence {
+  if (rawElements.length === 0) {
+    return { segments: [], totalDurationMs: 0, notesStartMs: null };
+  }
+
+  const rate = Math.max(0.5, Math.min(2, options.rate ?? 1));
+  const ordered = orderElementsForPen(rawElements);
 
   // Compute natural base durations per element
   const rawSegments: Array<{
@@ -211,74 +265,136 @@ export function buildPenDrawSequence(
     let phaseLabel = "Sketching diagram...";
     let instant = false;
 
-    if (el.type === "freedraw") {
+    if (role === "notes_heading") {
+      // Section/step headings are pre-written instantly, never "drawn" over
+      // 30% of a spoken beat (that made the pen look disconnected from speech).
+      mode = "write";
+      phaseLabel = "Setting up section heading...";
+      durationMs = 8;
+      pauseAfterMs = 0;
+      instant = true;
+    } else if (el.type === "freedraw") {
       const ptCount = el.points?.length ?? 2;
       if (isHighlight) {
         mode = "highlight";
         phaseLabel = "Highlighting key term...";
-        durationMs = 340;
+        durationMs = Math.min(900, Math.max(320, ptCount * 30));
+        pauseAfterMs = 90;
+      } else if (role === "sketch") {
+        mode = "sketch";
+        phaseLabel = "Drawing lecture sketch...";
+        durationMs = Math.min(1400, Math.max(520, ptCount * 30));
+        pauseAfterMs = 110;
+      } else if (role === "worked_example") {
+        mode = "sketch";
+        phaseLabel = "Underlining final answer...";
+        durationMs = 720;
+        pauseAfterMs = 90;
       } else if (role === "doodle") {
         mode = "sketch";
         phaseLabel = "Sketching doodle...";
-        durationMs = Math.min(240, Math.max(110, ptCount * 16));
-        pauseAfterMs = 20;
+        durationMs = Math.min(700, Math.max(320, ptCount * 30));
+        pauseAfterMs = 80;
       } else if (role === "pencil_mark") {
         mode = "sketch";
         phaseLabel = "Marking key concept...";
-        durationMs = Math.min(460, Math.max(240, ptCount * 18));
+        durationMs = Math.min(1100, Math.max(560, ptCount * 34));
+        pauseAfterMs = 90;
       } else {
         mode = "sketch";
         phaseLabel = zone === "margin" ? "Signing feedback..." : "Sketching pointer...";
-        durationMs = 240;
+        durationMs = 520;
+        pauseAfterMs = 70;
       }
     } else if (el.type === "arrow" || el.type === "line") {
-      mode = "arrow";
-      phaseLabel = "Connecting ideas...";
-      durationMs = el.type === "arrow" ? 360 : 180;
-      pauseAfterMs = 35;
+      if (role === "notes_paper" || (role === "worked_example" && el.id.includes("_div"))) {
+        mode = "sketch";
+        phaseLabel = role === "worked_example" ? "Solving worked example..." : "Writing Tutor's Notes...";
+        durationMs = 8;
+        pauseAfterMs = 0;
+        instant = true;
+      } else if (role === "sketch") {
+        mode = "arrow";
+        phaseLabel = "Sketching axes & links...";
+        durationMs = el.type === "arrow" ? 680 : 380;
+        pauseAfterMs = 90;
+      } else {
+        mode = "arrow";
+        phaseLabel = "Connecting ideas...";
+        durationMs = el.type === "arrow" ? 820 : 420;
+        pauseAfterMs = 110;
+      }
     } else if (el.type === "text") {
       const textLen = (el.text ?? "").length;
       mode = "write";
-      if (zone === "notes") {
+      if (role === "worked_example") {
+        phaseLabel = "Solving worked example...";
+        durationMs = Math.min(3200, Math.max(700, textLen * 38));
+        pauseAfterMs = 140;
+      } else if (role === "sketch") {
+        phaseLabel = "Labeling sketch...";
+        durationMs = Math.min(1800, Math.max(520, textLen * 34));
+        pauseAfterMs = 110;
+      } else if (zone === "notes") {
         phaseLabel = "Writing Tutor's Notes...";
-        durationMs = Math.min(1050, Math.max(280, textLen * 13));
-        pauseAfterMs = 70;
+        durationMs = Math.min(3800, Math.max(900, textLen * 36));
+        pauseAfterMs = 170;
       } else if (zone === "margin") {
         phaseLabel =
           el.customData?.source === "ai_feedback"
             ? "Writing mentor review..."
             : "Writing Q&A note...";
-        durationMs = Math.min(820, Math.max(220, textLen * 11));
-        pauseAfterMs = 55;
+        durationMs = Math.min(3000, Math.max(800, textLen * 34));
+        pauseAfterMs = 140;
       } else if (role === "edge_label") {
         phaseLabel = "Labeling arrow...";
-        durationMs = Math.min(340, Math.max(150, textLen * 12));
-        pauseAfterMs = 35;
+        durationMs = Math.min(1400, Math.max(560, textLen * 36));
+        pauseAfterMs = 110;
       } else if (role === "handwritten_note") {
         phaseLabel = "Jotting margin note...";
-        durationMs = Math.min(620, Math.max(240, textLen * 12));
-        pauseAfterMs = 50;
+        durationMs = Math.min(2400, Math.max(800, textLen * 36));
+        pauseAfterMs = 130;
       } else {
         phaseLabel = "Labeling concept...";
-        durationMs = Math.min(540, Math.max(200, textLen * 10));
-        pauseAfterMs = 45;
+        durationMs = Math.min(2200, Math.max(700, textLen * 34));
+        pauseAfterMs = 120;
       }
     } else {
       // Rectangle / diamond / ellipse container
-      const isPillOrCardBg =
+      const isShadowOrInstant =
+        role === "shadow" ||
         role === "edge_label" ||
+        role === "notes_paper" ||
         el.id.endsWith("_card") ||
+        el.id.endsWith("_sk_frame") ||
+        el.id.endsWith("_canvas") ||
+        el.id.endsWith("_badge") ||
         el.id.endsWith("_note_dot");
       mode = "sketch";
       phaseLabel =
-        zone === "margin"
-          ? "Opening note card..."
-          : zone === "notes"
-            ? "Writing Tutor's Notes..."
-            : "Drawing box...";
-      durationMs = isPillOrCardBg ? 120 : 280;
-      pauseAfterMs = isPillOrCardBg ? 15 : 30;
-      instant = isPillOrCardBg;
+        role === "worked_example"
+          ? "Solving worked example..."
+          : role === "sketch"
+            ? "Sketching lecture visual..."
+            : role === "chip"
+              ? "Adding sub-component..."
+              : zone === "margin"
+                ? "Opening note card..."
+                : zone === "notes"
+                  ? "Writing Tutor's Notes..."
+                  : "Drawing box...";
+      durationMs =
+        role === "shadow"
+          ? 4
+          : isShadowOrInstant
+            ? 80
+            : role === "chip"
+              ? 240
+              : role === "sketch" || role === "worked_example"
+                ? 360
+                : 480;
+      pauseAfterMs = role === "shadow" ? 0 : isShadowOrInstant ? 10 : 55;
+      instant = isShadowOrInstant;
     }
 
     rawSegments.push({
@@ -293,24 +409,34 @@ export function buildPenDrawSequence(
     });
   }
 
-  // Scale timing smoothly by playback rate and cap max total duration so pen stays crisp & lively
+  // Human-speed pen: scale to voice duration when audio-locked so pen + voice
+  // finish together. Otherwise cap for snappy manual Q&A / feedback cards.
   const rawTotal = rawSegments.reduce(
     (sum, s) => sum + s.durationMs + s.pauseAfterMs,
     0
   );
-  const maxDur = (options.maxDurationMs ?? 6800) / rate;
   const baseScale = 1 / rate;
-  const scale =
-    rawTotal * baseScale > maxDur && rawTotal > 0
-      ? maxDur / rawTotal
-      : baseScale;
+  let scale = baseScale;
+  if (options.targetDurationMs && options.targetDurationMs > 0 && rawTotal > 0) {
+    const target = Math.max(2800, options.targetDurationMs) / rate;
+    scale = target / rawTotal;
+    // Clamp wild stretches: never faster than 0.6x human, never slower than 3.5x drag
+    scale = Math.max(0.6, Math.min(3.5, scale));
+  } else {
+    const maxDur = (options.maxDurationMs ?? 6800) / rate;
+    if (rawTotal * baseScale > maxDur && rawTotal > 0) {
+      scale = maxDur / rawTotal;
+    }
+  }
 
   const segments: PenSegment[] = [];
   let cursor = 0;
   let notesStartMs: number | null = null;
 
   for (const seg of rawSegments) {
-    const dur = Math.max(60, Math.round(seg.durationMs * scale));
+    const dur = seg.instant
+      ? Math.max(6, Math.round(seg.durationMs * scale))
+      : Math.max(60, Math.round(seg.durationMs * scale));
     const pause = Math.round(seg.pauseAfterMs * scale);
     if (notesStartMs === null && seg.zone === "notes") {
       notesStartMs = cursor;
@@ -333,6 +459,297 @@ export function buildPenDrawSequence(
     totalDurationMs: Math.max(1, cursor),
     notesStartMs,
   };
+}
+
+const BEAT_ALLOC_STOPWORDS = new Set([
+  "about", "after", "again", "being", "between", "clearly", "concept",
+  "core", "correctly", "explain", "explains", "from", "have", "identifies",
+  "into", "main", "more", "other", "should", "shows", "student", "that",
+  "their", "them", "then", "these", "they", "this", "through", "under",
+  "using", "what", "when", "where", "which", "while", "with", "board",
+  "notes", "sketch", "diagram", "example", "measure", "measures",
+]);
+
+const BEAT_EXAMPLE_KEYWORDS =
+  /\b(example|imagine|picture|say you|suppose|for instance|like a|think of|shop|train|ticket|login|greenhouse|mailbox|apartment)\b/i;
+
+function beatAllocKeywords(text: string): string[] {
+  return Array.from(
+    new Set(
+      (text ?? "")
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, " ")
+        .split(/\s+/)
+        .filter((w) => w.length >= 4 && !BEAT_ALLOC_STOPWORDS.has(w))
+    )
+  );
+}
+
+/**
+ * Groups pen-ordered elements into bound units (box + its label stay in the
+ * SAME beat) so the pen never draws a box in one sentence and its name in
+ * another — the #1 "two persons" distraction.
+ */
+function groupBoundUnits(
+  ordered: CompiledExcalidrawElement[]
+): CompiledExcalidrawElement[][] {
+  const units: CompiledExcalidrawElement[][] = [];
+  const consumed = new Set<string>();
+  const byContainer = new Map<string, CompiledExcalidrawElement[]>();
+  for (const el of ordered) {
+    if (el.type === "text" && el.containerId) {
+      const list = byContainer.get(el.containerId) ?? [];
+      list.push(el);
+      byContainer.set(el.containerId, list);
+    }
+  }
+  for (const el of ordered) {
+    if (consumed.has(el.id)) continue;
+    if (el.type === "text" && el.containerId) continue; // attached below
+    consumed.add(el.id);
+    const unit = [el];
+    for (const child of byContainer.get(el.id) ?? []) {
+      if (!consumed.has(child.id)) {
+        consumed.add(child.id);
+        unit.push(child);
+      }
+    }
+    units.push(unit);
+  }
+  // Orphan bound texts (container dropped) still draw.
+  for (const el of ordered) {
+    if (!consumed.has(el.id)) {
+      consumed.add(el.id);
+      units.push([el]);
+    }
+  }
+  return units;
+}
+
+export interface BeatDrawChunk {
+  elements: CompiledExcalidrawElement[];
+  sequence: PenDrawSequence;
+  focusBounds?: BoardBounds;
+  pointTargetBounds?: BoardBounds;
+  penPhaseLabel?: string;
+  mood?: AlmyStageMood;
+}
+
+/**
+ * First-class 1-to-1 Beat-Locked Choreography (`v8_mentor_beats`):
+ * Uses the exact `compiledBeats[i].elementIds` emitted by `beat-compiler.ts`
+ * with ZERO heuristic guessing! Every spoken sentence draws ONLY its exact visual.
+ */
+export function buildCompiledBeatDrawSequences(
+  compiledBeats: CompiledBeatSlice[],
+  elementMap: Map<string, CompiledExcalidrawElement>,
+  options: {
+    rate?: number;
+    startBeat?: number;
+    alreadyDrawnIds?: Set<string>;
+  } = {}
+): BeatDrawChunk[] {
+  const start = Math.max(0, options.startBeat ?? 0);
+  const drawn = options.alreadyDrawnIds;
+  const slice = compiledBeats.slice(start);
+
+  return slice.map((beat) => {
+    const els: CompiledExcalidrawElement[] = [];
+    for (const id of beat.elementIds) {
+      if (drawn && drawn.has(id)) continue;
+      const el = elementMap.get(id);
+      if (el) els.push(el);
+    }
+
+    // Preserve natural compiler order (heading -> shadow -> card -> text -> chips -> arrows -> marks)
+    const seq = buildPenDrawSequence(els, {
+      rate: options.rate ?? 1,
+      targetDurationMs: Math.max(1600, Math.round(beat.say.length * 48)),
+    });
+
+    return {
+      elements: els,
+      sequence: seq,
+      focusBounds: beat.focusBounds,
+      pointTargetBounds: beat.pointTargetBounds,
+      penPhaseLabel: beat.penPhaseLabel,
+      mood: beat.mood,
+    };
+  });
+}
+
+/**
+ * Legacy fallback chunking (only for older cached plans without `compiledBeats`).
+ */
+export function buildBeatDrawSequences(
+  rawElements: CompiledExcalidrawElement[],
+  beats: string[],
+  options: { rate?: number } = {}
+): BeatDrawChunk[] {
+  const ordered = orderElementsForPen(rawElements);
+  if (ordered.length === 0 || beats.length === 0) {
+    return beats.map(() => ({
+      elements: [],
+      sequence: { segments: [], totalDurationMs: 0, notesStartMs: null },
+    }));
+  }
+  if (beats.length === 1) {
+    return [
+      {
+        elements: ordered,
+        sequence: buildPenDrawSequence(ordered, {
+          rate: options.rate ?? 1,
+          targetDurationMs: Math.max(
+            2800,
+            Math.round(beats[0].length * 52)
+          ),
+        }),
+      },
+    ];
+  }
+
+  const isWorked = (el: CompiledExcalidrawElement) =>
+    el.customData?.role === "worked_example";
+  const isSketch = (el: CompiledExcalidrawElement) =>
+    el.customData?.role === "sketch";
+  const isExampleNote = (el: CompiledExcalidrawElement) =>
+    el.customData?.role === "board_note" &&
+    /example|e\.g\.|imagine|shop|train|login|greenhouse|mailbox|10 minute|30°C/i.test(
+      el.text ?? ""
+    );
+
+  const units = groupBoundUnits(ordered);
+
+  const unitRole = (
+    unit: CompiledExcalidrawElement[]
+  ): "worked" | "sketch" | "example" | "free" => {
+    if (unit.some(isWorked)) return "worked";
+    if (unit.some(isSketch)) return "sketch";
+    if (
+      unit.some(
+        (el) =>
+          el.customData?.role === "board_note" &&
+          /example|e\.g\.|imagine|shop|train|login|greenhouse|mailbox|10 minute|30°C/i.test(
+            el.text ?? ""
+          )
+      )
+    )
+      return "example";
+    return "free";
+  };
+
+  // Find the beat telling the example story (digits or example keywords), else middle-last.
+  let exampleBeat = -1;
+  for (let i = 0; i < beats.length; i += 1) {
+    if (/\d/.test(beats[i]) && BEAT_EXAMPLE_KEYWORDS.test(beats[i])) {
+      exampleBeat = i;
+      break;
+    }
+  }
+  if (exampleBeat === -1) {
+    for (let i = 0; i < beats.length; i += 1) {
+      if (BEAT_EXAMPLE_KEYWORDS.test(beats[i]) || /\d/.test(beats[i])) {
+        exampleBeat = i;
+      }
+    }
+  }
+  if (exampleBeat === -1) exampleBeat = Math.max(0, beats.length - 2);
+
+  const beatKeywordSets = beats.map((b) => new Set(beatAllocKeywords(b)));
+  const beatWordLists = beats.map((b) =>
+    (b ?? "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 4)
+  );
+  const unitKeywords = units.map((u) =>
+    beatAllocKeywords(
+      u.map((el) => el.text ?? (el as { name?: string }).name ?? "").join(" ")
+    )
+  );
+
+  const chunks: CompiledExcalidrawElement[][] = beats.map(() => []);
+  const lastBeat = beats.length - 1;
+
+  units.forEach((unit, ui) => {
+    const role = unitRole(unit);
+    // Structural pins (voice contract: sketch first sentence, worked example last).
+    if (role === "sketch") {
+      chunks[0].push(...unit);
+      return;
+    }
+    if (role === "worked") {
+      chunks[lastBeat].push(...unit);
+      return;
+    }
+    if (role === "example") {
+      chunks[exampleBeat].push(...unit);
+      return;
+    }
+    // Free units: the beat sharing the most words draws them — so the pen
+    // writes "Task success" exactly while the voice says "Task success".
+    // Numbers and acronyms (SUS, 30°C, 102) count triple.
+    const kws = unitKeywords[ui];
+    let best = -1;
+    let bestScore = 0;
+    const unitText = unit
+      .map((el) => el.text ?? "")
+      .join(" ")
+      .toLowerCase();
+    const bonusTokens = Array.from(
+      new Set((unitText.match(/\b\d[\w°%]*\b|\b[a-z]{2,5}\b/g) ?? []).filter(
+        (t) => /\d/.test(t) || /^[A-Z]{2,}$/i.test(t)
+      ))
+    );
+    beats.forEach((beat, bi) => {
+      const set = beatKeywordSets[bi];
+      const words = beatWordLists[bi];
+      let score = 0;
+      for (const kw of kws) {
+        if (set.has(kw)) {
+          score += 1;
+          continue;
+        }
+        // Stem-tolerant: attitudinal ~ attitude, measures ~ measuring.
+        if (
+          kw.length >= 5 &&
+          words.some(
+            (w) => w.length >= 5 && w.slice(0, 5) === kw.slice(0, 5)
+          )
+        ) {
+          score += 1;
+        }
+      }
+      const lowerBeat = beat.toLowerCase();
+      for (const tok of bonusTokens)
+        if (lowerBeat.includes(tok.toLowerCase())) score += 3;
+      // Gentle positional prior keeps global order stable on ties.
+      const posPrior =
+        0.5 - Math.abs(bi / Math.max(1, beats.length - 1) - ui / Math.max(1, units.length - 1));
+      score += posPrior * 0.5;
+      if (score > bestScore) {
+        bestScore = score;
+        best = bi;
+      }
+    });
+    // No shared words (score 0): fall back to positional home so nothing is dropped.
+    if (best === -1 || bestScore <= 0) {
+      best = Math.min(
+        beats.length - 1,
+        Math.floor((ui / Math.max(1, units.length)) * beats.length)
+      );
+    }
+    chunks[best].push(...unit);
+  });
+
+  return beats.map((beat, i) => ({
+    elements: chunks[i],
+    sequence: buildPenDrawSequence(chunks[i], {
+      rate: options.rate ?? 1,
+      targetDurationMs: Math.max(1800, Math.round(beat.length * 52)),
+    }),
+  }));
 }
 
 function interpolatePolyline(
@@ -592,4 +1009,24 @@ export function samplePenSequenceAt(
     progress: Math.max(0, Math.min(1, elapsedMs / sequence.totalDurationMs)),
     done: false,
   };
+}
+
+/**
+ * Samples the pen animation locked directly to a 0..1 audio playback progress fraction
+ * so voice narration and pen writing move in exact parallel!
+ * Completes the beat's ink cleanly by ~88% of the sentence so the student gets a
+ * crisp visual beat to absorb the finished sketch as the mentor finishes speaking.
+ */
+export function samplePenSequenceByFraction(
+  sequence: PenDrawSequence,
+  fraction: number
+): PenSampleFrame {
+  const clamped = Math.max(0, Math.min(1, fraction));
+  // Keep the pen locked to the full spoken beat (no 12% early finish) so fast
+  // narration can never make the ink race ahead of the explanation.
+  const paced = clamped;
+  if (paced >= 0.995) {
+    return samplePenSequenceAt(sequence, sequence.totalDurationMs);
+  }
+  return samplePenSequenceAt(sequence, paced * sequence.totalDurationMs);
 }

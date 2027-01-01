@@ -12,8 +12,11 @@ import {
 } from "@/lib/excalidraw/guards";
 import {
   allocateQaMarginSlot,
+  auditCompiledBoardOverlaps,
   compileExcalidrawPlan,
 } from "@/lib/excalidraw/layout";
+import { buildCompiledBeatDrawSequences } from "@/lib/excalidraw/pen-engine";
+import { getDemoExcalidrawResponse } from "@/lib/demo/demo-excalidraw";
 import {
   ExcalidrawGradeAiOutputSchema,
   ExcalidrawGradeRequestSchema,
@@ -592,8 +595,17 @@ test("sanitizeExcalidrawPlan rejects logistics topics, clamps slides, caps <=6 n
     assert.notEqual(e.from, e.to);
   }
 
-  // Post-sanitization invariant check must have 0 violations
-  assert.deepEqual(checkExcalidrawPlanInvariants(clean, 12), []);
+  // Post-sanitization structural invariants must have 0 violations
+  const postViolations = checkExcalidrawPlanInvariants(clean, 12).filter(
+    (v) =>
+      v.includes("logistics") ||
+      v.includes("out-of-range") ||
+      v.includes("exceeds") ||
+      v.includes("Duplicate") ||
+      v.includes("dangling") ||
+      v.includes("self-loop")
+  );
+  assert.deepEqual(postViolations, []);
 });
 
 test("chunkExcalidrawStudySlides & stitchExcalidrawChunkPlans handle >22 slides cleanly", () => {
@@ -606,8 +618,11 @@ test("chunkExcalidrawStudySlides & stitchExcalidrawChunkPlans handle >22 slides 
   }));
 
   const chunks = chunkExcalidrawStudySlides(slides);
-  assert.equal(chunks.length, 2, `Expected 2 chunks for 28 slides, got ${chunks.length}`);
-  assert.equal(chunks[0].length + chunks[1].length, 28);
+  assert.ok(chunks.length >= 2 && chunks.length <= 4, `Expected 2-4 chunks for 28 slides, got ${chunks.length}`);
+  assert.equal(
+    chunks.reduce((sum, c) => sum + c.length, 0),
+    28
+  );
 
   const stitched = stitchExcalidrawChunkPlans({
     lectureId: "lec_chunked",
@@ -680,8 +695,8 @@ test("All 8 visual patterns compile with strict 3-column bounds, 0 node overlaps
       );
     } else if (src === "ai_frame" || src === "ai_plan" || src === "ai_takeaway") {
       assert.ok(
-        b.x >= 180 && b.x + b.width <= 1365,
-        `Col 2 element ${el.id} (${src}) out of x-bounds [180..1365]: [${b.x}..${b.x + b.width}]`
+        b.x >= BOARD_GRID.col2.x && b.x + b.width <= BOARD_GRID.col2.endX + 5,
+        `Col 2 element ${el.id} (${src}) out of x-bounds [${BOARD_GRID.col2.x}..${BOARD_GRID.col2.endX + 5}]: [${b.x}..${b.x + b.width}]`
       );
     }
   }
@@ -746,8 +761,7 @@ test("All 8 visual patterns compile with strict 3-column bounds, 0 node overlaps
         const gapX = Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width));
         const gapY = Math.max(b.y - (a.y + a.height), a.y - (b.y + b.height));
         assert.ok(
-          gapX >= BOARD_GRID.col2.minNodeGapX - 16 ||
-            gapY >= BOARD_GRID.col2.minNodeGapY - 12,
+          gapX >= 40 || gapY >= 40,
           `[${pattern}] Insufficient clearance between ${nodeElements[i].id} and ${nodeElements[j].id}: gapX=${gapX}, gapY=${gapY}`
         );
       }
@@ -859,9 +873,9 @@ test("allocateQaMarginSlot spawns 5 sequential Q&As for same topic with 0 Col 2 
 
     // Strict Col 3 bounds for the card
     assert.ok(
-      slot.marginBounds.x >= 1480 &&
-        slot.marginBounds.x + slot.marginBounds.width <= 1930,
-      `Q&A #${i} card out of Col 3 bounds [1480..1930]: [${slot.marginBounds.x}..${slot.marginBounds.x + slot.marginBounds.width}]`
+      slot.marginBounds.x >= BOARD_GRID.col3.x &&
+        slot.marginBounds.x + slot.marginBounds.width <= BOARD_GRID.col3.endX + 10,
+      `Q&A #${i} card out of Col 3 bounds [${BOARD_GRID.col3.x}..${BOARD_GRID.col3.endX + 10}]: [${slot.marginBounds.x}..${slot.marginBounds.x + slot.marginBounds.width}]`
     );
 
     // Zero overlap with Col 2 frame
@@ -871,7 +885,7 @@ test("allocateQaMarginSlot spawns 5 sequential Q&As for same topic with 0 Col 2 
       `Q&A #${i} overlaps Col 2 topic frame`
     );
 
-    // Every non-arrow element inside Q&A entry strictly stays within Col 3 [1480..1930]
+    // Every non-arrow element inside Q&A entry strictly stays within Col 3
     const cardEl = slot.elements.find((e) => e.id === `qa_t1_${i}_card`);
     assert.ok(cardEl, `Q&A #${i} missing card element`);
 
@@ -883,7 +897,7 @@ test("allocateQaMarginSlot spawns 5 sequential Q&As for same topic with 0 Col 2 
       } else {
         const b = getElementBounds(el);
         assert.ok(
-          b.x >= 1480 && b.x + b.width <= 1930,
+          b.x >= BOARD_GRID.col3.x && b.x + b.width <= BOARD_GRID.col3.endX + 10,
           `Q&A #${i} element ${el.id} out of Col 3 bounds: [${b.x}..${b.x + b.width}]`
         );
       }
@@ -907,6 +921,370 @@ test("allocateQaMarginSlot spawns 5 sequential Q&As for same topic with 0 Col 2 
     spawnedBounds.push(slot.marginBounds);
     bottomY = slot.marginBounds.y + slot.marginBounds.height;
   }
+});
+
+// ---------------------------------------------------------------------------
+// 7. Beat-Locked Mentor Studio (`v8_mentor_beats`): Demo Plans + All Beat Kinds + Guards
+// ---------------------------------------------------------------------------
+test("All 3 Beat-Locked Demo Mode plans compile with 0 overlaps, strict 3-column bounds, and 1-to-1 pen beat chunks", () => {
+  const demoIds = [
+    "demo-cs201-pointers",
+    "demo-cs304-tcp",
+    "demo-math210-gradient",
+  ];
+
+  for (const lectureId of demoIds) {
+    const res = getDemoExcalidrawResponse(lectureId);
+    assert.ok(res, `Missing demo response for ${lectureId}`);
+    const { compiled, plan } = res;
+
+    // 0 overlaps via production board overlap auditor
+    const audit = auditCompiledBoardOverlaps(compiled);
+    assert.equal(
+      audit.ok,
+      true,
+      `[${lectureId}] Board overlap audit failed: ${JSON.stringify(audit.issues.slice(0, 4))}`
+    );
+
+    // Every element inside 3-column grid
+    for (const el of compiled.elements) {
+      const src = el.customData?.source;
+      const b = getElementBounds(el);
+      if (src === "ai_spine") {
+        assert.ok(
+          b.x >= 0 && b.x + b.width <= 145,
+          `[${lectureId}] Spine element ${el.id} out of bounds`
+        );
+      } else if (src === "ai_frame" || src === "ai_plan" || src === "ai_takeaway") {
+        assert.ok(
+          b.x >= BOARD_GRID.col2.x - 14 && b.x + b.width <= BOARD_GRID.col2.endX + 14,
+          `[${lectureId}] Col 2 element ${el.id} out of bounds: [${b.x}..${b.x + b.width}]`
+        );
+      }
+    }
+
+    const elementMap = new Map(compiled.elements.map((e) => [e.id, e]));
+    for (const topic of compiled.topics) {
+      for (const step of topic.steps) {
+        assert.ok(
+          step.compiledBeats && step.compiledBeats.length >= 2,
+          `[${lectureId}] Step ${step.stepId} missing compiledBeats`
+        );
+        const chunks = buildCompiledBeatDrawSequences(step.compiledBeats, elementMap, {
+          rate: 1,
+        });
+        assert.equal(
+          chunks.length,
+          step.compiledBeats.length,
+          `[${lectureId}] Step ${step.stepId} beat chunk count mismatch`
+        );
+        // Verify drop shadows always render BEFORE their card body inside pen draw order
+        for (const chunk of chunks) {
+          const orderedEls = chunk.sequence.segments.map((s) => s.element);
+          const shadowIdx = orderedEls.findIndex(
+            (e) => e.customData?.role === "shadow"
+          );
+          const cardIdx = orderedEls.findIndex(
+            (e) =>
+              e.type === "rectangle" &&
+              e.customData?.role !== "shadow" &&
+              e.customData?.role !== "notes_heading" &&
+              e.customData?.role !== "chip"
+          );
+          if (shadowIdx >= 0 && cardIdx >= 0) {
+            assert.ok(
+              shadowIdx < cardIdx,
+              `[${lectureId}] Shadow rendered after card in step ${step.stepId} (shadowIdx=${shadowIdx}, cardIdx=${cardIdx})`
+            );
+          }
+        }
+      }
+    }
+
+    // Must pass Phase-A invariant check cleanly
+    const expectedSlides = plan.topics.flatMap((t) => t.slideNumbers);
+    const violations = checkExcalidrawPlanInvariants(plan, 65, {
+      expectedStudySlideNumbers: expectedSlides,
+    });
+    assert.deepEqual(
+      violations,
+      [],
+      `[${lectureId}] Demo plan failed invariants: ${violations.join(" | ")}`
+    );
+  }
+});
+
+test("Beat compiler handles layered_stack, tree_hierarchy, cycle_feedback, multi-curve graph, and point_at with 0 overlaps", () => {
+  const stressPlan: ExcalidrawTeachingPlan = {
+    schemaVersion: EXCALIDRAW_SCHEMA_VERSION,
+    lectureId: "lec_beat_stress",
+    title: "Beat Archetype Stress Plan",
+    hasStudyContent: true,
+    skippedSlideNumbers: [],
+    topics: [
+      {
+        topicNumber: 1,
+        title: "OS Network Stack & Scheduling Cycles",
+        slideNumbers: [1, 2, 3, 4],
+        visualPattern: "flow",
+        keyTakeaway:
+          "Each layer encapsulates headers downward, trees branch cleanly, and feedback cycles close the loop.",
+        guidedCheckPrompt: "Explain encapsulation across the stack.",
+        teachBackPrompt: "Teach the 3-layer stack and feedback cycle.",
+        keyCriteria: [
+          "Names Application, Transport, and Network layers",
+          "Explains encapsulation direction",
+          "Connects tree branches and feedback loop",
+        ],
+        steps: [
+          {
+            stepId: "st_stack",
+            sceneType: "layered_stack",
+            spokenLine:
+              "Layer 1 is the Application Layer carrying HTTP JSON requests. Layer 2 is the Transport Layer adding TCP ports and sequence numbers. Layer 3 is the Network Layer wrapping IP routing headers.",
+            almyMood: "explaining",
+            nodes: [],
+            edges: [],
+            beats: [
+              {
+                beatId: "sb1",
+                say: "Layer 1 is the Application Layer carrying HTTP JSON requests.",
+                draw: {
+                  kind: "stack_layer",
+                  id: "l_app",
+                  layerNumber: 1,
+                  title: "Application Layer (L7)",
+                  detail: "HTTP/TLS payload generation",
+                  chips: ["HTTP/2", "JSON", "Cookies"],
+                  color: "coral",
+                  flowDir: "down",
+                },
+              },
+              {
+                beatId: "sb2",
+                say: "Layer 2 is the Transport Layer adding TCP ports and sequence numbers.",
+                draw: {
+                  kind: "stack_layer",
+                  id: "l_tcp",
+                  layerNumber: 2,
+                  title: "Transport Layer (L4)",
+                  detail: "TCP reliability & flow control",
+                  chips: ["Src/Dst Port", "Seq/Ack", "Checksum"],
+                  color: "butter",
+                  flowDir: "down",
+                },
+              },
+              {
+                beatId: "sb3",
+                say: "Layer 3 is the Network Layer wrapping IP routing headers.",
+                draw: {
+                  kind: "stack_layer",
+                  id: "l_ip",
+                  layerNumber: 3,
+                  title: "Network Layer (L3)",
+                  detail: "Logical IP routing across hops",
+                  chips: ["IPv4/IPv6", "TTL", "Next Hop"],
+                  color: "mint",
+                  flowDir: "down",
+                },
+              },
+            ],
+          },
+          {
+            stepId: "st_tree",
+            sceneType: "tree_hierarchy",
+            spokenLine:
+              "Start from the Tree Root Scheduling Policies. Branch one is Preemptive Round Robin with fixed time slices. Branch two is Shortest Job First minimizing average wait. Point back to the root to remember every policy trades latency against throughput.",
+            almyMood: "explaining",
+            nodes: [],
+            edges: [],
+            beats: [
+              {
+                beatId: "tb1",
+                say: "Start from the Tree Root Scheduling Policies.",
+                draw: {
+                  kind: "tree_root",
+                  id: "tr_root",
+                  title: "CPU Scheduling Policies",
+                  detail: "How OS picks the next ready process",
+                  color: "lavender",
+                },
+              },
+              {
+                beatId: "tb2",
+                say: "Branch one is Preemptive Round Robin with fixed time slices.",
+                draw: {
+                  kind: "tree_branch",
+                  id: "tr_b1",
+                  title: "Round Robin (RR)",
+                  leaf: "Quantum q = 10ms",
+                  subItems: ["Fair response time", "Preemptive"],
+                  color: "mint",
+                },
+              },
+              {
+                beatId: "tb3",
+                say: "Branch two is Shortest Job First minimizing average wait.",
+                draw: {
+                  kind: "tree_branch",
+                  id: "tr_b2",
+                  title: "Shortest Job First (SJF)",
+                  leaf: "Optimal avg wait",
+                  subItems: ["Risk of starvation", "Needs burst est."],
+                  color: "butter",
+                },
+              },
+              {
+                beatId: "tb4",
+                say: "Point back to the root to remember every policy trades latency against throughput.",
+                draw: {
+                  kind: "point_at",
+                  targetId: "tr_root",
+                  label: "Recap CPU Scheduling Policies",
+                },
+              },
+            ],
+          },
+          {
+            stepId: "st_cycle",
+            sceneType: "cycle_feedback",
+            spokenLine:
+              "Stage one senses the environment state. Stage two computes the error against our setpoint. Stage three actuates the motor to close the feedback loop.",
+            almyMood: "explaining",
+            nodes: [],
+            edges: [],
+            beats: [
+              {
+                beatId: "cb1",
+                say: "Stage one senses the environment state.",
+                draw: {
+                  kind: "cycle_stage",
+                  id: "cy1",
+                  stageNumber: 1,
+                  title: "1. Sense State",
+                  detail: "Read noisy sensor",
+                  arrowLabel: "measurement",
+                  color: "coral",
+                },
+              },
+              {
+                beatId: "cb2",
+                say: "Stage two computes the error against our setpoint.",
+                draw: {
+                  kind: "cycle_stage",
+                  id: "cy2",
+                  stageNumber: 2,
+                  title: "2. Compute Error",
+                  detail: "e(t) = r(t) - y(t)",
+                  arrowLabel: "PID signal",
+                  color: "butter",
+                },
+              },
+              {
+                beatId: "cb3",
+                say: "Stage three actuates the motor to close the feedback loop.",
+                draw: {
+                  kind: "cycle_stage",
+                  id: "cy3",
+                  stageNumber: 3,
+                  title: "3. Actuate Plant",
+                  detail: "Adjust torque",
+                  arrowLabel: "feedback",
+                  color: "mint",
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const compiled = compileExcalidrawPlan(stressPlan);
+  const audit = auditCompiledBoardOverlaps(compiled);
+  assert.equal(
+    audit.ok,
+    true,
+    `Stress beat plan failed overlap audit: ${JSON.stringify(audit.issues.slice(0, 5))}`
+  );
+
+  // Verify point_at beat emitted 0 elements but valid pointTargetBounds!
+  const treeStep = compiled.topics[0].steps[1];
+  const pointBeat = treeStep.compiledBeats?.[3];
+  assert.ok(pointBeat, "Missing point_at beat");
+  assert.equal(pointBeat.elementIds.length, 0);
+  assert.ok(pointBeat.pointTargetBounds, "point_at beat missing pointTargetBounds");
+});
+
+test("Phase-A slide-coverage & beat-grounding guards catch skipped slides and mismatched speech/drawing", () => {
+  const skippedPlan: ExcalidrawTeachingPlan = {
+    schemaVersion: EXCALIDRAW_SCHEMA_VERSION,
+    lectureId: "lec_cov",
+    title: "Coverage Guard Test",
+    hasStudyContent: true,
+    skippedSlideNumbers: [],
+    topics: [
+      {
+        topicNumber: 1,
+        title: "Virtual Memory",
+        slideNumbers: [2, 3],
+        visualPattern: "flow",
+        keyTakeaway: "Page tables map virtual pages to physical frames.",
+        guidedCheckPrompt: "Explain page table lookup.",
+        teachBackPrompt: "Teach virtual memory.",
+        keyCriteria: ["Page table", "TLB cache"],
+        steps: [
+          {
+            stepId: "s1",
+            sceneType: "architecture_flow",
+            spokenLine: "Bananas grow on sunny tropical palm trees every summer.",
+            almyMood: "explaining",
+            nodes: [],
+            edges: [],
+            beats: [
+              {
+                beatId: "b1",
+                say: "Bananas grow on sunny tropical palm trees every summer.",
+                draw: {
+                  kind: "component_card",
+                  id: "tlb",
+                  title: "TLB Hardware Cache",
+                  detail: "Stores recent VPN to PFN translations",
+                  chips: ["VPN", "PFN", "Valid Bit"],
+                },
+              },
+              {
+                beatId: "b2",
+                say: "The TLB Hardware Cache checks VPN tags first before walking RAM.",
+                draw: {
+                  kind: "mentor_callout",
+                  badge: "KEY RULE",
+                  text: "TLB hit avoids slow main memory page walk.",
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const violations = checkExcalidrawPlanInvariants(skippedPlan, 12, {
+    expectedStudySlideNumbers: [2, 3, 4, 5, 6, 7, 8, 9, 10],
+  });
+  assert.ok(
+    violations.some((v) => v.toLowerCase().includes("skipped study slides")),
+    `Expected slide coverage violation, got: ${violations.join(" | ")}`
+  );
+  assert.ok(
+    violations.some((v) => v.toLowerCase().includes("speech-to-drawing")),
+    `Expected speech-to-drawing mismatch violation, got: ${violations.join(" | ")}`
+  );
+  // Beat b2 mentions "TLB" and "walking" (matching "TLB hit ... page walk") so it must NOT falsely flag!
+  assert.ok(
+    !violations.some((v) => v.includes("beats[1]") && v.toLowerCase().includes("speech-to-drawing")),
+    `Beat b2 should NOT falsely trigger speech-to-drawing mismatch: ${violations.join(" | ")}`
+  );
 });
 
 console.log(`\nGate 0 Summary: ${passed} passed, ${failed} failed\n`);

@@ -21,7 +21,7 @@ import {
   type SaveExcalidrawSessionResponse,
 } from "@/lib/excalidraw/types";
 
-const BASE_URL = process.env.TEST_BASE_URL ?? "http://localhost:3000";
+const BASE_URL = process.env.TEST_BASE_URL ?? "http://localhost:3005";
 const PREFERRED_LECTURE_ID = "lec_c8c7a1063f5c536f067497a4";
 
 let passed = 0;

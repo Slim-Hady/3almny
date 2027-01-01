@@ -2,7 +2,7 @@
 
 import "@excalidraw/excalidraw/index.css";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Excalidraw,
   exportToBlob,
@@ -352,7 +352,21 @@ export default function ExcalidrawCanvasInner({
         const api = apiRef.current;
         if (!api) return;
         try {
-          const appState = api.getAppState();
+          const rawAppState = api.getAppState();
+          const hostRect = hostRef.current?.getBoundingClientRect();
+          const effectiveWidth =
+            rawAppState.width && rawAppState.width > 100
+              ? rawAppState.width
+              : Math.max(640, Math.round(hostRect?.width ?? 1120));
+          const effectiveHeight =
+            rawAppState.height && rawAppState.height > 100
+              ? rawAppState.height
+              : Math.max(480, Math.round(hostRect?.height ?? 640));
+          const appState = {
+            ...rawAppState,
+            width: effectiveWidth,
+            height: effectiveHeight,
+          };
           const pad = options?.padding ?? 88;
           const fitted = zoomToFitBounds({
             bounds: [
@@ -366,13 +380,20 @@ export default function ExcalidrawCanvasInner({
             viewportZoomFactor: options?.viewportZoomFactor ?? 0.86,
             minZoom: options?.minZoom ?? 0.72,
             maxZoom: options?.maxZoom ?? 1.12,
-            canvasOffsets: { top: 56, bottom: 28, left: 24, right: 24 },
+            canvasOffsets: { top: 78, bottom: 28, left: 24, right: 24 },
           });
           const nextState = fitted.appState as {
             scrollX: number;
             scrollY: number;
             zoom: { value: number };
           };
+          if (
+            !Number.isFinite(nextState.scrollX) ||
+            !Number.isFinite(nextState.scrollY) ||
+            !Number.isFinite(nextState.zoom?.value)
+          ) {
+            return;
+          }
           animateCameraTo(
             nextState.scrollX,
             nextState.scrollY,
@@ -421,7 +442,7 @@ export default function ExcalidrawCanvasInner({
             viewportZoomFactor: options?.viewportZoomFactor ?? 0.84,
             minZoom: options?.minZoom ?? 0.78,
             maxZoom: options?.maxZoom ?? 1.15,
-            canvasOffsets: { top: 56, bottom: 24, left: 24, right: 24 },
+            canvasOffsets: { top: 78, bottom: 24, left: 24, right: 24 },
           });
           const nextState = fitted.appState as {
             scrollX: number;
@@ -510,20 +531,23 @@ export default function ExcalidrawCanvasInner({
         const screenMaxX = rightPt.x - appState.offsetLeft;
         const screenMidY = leftPt.y - appState.offsetTop;
 
-        // Compact pure 3almny Pixel sprite (54x54, zero box/border!)
-        const spriteW = 54;
-        const spriteH = 54;
-        const padX = 18;
-        const topSafe = 68;
-        const bottomSafe = rect.height - spriteH - 18;
+        // Compact pure 3almny Pixel sprite (44x44, parked clear of ink!)
+        const spriteW = 44;
+        const spriteH = 44;
+        const padX = 24;
+        const topSafe = 76;
+        const bottomSafe = rect.height - spriteH - 24;
+
+        // Park the sprite well clear of the active diagram (28px gutter) so it never covers drawing.
+        // If neither side fits, dock it top-right away from the mentor band.
 
         let x: number;
         let side: "left" | "right";
-        if (screenMaxX + 14 + spriteW <= rect.width - padX) {
-          x = Math.max(padX, screenMaxX + 12);
+        if (screenMaxX + 28 + spriteW <= rect.width - padX) {
+          x = Math.max(padX, screenMaxX + 28);
           side = "right";
-        } else if (screenMinX - 14 - spriteW >= padX) {
-          x = Math.min(rect.width - spriteW - padX, screenMinX - spriteW - 12);
+        } else if (screenMinX - 28 - spriteW >= padX) {
+          x = Math.min(rect.width - spriteW - padX, screenMinX - spriteW - 28);
           side = "left";
         } else {
           x = rect.width - spriteW - padX;
@@ -806,13 +830,55 @@ export default function ExcalidrawCanvasInner({
     };
 
     handleRef.current = handle;
-    onApiReadyRef.current?.();
+
+    // Wait for Excalidraw's async initialData hydration & viewport measurement to finish
+    // before notifying parent, so Step 1 elements and camera framing are NEVER wiped on mount!
+    let cancelled = false;
+    let readyRaf: number | null = null;
+    let readyTimer: number | null = null;
+    let attempts = 0;
+    const waitUntilHydrated = () => {
+      if (cancelled) return;
+      const st = excalidrawAPI.getAppState();
+      const measured = (st.width ?? 0) > 100 && (st.height ?? 0) > 100;
+      if (measured || attempts >= 18) {
+        readyTimer = window.setTimeout(() => {
+          if (!cancelled) onApiReadyRef.current?.();
+        }, 60);
+        return;
+      }
+      attempts += 1;
+      readyRaf = window.requestAnimationFrame(waitUntilHydrated);
+    };
+    readyRaf = window.requestAnimationFrame(waitUntilHydrated);
 
     return () => {
+      cancelled = true;
+      if (readyRaf !== null) window.cancelAnimationFrame(readyRaf);
+      if (readyTimer !== null) window.clearTimeout(readyTimer);
       cancelCameraAnimation();
       handleRef.current = null;
     };
   }, [cancelCameraAnimation, excalidrawAPI, handleRef]);
+
+  // Freeze initialData once on mount so parent re-renders never re-trigger Excalidraw hydration
+  const frozenInitialData = useMemo(
+    () => ({
+      elements: initialElements as unknown as NonNullable<
+        Parameters<typeof Excalidraw>[0]["initialData"]
+      > extends { elements?: infer E }
+        ? E
+        : never,
+      appState: {
+        viewBackgroundColor:
+          initialAppState?.viewBackgroundColor ?? EXCALIDRAW_PALETTE.warmPaper,
+        gridSize: initialAppState?.gridSize ?? 20,
+        theme: "light" as const,
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
 
   return (
     <div
@@ -823,20 +889,7 @@ export default function ExcalidrawCanvasInner({
       <Excalidraw
         excalidrawAPI={handleApiMount}
         theme="light"
-        initialData={{
-          elements: initialElements as unknown as NonNullable<
-            Parameters<typeof Excalidraw>[0]["initialData"]
-          > extends { elements?: infer E }
-            ? E
-            : never,
-          appState: {
-            viewBackgroundColor:
-              initialAppState?.viewBackgroundColor ??
-              EXCALIDRAW_PALETTE.warmPaper,
-            gridSize: initialAppState?.gridSize ?? 20,
-            theme: "light",
-          },
-        }}
+        initialData={frozenInitialData}
         UIOptions={{
           canvasActions: {
             loadScene: false,

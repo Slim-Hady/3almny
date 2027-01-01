@@ -1,10 +1,10 @@
 export const EXCALIDRAW_SCHEMA_VERSION = "1.0" as const;
-export const EXCALIDRAW_PLAN_PROMPT_VERSION = "excalidraw_plan_v4" as const;
+export const EXCALIDRAW_PLAN_PROMPT_VERSION = "excalidraw_plan_v11" as const;
 /**
  * Bump whenever the deterministic layout compiler changes so cached
  * `compiled` bundles stored in ExcalidrawPlan.planJson are recompiled on read.
  */
-export const EXCALIDRAW_LAYOUT_VERSION = "board_v4_notebook_pen" as const;
+export const EXCALIDRAW_LAYOUT_VERSION = "board_v11_short_captions" as const;
 export const EXCALIDRAW_QA_PROMPT_VERSION = "excalidraw_qa_v2" as const;
 export const EXCALIDRAW_GRADE_PROMPT_VERSION = "excalidraw_grade_v1" as const;
 
@@ -23,28 +23,31 @@ export type ExcalidrawErrorCode =
 
 export const EXCALIDRAW_LIMITS = {
   MIN_TOPICS: 1,
-  MAX_TOPICS: 8,
+  MAX_TOPICS: 10,
   MIN_STEPS_PER_TOPIC: 2,
   MAX_STEPS_PER_TOPIC: 6,
+  MIN_BEATS_PER_STEP: 2,
+  MAX_BEATS_PER_STEP: 8,
   MIN_NODES_PER_TOPIC: 2,
   MAX_NODES_PER_TOPIC: 6,
   MAX_QA_MINI_NODES: 3,
   MIN_KEY_CRITERIA: 2,
   MAX_KEY_CRITERIA: 5,
-  MAX_NODE_LABEL_LENGTH: 56,
-  MAX_NODE_SUBLABEL_LENGTH: 115,
-  MAX_EDGE_LABEL_LENGTH: 32,
-  MAX_STEP_TITLE_LENGTH: 72,
-  MAX_BOARD_NOTES_PER_STEP: 4,
-  MAX_BOARD_NOTE_LENGTH: 170,
-  MAX_SPOKEN_LINE_LENGTH: 1300,
-  MAX_KEY_TAKEAWAY_LENGTH: 220,
+  MAX_NODE_LABEL_LENGTH: 64,
+  MAX_NODE_SUBLABEL_LENGTH: 140,
+  MAX_EDGE_LABEL_LENGTH: 40,
+  MAX_STEP_TITLE_LENGTH: 96,
+  MAX_BOARD_NOTES_PER_STEP: 6,
+  MAX_BOARD_NOTE_LENGTH: 220,
+  MAX_SPOKEN_LINE_LENGTH: 2800,
+  MAX_BEAT_SAY_LENGTH: 420,
+  MAX_KEY_TAKEAWAY_LENGTH: 260,
   MAX_QUESTION_LENGTH: 600,
   MAX_TRANSCRIPT_LENGTH: 10000,
   MAX_TRANSCRIPT_ENTRIES: 200,
   MAX_BOARD_PNG_BYTES: 4 * 1024 * 1024,
-  CHUNK_STUDY_SLIDE_THRESHOLD: 22,
-  CHUNK_TARGET_SLIDES: 18,
+  CHUNK_STUDY_SLIDE_THRESHOLD: 14,
+  CHUNK_TARGET_SLIDES: 11,
   GUIDED_CHECK_PASS_SCORE: 70,
   TEACH_BACK_EXAM_READY_SCORE: 75,
 } as const;
@@ -52,8 +55,8 @@ export const EXCALIDRAW_LIMITS = {
 /**
  * Super-Organized 3-Column Master Whiteboard Grid (pixels in Excalidraw scene space).
  * - Col 1 (0..140): Left Chapter Index Spine
- * - Col 2 (180..1420): Main Teaching Lane (1240px width — Diagram + Ruled Tutor's Notes)
- * - Col 3 (1540..2000): Dedicated Right Margin Q&A / Guided-Check Lane (+120px clear gutter)
+ * - Col 2 (180..1460): Full-Width Mentor Visual Stage (1280px width — spacious 1200px inner canvas!)
+ * - Col 3 (1580..2040): Dedicated Right Margin Q&A / Guided-Check Lane (+120px clear gutter)
  */
 export const BOARD_GRID = {
   startY: 60,
@@ -65,18 +68,18 @@ export const BOARD_GRID = {
   },
   col2: {
     x: 180,
-    endX: 1420,
-    width: 1240,
-    innerPadding: 74,
-    headerHeight: 72,
-    takeawayHeight: 68,
+    endX: 1460,
+    width: 1280,
+    innerPadding: 40,
+    headerHeight: 76,
+    takeawayHeight: 70,
     topicGapY: 220,
     minNodeGapX: 156,
     minNodeGapY: 116,
   },
   col3: {
-    x: 1540,
-    endX: 2000,
+    x: 1580,
+    endX: 2040,
     width: 460,
     gutterX: 120,
     qaGapY: 40,
@@ -253,6 +256,85 @@ export interface ExcalidrawBoardNoteSpec {
   kind: ExcalidrawBoardNoteKind;
 }
 
+// ---------------------------------------------------------------------------
+// Rich Domain Visual Sketches & Step-by-Step Worked Examples (Not Just Boxes!)
+// ---------------------------------------------------------------------------
+
+export const EXCALIDRAW_SKETCH_TYPES = [
+  "graph_plot",
+  "memory_cells",
+  "layered_stack",
+  "mini_table",
+  "cycle_loop",
+  "tree_diagram",
+  "signal_timeline",
+  "custom_drawing",
+] as const;
+
+export type ExcalidrawSketchType = (typeof EXCALIDRAW_SKETCH_TYPES)[number];
+
+export type ExcalidrawGraphCurveKind =
+  | "ascending"
+  | "descending"
+  | "bell"
+  | "u_curve"
+  | "s_curve"
+  | "sine"
+  | "step";
+
+export interface ExcalidrawSketchSpec {
+  type: ExcalidrawSketchType;
+  title: string;
+  // graph_plot
+  xLabel?: string;
+  yLabel?: string;
+  curve?: ExcalidrawGraphCurveKind;
+  markers?: Array<{ label: string; pos: number }>;
+  // memory_cells
+  cells?: Array<{ address: string; value: string; highlight?: boolean }>;
+  pointer?: { fromIndex: number; toIndex: number; label?: string };
+  // layered_stack
+  layers?: Array<{ name: string; detail?: string; color?: ExcalidrawNodeColor }>;
+  direction?: "up" | "down" | "both";
+  // mini_table
+  headers?: string[];
+  rows?: string[][];
+  // cycle_loop
+  stages?: Array<{ label: string; arrowLabel?: string }>;
+  // tree_diagram
+  root?: string;
+  branches?: Array<{ label: string; leaf?: string }>;
+  // signal_timeline
+  leftActor?: string;
+  rightActor?: string;
+  events?: Array<{ from: "left" | "right"; label: string }>;
+  // custom_drawing (0..100 normalized freehand strokes & labels for ANY lecture drawing!)
+  strokes?: Array<{
+    points: Array<[number, number]>;
+    color?: ExcalidrawPencilMarkColor;
+    closed?: boolean;
+  }>;
+  labels?: Array<{
+    x: number;
+    y: number;
+    text: string;
+    color?: ExcalidrawPencilMarkColor;
+  }>;
+}
+
+export interface ExcalidrawWorkedExampleStep {
+  stepLabel: string;
+  work: string;
+  why: string;
+}
+
+export interface ExcalidrawWorkedExampleSpec {
+  problemTitle: string;
+  given: string;
+  steps: ExcalidrawWorkedExampleStep[];
+  finalAnswer: string;
+}
+
 export interface ExcalidrawPencilMarkSpec {
   targetNodeId: string;
   kind: ExcalidrawPencilMarkKind;
@@ -285,16 +367,175 @@ export interface ExcalidrawEdgeSpec {
   style: ExcalidrawEdgeStyle;
 }
 
+// ---------------------------------------------------------------------------
+// Beat-Locked Mentor Choreography (`v8_mentor_beats` — 1:1 Speech-to-Drawing)
+// ---------------------------------------------------------------------------
+
+export const EXCALIDRAW_SCENE_TYPES = [
+  "architecture_flow",
+  "concept_map",
+  "comparison_matrix",
+  "equation_anatomy",
+  "worked_example",
+  "graph_plot",
+  "sequence_timeline",
+  "layered_stack",
+  "memory_trace",
+  "tree_hierarchy",
+  "cycle_feedback",
+] as const;
+
+export type ExcalidrawSceneType = (typeof EXCALIDRAW_SCENE_TYPES)[number];
+
+export const EXCALIDRAW_BEAT_DRAW_KINDS = [
+  "component_card",
+  "connect_arrow",
+  "formula_block",
+  "formula_callout",
+  "table_setup",
+  "table_row",
+  "timeline_setup",
+  "timeline_step",
+  "stack_layer",
+  "graph_setup",
+  "graph_curve",
+  "graph_marker",
+  "memory_strip",
+  "memory_pointer",
+  "cycle_stage",
+  "tree_root",
+  "tree_branch",
+  "worked_given",
+  "worked_step",
+  "worked_answer",
+  "mentor_callout",
+  "emphasis_mark",
+  "point_at",
+] as const;
+
+export type ExcalidrawBeatDrawKind =
+  (typeof EXCALIDRAW_BEAT_DRAW_KINDS)[number];
+
+export type ExcalidrawMentorCalloutBadge =
+  | "INTUITION"
+  | "EXAMPLE"
+  | "WHY"
+  | "EXAM TRAP"
+  | "KEY RULE"
+  | "VERDICT";
+
+export interface ExcalidrawBeatDrawSpec {
+  kind: ExcalidrawBeatDrawKind;
+  /** Optional ID so later arrows/callouts/emphasis/point_at beats can reference this exact item. */
+  id?: string;
+  title?: string;
+  label?: string;
+  detail?: string;
+  text?: string;
+  /** 2–4 nested sub-component chips rendered inside component_card or stack_layer! */
+  chips?: string[];
+  cardStyle?: "hero" | "component" | "decision" | "formula_dark" | "callout" | "data";
+  color?: ExcalidrawNodeColor;
+  zone?: "left" | "center" | "right" | "top" | "bottom";
+  doodle?: ExcalidrawDoodleKind;
+  // connect_arrow
+  fromId?: string;
+  toId?: string;
+  payload?: string;
+  lineStyle?: ExcalidrawEdgeStyle;
+  // formula_block / formula_callout
+  formula?: string;
+  symbol?: string;
+  meaning?: string;
+  example?: string;
+  // table_setup / table_row
+  headers?: string[];
+  cells?: string[];
+  highlightCol?: number;
+  // timeline_setup / timeline_step
+  actors?: string[];
+  fromIndex?: number;
+  toIndex?: number;
+  note?: string;
+  // stack_layer
+  layerNumber?: number;
+  flowDir?: "up" | "down" | "both";
+  // graph_setup / graph_curve / graph_marker
+  xLabel?: string;
+  yLabel?: string;
+  curve?: ExcalidrawGraphCurveKind;
+  pos?: number;
+  dashed?: boolean;
+  // memory_strip / memory_pointer
+  memoryCells?: Array<{
+    address: string;
+    value: string;
+    tag?: string;
+    highlight?: boolean;
+  }>;
+  // cycle_stage
+  stageNumber?: number;
+  arrowLabel?: string;
+  // tree_root / tree_branch
+  leaf?: string;
+  subItems?: string[];
+  // worked_given / worked_step / worked_answer
+  given?: string;
+  stepNumber?: number;
+  stepLabel?: string;
+  work?: string;
+  why?: string;
+  finalAnswer?: string;
+  // mentor_callout / emphasis_mark / point_at
+  badge?: ExcalidrawMentorCalloutBadge;
+  targetId?: string;
+  markKind?: ExcalidrawPencilMarkKind;
+  markColor?: ExcalidrawPencilMarkColor;
+}
+
+export interface ExcalidrawStepBeatSpec {
+  beatId: string;
+  /** Full 2–4 conversational mentor sentences spoken WHILE `draw` executes (30–70 words). */
+  say: string;
+  /** Short on-screen caption / subtitle (6–16 words). Never introduces a new fact. */
+  caption?: string;
+  /** Exact visual component drawn, annotated, or pointed to in lockstep with `say`. */
+  draw: ExcalidrawBeatDrawSpec;
+  /** Optional simultaneous pencil mark (circle/underline/highlight) on an existing element. */
+  alsoMark?: {
+    targetId: string;
+    markKind: ExcalidrawPencilMarkKind;
+    color?: ExcalidrawPencilMarkColor;
+  };
+  mood?: ExcalidrawPlanStepMood;
+}
+
 export interface ExcalidrawStepSpec {
   stepId: string;
-  /** Short 2–6 word handwritten heading for this step in the Tutor's Notes section. */
+  /** Short 2–7 word handwritten heading for this step band. */
   title?: string;
+  /** Primary visual scene archetype for beat-locked steps. */
+  sceneType?: ExcalidrawSceneType;
+  /** Optional explicit slide numbers taught in this specific step. */
+  slideNumbers?: number[];
+  /**
+   * First-class beat-locked teaching choreography (`v8_mentor_beats`):
+   * each beat pairs exact speech (`say`) 1-to-1 with the exact visual (`draw`)!
+   */
+  beats?: ExcalidrawStepBeatSpec[];
   spokenLine: string;
   /**
-   * 2–4 complete, study-ready sentences the tutor WRITES with the pen while
-   * speaking (definitions, why, examples, formulas, exam traps).
+   * Legacy / supplementary handwritten notes (auto-populated for legacy plans).
    */
   boardNotes?: ExcalidrawBoardNoteSpec[];
+  /**
+   * Legacy rich visual sketch (preserved for backward compatibility with cached v7 plans).
+   */
+  sketch?: ExcalidrawSketchSpec;
+  /**
+   * Legacy worked example (preserved for backward compatibility with cached v7 plans).
+   */
+  workedExample?: ExcalidrawWorkedExampleSpec;
   almyMood: ExcalidrawPlanStepMood;
   nodes: ExcalidrawNodeSpec[];
   edges: ExcalidrawEdgeSpec[];
@@ -318,6 +559,11 @@ export interface WrittenCheck {
   hint: string;
 }
 
+/** Adaptive Guided Check item: the tutor chooses how many MCQs / written checks each topic needs. */
+export type GuidedCheckItem =
+  | (QuickPopCheck & { kind: "mcq" })
+  | (WrittenCheck & { kind: "written" });
+
 export interface ExcalidrawTopicSpec {
   topicNumber: number;
   title: string;
@@ -327,6 +573,9 @@ export interface ExcalidrawTopicSpec {
   guidedCheckPrompt: string;
   teachBackPrompt: string;
   keyCriteria: string[];
+  /** Adaptive queue: 2–8 checks mixing MCQ + written as the tutor sees fit. */
+  guidedChecks?: GuidedCheckItem[] | null;
+  /** Legacy single-question fields kept for old cached plans. */
   quickPopCheck?: QuickPopCheck | null;
   writtenCheck?: WrittenCheck | null;
   steps: ExcalidrawStepSpec[];
@@ -359,6 +608,7 @@ export interface ExcalidrawCustomData {
   source: ExcalidrawElementSource;
   topicNumber: number;
   stepId?: string;
+  beatIndex?: number;
   qaId?: string;
   nodeId?: string;
   role?: ExcalidrawElementRole;
@@ -366,12 +616,16 @@ export interface ExcalidrawCustomData {
 
 export type ExcalidrawElementRole =
   | "doodle"
+  | "sketch"
+  | "worked_example"
   | "pencil_mark"
   | "handwritten_note"
   | "edge_label"
   | "notes_paper"
   | "notes_heading"
   | "board_note"
+  | "chip"
+  | "shadow"
   | "feedback";
 
 export interface ExcalidrawBoundElementRef {
@@ -453,13 +707,34 @@ export interface CompiledExcalidrawElement {
   name?: string | null;
 }
 
+export interface CompiledBeatSlice {
+  beatId: string;
+  beatIndex: number;
+  /** Exact mentor narration for this visual beat. */
+  say: string;
+  /** Short caption shown in the CC bar while this beat is spoken. */
+  caption?: string;
+  mood: AlmyStageMood;
+  /** Ordered Excalidraw element IDs drawn DURING this exact beat. */
+  elementIds: string[];
+  /** Bounding box of what this beat draws (or highlights) for gentle camera focus. */
+  focusBounds: BoardBounds;
+  /** When beat points at or emphasizes an existing component, its bounds for the laser pointer. */
+  pointTargetBounds?: BoardBounds;
+  /** Short live status label shown beside SPEAKING. */
+  penPhaseLabel: string;
+}
+
 export interface CompiledStepSlice {
   stepId: string;
   /** Short handwritten heading (e.g. "1.2 · Broker forwards messages"). */
   title?: string;
+  sceneType?: ExcalidrawSceneType;
   spokenLine: string;
   almyMood: AlmyStageMood;
   elementIds: string[];
+  /** First-class 1-to-1 beat slices linking each spoken beat directly to its exact elements. */
+  compiledBeats?: CompiledBeatSlice[];
   focusBounds: BoardBounds;
   /** Diagram-only bounds (nodes, arrows, marks) for the pen-follow camera. */
   diagramBounds?: BoardBounds;
@@ -473,6 +748,7 @@ export interface CompiledTopicLayout {
   slideNumbers: number[];
   visualPattern: VisualPattern;
   keyTakeaway: string;
+  guidedChecks?: GuidedCheckItem[] | null;
   quickPopCheck?: QuickPopCheck | null;
   writtenCheck?: WrittenCheck | null;
   guidedCheckPrompt: string;
@@ -564,6 +840,8 @@ export interface ExcalidrawPlanMeta {
   cached: boolean;
   schemaVersion: string;
   promptVersion: string;
+  /** True when the saved plan was built with older tutor rules — Rebuild for new quality. */
+  stale?: boolean;
   modelUsed: string;
   providerUsed: string;
   sourceSlideCount: number;
